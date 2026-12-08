@@ -241,6 +241,8 @@
 
   function buildFlags(sale, lots, payees, adjs) {
     const flags = [];
+    if (sale.needsSetup === 'yes') flags.push({ kind: 'setup', blocking: true,
+      text: 'Added automatically when the auction closed. Confirm the sale type and the client before paying out.' });
     adjs.filter(a => a.status !== 'classified').forEach(a => flags.push({
       kind: 'refund', blocking: true, lotNo: a.lotNo,
       text: `Lot ${a.lotNo}: ${a.kind === 'partial' ? 'price lowered' : 'refunded in full'}, needs a reason`,

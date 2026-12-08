@@ -115,7 +115,7 @@
       const owedCell = s.invoiceAccess === 'no' ? '<span class="meta">No invoice access</span>'
         : Number(s.owedByBuyers) > 0 ? `<b style="color:var(--bad)">${money(s.owedByBuyers)}</b>` : '<span class="meta">$0.00</span>';
       return { days: d.days, html: `<tr class="click" data-go="#sale/${esc(s.auctionId)}">
-        <td><b>${esc(s.name)}</b><div class="meta">${s.type === 'consignment' ? 'Consignment' : 'Estate sale'}${s.clientName ? ' · ' + esc(s.clientName) : ''}${s.saleNo ? ' · Sale ' + esc(s.saleNo) : ''}</div></td>
+        <td><b>${esc(s.name)}</b>${s.needsSetup === 'yes' ? ' <span class="chip warn">Needs setup</span>' : ''}<div class="meta">${s.type === 'consignment' ? 'Consignment' : 'Estate sale'}${s.clientName ? ' · ' + esc(s.clientName) : ''}${s.saleNo ? ' · Sale ' + esc(s.saleNo) : ''}</div></td>
         <td>${fmtShort(s.closeDate)}</td><td class="r">${money(s.soldTotal)}</td><td class="r">${owedCell}</td>
         <td class="r"><b>${money(est)}</b></td><td class="r">${esc(s.checks || 0)}</td>
         <td style="white-space:nowrap">${d.target ? fmtShort(d.target) : '—'}<br>${d.chip}<div class="meta">Contract: ${d.contract ? fmtShort(d.contract) : '—'}</div></td>
@@ -273,7 +273,9 @@
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><a href="#" class="meta">← Sales</a><h1>${esc(sale.name)}</h1>
         ${sale.presaleName && sale.presaleName !== sale.name ? `<div class="meta">${esc(sale.presaleName)}</div>` : ''}<div class="sub">${sub}</div></div>
-        ${pre ? '' : '<div class="row"><button class="btn" data-act="sync">Refresh from BidPath</button></div>'}</div>
+        ${pre ? '' : `<div class="row"><button class="btn" data-act="sync">Refresh from BidPath</button>${closed && sale.stage !== 'paid' ? '<button class="btn" data-act="paid-outside">Paid outside the portal</button>' : ''}</div>`}</div>
+      ${sale.stage === 'paid' && sale.paidOutside === 'yes' ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid outside the portal${sale.paidOutsideNote ? ': ' + esc(sale.paidOutsideNote) : ''}. Kept here for reference.</div>` : ''}
+      <div id="paid-outside"></div>
       ${pre ? linkHtml() : `<div class="meta">Last pulled from BidPath ${sale.lastSync ? new Date(sale.lastSync).toLocaleString() : 'never'}${sale.invoiceAccess === 'no' ? ' · <b>Invoices are blocked for your BidPath login</b>, so buyer balances and refunds made before this sale was added can’t be checked.' : ''}</div>`}
       ${saleSettings(sale)}
       ${closed ? `<section class="stats">
@@ -317,6 +319,8 @@
     if (!fl.length) return info + '<p class="empty">Nothing to decide. This sale is ready to close out.</p>';
     return info + `<div class="flags">${fl.map((f, i) => {
       if (f.kind === 'refund' || f.kind === 'highValue') return refundEditor(adjFor(f.lotNo), 'sale');
+      if (f.kind === 'setup') return `<div class="flag"><div class="t">Needs setup</div><div class="meta">${esc(f.text)} Check the type, client name and email in the box above, and switch to Consignment if it was a consignment sale.</div>
+        <div class="row"><button class="btn small primary" data-act="confirm-setup">Type and client are right</button></div></div>`;
       const l = lotRow(f.lotNo) || {};
       if (f.kind === 'metal') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${esc(l.name)} · ${money(l.price)}</div>
         <div class="row"><button class="btn small primary" data-lot-set="${esc(f.lotNo)}" data-field="lotRate" data-val="gs">Pay at 65% (Gold & Silver)</button>
@@ -662,7 +666,7 @@
       <section class="panel" style="padding:4px 0 0"><div class="tbl"><table><thead><tr><th>Sale</th><th>Closed</th><th class="r">Paid out</th><th>Checks</th></tr></thead><tbody>
       ${sales.map(s => { const ps = data.Payees.filter(p => String(p.auctionId) === String(s.auctionId) && p.paidAt);
         return `<tr class="click" data-go="#sale/${esc(s.auctionId)}"><td><b>${esc(s.name)}</b><div class="meta">Sale ${esc(s.saleNo)}</div></td><td>${fmtShort(s.closeDate)}</td>
-        <td class="r">${money(s.estPayout)}</td><td class="meta">${ps.map(p => `${esc(p.name)}: #${esc(p.checkNo)} mailed ${esc(String(p.mailedOn).slice(0, 10))}`).join('<br>')}</td></tr>`; }).join('') || '<tr><td colspan="4" class="empty" style="padding:14px">Nothing paid through the portal yet.</td></tr>'}
+        <td class="r">${money(s.estPayout)}</td><td class="meta">${s.paidOutside === 'yes' ? '<span class="chip plain">Paid outside the portal</span><br>' : ''}${ps.map(p => `${esc(p.name)}: ${p.checkNo ? '#' + esc(p.checkNo) : 'no check # recorded'}${p.mailedOn ? ' mailed ' + esc(String(p.mailedOn).slice(0, 10)) : ''}`).join('<br>')}</td></tr>`; }).join('') || '<tr><td colspan="4" class="empty" style="padding:14px">Nothing marked paid yet.</td></tr>'}
       </tbody></table></div></section></div>`;
   }
 
@@ -688,6 +692,36 @@
     if (act === 'signout') return signOut();
     if (act === 'add-sale') return addSaleModal();
     if (act === 'new-sale') return newSaleModal();
+    if (act === 'confirm-setup') {
+      try { await save('Sales', [{ auctionId: S.id, needsSetup: '' }]); S.data.Sales[0].needsSetup = ''; toast('Confirmed.'); rerender(); } catch (err) { toast(err.message, true); }
+      return;
+    }
+    if (act === 'paid-outside') {
+      const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && !(p.row || {}).paidAt);
+      document.getElementById('paid-outside').innerHTML = `<section class="panel"><h2>Paid outside the portal</h2>
+        <p class="meta">For a sale whose checks already went out the old way. This records them and moves the sale to Paid without the close-out steps. Leave a check number blank if you don’t have it.</p>
+        <form id="po-form" style="display:grid;gap:10px">
+          ${due.map((p, i) => `<div class="row"><span style="min-width:180px;flex:1"><b>${esc(p.name)}</b><div class="meta">Portal estimate ${money(p.payout)}</div></span>
+            <label class="field" for="po-chk-${i}">Check number<input type="text" id="po-chk-${i}" style="width:120px"></label>
+            <label class="field" for="po-date-${i}">Mailed on<input type="date" id="po-date-${i}"></label></div>`).join('') || '<p class="empty">No unpaid payees on this sale.</p>'}
+          <label class="field" for="po-note">Note<input type="text" id="po-note" placeholder="e.g. Paid by Sue from the spreadsheet, Oct 30"></label>
+          <div class="row"><button class="btn primary" type="submit">Mark paid</button><button class="btn" type="button" data-act="paid-outside-cancel">Cancel</button></div>
+        </form></section>`;
+      document.getElementById('po-form').addEventListener('submit', async ev => {
+        ev.preventDefault();
+        const note = document.getElementById('po-note').value.trim(), now = nowIso();
+        const rows = due.map((p, i) => ({ auctionId: S.id, payeeKey: p.key, name: p.name, email: p.email, rate: p.rate, payout: p.payout,
+          checkNo: document.getElementById('po-chk-' + i).value.trim(), mailedOn: document.getElementById('po-date-' + i).value, paidAt: now, paidBy: me.name, paidOutside: 'yes' }));
+        try {
+          if (rows.length) await save('Payees', rows);
+          await save('Sales', [{ auctionId: S.id, stage: 'paid', paidOutside: 'yes', paidOutsideNote: note, needsSetup: '' }]);
+          S = null; toast('Marked paid outside the portal. It’s on the Paid page.'); location.hash = '#paid';
+        } catch (err) { toast(err.message, true); }
+      });
+      document.getElementById('paid-outside').scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    if (act === 'paid-outside-cancel') { document.getElementById('paid-outside').innerHTML = ''; return; }
     if (act === 'load-link') {
       const rowEl = document.getElementById('link-row'); rowEl.innerHTML = '<span class="meta">Loading BidPath auctions…</span>';
       try {
