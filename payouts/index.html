@@ -64,13 +64,15 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--tint)}
 :focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 input[type=text],input[type=number],input[type=email],input[type=password],input[type=date],select,textarea{border:1px solid var(--rule);border-radius:4px;padding:7px 9px;background:var(--panel);font-size:14px;max-width:100%}
 textarea{width:100%;min-height:60px}
-.field{display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted)}
+.field{display:grid;grid-template-columns:minmax(0,auto);max-width:100%;gap:4px;font-size:12px;font-weight:600;color:var(--muted)}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
 .flags{display:grid;gap:10px}
 .flag{border:1px solid var(--rule);border-left:4px solid var(--warn);border-radius:6px;padding:12px 14px;display:grid;gap:8px;background:var(--panel)}
 .flag.done{border-left-color:var(--ok)}
 .flag .t{font-weight:600}
 .note{background:var(--tint);border-radius:4px;padding:8px 10px;font-size:13px;white-space:pre-wrap}
+.clean{background:var(--warn-bg);border:1px solid var(--warn);border-radius:6px;padding:16px 20px;display:grid;gap:12px}.clean h2{color:var(--warn)}
+[hidden]{display:none!important}
 .empty{color:var(--muted);padding:6px 0}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:6px;font-weight:500;z-index:50;max-width:calc(100% - 32px)}
 .toast.err{background:var(--bad);color:#fff}

@@ -99,6 +99,9 @@
   // ---------- sales dashboard ----------
   const isPresale = s => /^P/.test(String(s.auctionId));
   const isClosedSale = s => !isPresale(s) && (s.bidpathStatus ? s.bidpathStatus === 'CLOSED' : true);
+  const hasCleanout = s => s.cleanout === 'yes';
+  const cleanoutDay = s => String(s.cleanoutDate || '').slice(0, 10);
+  const cleanoutChip = s => hasCleanout(s) ? ` <span class="chip warn">Cleanout${cleanoutDay(s) ? ' ' + fmtShort(cleanoutDay(s) + 'T12:00:00') : ''}</span>` : '';
   async function renderPending() {
     loading('Loading sales…');
     let data;
@@ -115,7 +118,7 @@
       const owedCell = s.invoiceAccess === 'no' ? '<span class="meta">No invoice access</span>'
         : Number(s.owedByBuyers) > 0 ? `<b style="color:var(--bad)">${money(s.owedByBuyers)}</b>` : '<span class="meta">$0.00</span>';
       return { days: d.days, html: `<tr class="click" data-go="#sale/${esc(s.auctionId)}">
-        <td><b>${esc(s.name)}</b>${s.needsSetup === 'yes' ? ' <span class="chip warn">Needs setup</span>' : ''}<div class="meta">${s.type === 'consignment' ? 'Consignment' : 'Estate sale'}${s.clientName ? ' · ' + esc(s.clientName) : ''}${s.saleNo ? ' · Sale ' + esc(s.saleNo) : ''}</div></td>
+        <td><b>${esc(s.name)}</b>${s.needsSetup === 'yes' ? ' <span class="chip warn">Needs setup</span>' : ''}${cleanoutChip(s)}<div class="meta">${s.type === 'consignment' ? 'Consignment' : 'Estate sale'}${s.clientName ? ' · ' + esc(s.clientName) : ''}${s.saleNo ? ' · Sale ' + esc(s.saleNo) : ''}</div></td>
         <td>${fmtShort(s.closeDate)}</td><td class="r">${money(s.soldTotal)}</td><td class="r">${owedCell}</td>
         <td class="r"><b>${money(est)}</b></td><td class="r">${esc(s.checks || 0)}</td>
         <td style="white-space:nowrap">${d.target ? fmtShort(d.target) : '—'}<br>${d.chip}<div class="meta">Contract: ${d.contract ? fmtShort(d.contract) : '—'}</div></td>
@@ -126,9 +129,9 @@
       const status = pre ? '<span class="chip plain">Not in BidPath yet</span>'
         : s.bidpathStatus === 'UPCOMING' ? '<span class="chip plain">Upcoming in BidPath</span>'
         : `<span class="chip ok">Live${s.closeDate ? ', closes ' + fmtShort(s.closeDate) : ''}</span>`;
-      return `<tr class="click" data-go="#sale/${esc(s.auctionId)}"><td><b>${esc(s.name)}</b>${s.presaleName && s.presaleName !== s.name ? `<div class="meta">${esc(s.presaleName)}</div>` : ''}
+      return `<tr class="click" data-go="#sale/${esc(s.auctionId)}"><td><b>${esc(s.name)}</b>${cleanoutChip(s)}${s.presaleName && s.presaleName !== s.name ? `<div class="meta">${esc(s.presaleName)}</div>` : ''}
         <div class="meta">${s.type === 'consignment' ? 'Consignment' : 'Estate sale'}${s.clientName ? ' · ' + esc(s.clientName) : ''}</div></td>
-        <td>${status}</td><td>${s.photoDate ? fmtShort(s.photoDate + 'T12:00:00') : '—'}</td><td class="r">${(() => { const ft = M.compute({ sale: s, lots: [], fees: (data.Fees || []).filter(f => String(f.auctionId) === String(s.auctionId)) }).feeTotal; return ft ? '−' + money(ft) : '—'; })()}</td></tr>`;
+        <td>${status}</td><td>${s.photoDate ? fmtShort(s.photoDate + 'T12:00:00') : '—'}</td><td class="r">${(() => { const c = M.compute({ sale: s, lots: [], fees: (data.Fees || []).filter(f => String(f.auctionId) === String(s.auctionId)) }), n = c.flags.filter(f => f.kind === 'fee').length; return (c.feeTotal ? '−' + money(c.feeTotal) : '—') + (n ? `<div><span class="chip warn">${n} to charge or waive</span></div>` : ''); })()}</td></tr>`;
     }).join('');
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><h1>Sales</h1><div class="sub">Mail checks within 3 weeks of close; the contract allows 30 days.</div></div>
@@ -161,17 +164,21 @@
           <label><input type="radio" name="ns-type" value="estate" checked> Estate sale</label><label><input type="radio" name="ns-type" value="consignment"> Consignment</label></fieldset>
         <div class="row"><label class="field" for="ns-client">Client name<input type="text" id="ns-client"></label><label class="field" for="ns-email">Client email<input type="email" id="ns-email"></label></div>
         <div class="row"><label class="field" for="ns-photo">Photo day<input type="date" id="ns-photo"></label><label class="field" for="ns-at">AssetTrax sale number<input type="text" id="ns-at" placeholder="Optional"></label></div>
+        <div class="row" style="align-items:center"><label><input type="checkbox" id="ns-clean"> This job includes a cleanout</label>
+          <label class="field" for="ns-cday" id="ns-cday-wrap" hidden>Cleanout day<input type="date" id="ns-cday"></label></div>
         <div class="row"><button class="btn primary" type="submit" id="ns-go">Create sale</button><button class="btn" type="button" data-close>Cancel</button></div>
       </form></div>`;
     document.body.appendChild(bg);
     bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-close]')) bg.remove(); });
+    document.getElementById('ns-clean').addEventListener('change', e => { document.getElementById('ns-cday-wrap').hidden = !e.target.checked; });
     document.getElementById('ns-form').addEventListener('submit', async e => {
       e.preventDefault();
       const b = document.getElementById('ns-go'); b.disabled = true;
       try {
         const r = await api('/create', { name: document.getElementById('ns-name').value.trim(), type: bg.querySelector('input[name=ns-type]:checked').value,
           clientName: document.getElementById('ns-client').value.trim(), clientEmail: document.getElementById('ns-email').value.trim(),
-          photoDate: document.getElementById('ns-photo').value, assettraxNo: document.getElementById('ns-at').value.trim() });
+          photoDate: document.getElementById('ns-photo').value, assettraxNo: document.getElementById('ns-at').value.trim(),
+          ...(document.getElementById('ns-clean').checked ? { cleanout: 'yes', cleanoutDate: document.getElementById('ns-cday').value } : {}) });
         bg.remove(); toast('Sale created.'); location.hash = '#sale/' + r.id;
       } catch (err) { b.disabled = false; toast(err.message, true); }
     });
@@ -220,7 +227,7 @@
   async function loadSale(id) {
     const data = await api('/sale/' + id);
     if (!data.Sales.length) throw new Error('This sale isn’t in the portal yet.');
-    if (!S || S.id !== String(id)) feeKind = 'sort';
+    if (!S || S.id !== String(id)) { feeKind = 'sort'; waiving = null; }
     S = { id: String(id), data, selected: S && S.id === String(id) ? S.selected : null };
     recompute();
   }
@@ -276,6 +283,7 @@
         ${pre ? '' : `<div class="row"><button class="btn" data-act="sync">Refresh from BidPath</button>${closed && sale.stage !== 'paid' ? '<button class="btn" data-act="paid-outside">Paid outside the portal</button>' : ''}</div>`}</div>
       ${sale.stage === 'paid' && sale.paidOutside === 'yes' ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid outside the portal${sale.paidOutsideNote ? ': ' + esc(sale.paidOutsideNote) : ''}. Kept here for reference.</div>` : ''}
       <div id="paid-outside"></div>
+      ${hasCleanout(sale) ? cleanoutHtml(sale) : ''}
       ${pre ? linkHtml() : `<div class="meta">Last pulled from BidPath ${sale.lastSync ? new Date(sale.lastSync).toLocaleString() : 'never'}${sale.invoiceAccess === 'no' ? ' · <b>Invoices are blocked for your BidPath login</b>, so buyer balances and refunds made before this sale was added can’t be checked.' : ''}</div>`}
       ${saleSettings(sale)}
       ${closed ? `<section class="stats">
@@ -290,7 +298,8 @@
         <div class="stat"><div class="label">Fees logged</div><div class="v">${money(r.feeTotal)}</div><div class="n">Deducted from the payout</div></div>
         ${pre ? '' : `<div class="stat"><div class="label">Current bids</div><div class="v">${money(r.soldTotal)}</div><div class="n">Not final until the auction closes</div></div>`}
       </section>`}
-      <section class="panel"><h2>Fees</h2>${feesHtml()}</section>
+      <section class="panel"><h2>Items the client removed</h2>${removedHtml()}</section>
+      <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
       ${closed ? `<section class="panel"><h2>Refunds on this sale</h2>${saleRefundsHtml()}</section>` : ''}
       ${pre ? '' : `<section class="panel"><h2>Lots</h2>${lotsHtml()}</section>`}
     </div>`;
@@ -308,7 +317,22 @@
       ${est ? `<label class="field" for="st-name">Client name<input type="text" id="st-name" data-sale="clientName" value="${esc(sale.clientName)}"></label>
       <label class="field" for="st-email">Client email<input type="email" id="st-email" data-sale="clientEmail" value="${esc(sale.clientEmail)}"></label>` : ''}
       <label class="field" for="st-sname">Sale name<input type="text" id="st-sname" data-sale="name" value="${esc(sale.name)}"></label>
+      ${hasCleanout(sale) ? '' : '<button class="btn" data-act="add-cleanout">Add a cleanout</button>'}
       <span class="meta">${est ? 'Client gets 50% up to $10,000 of sales and 65% above. Gold & Silver 65%, vehicles 90%; both count toward the $10,000.' : '50% to each consignor, Gold & Silver 65%, vehicles 90%, staff 100%.'}</span></div></section>`;
+  }
+
+  // ----- cleanout -----
+  const isCleanoutFee = f => /clean\s*-?\s*out/i.test(f.label || '');
+  function cleanoutHtml(sale) {
+    const lines = S.result.payees.flatMap(p => p.fees).filter(f => f.row && isCleanoutFee(f.row));
+    const isEst = sale.type !== 'consignment';
+    const price = lines.length
+      ? `<p style="margin:0">Fee logged: ${lines.map(f => f.status === 'waived' ? `${money(f.waivedAmount)}, waived` : `<b>${money(f.amount)}</b>, ${f.status === 'open' ? 'not charged yet' : 'charged'}`).join('; ')}</p>`
+      : isEst ? `<form id="cleanout-fee" class="row"><label class="field" for="co-fee">Cleanout price<input type="number" id="co-fee" min="0.01" step="0.01" required style="width:130px"></label>
+          <button class="btn primary" type="submit">Log the fee</button><span class="meta">No cleanout fee is logged on this sale yet, so nothing will be deducted for it.</span></form>`
+      : '<p class="meta" style="margin:0">No cleanout fee is logged yet. Add it under Fees so you can choose the consignor.</p>';
+    return `<section class="clean"><div class="head"><h2 style="margin:0">This job includes a cleanout</h2><button class="btn small link" data-act="remove-cleanout">No cleanout after all</button></div>
+      <div class="row"><label class="field" for="co-day">Cleanout day<input type="date" id="co-day" data-sale="cleanoutDate" value="${esc(cleanoutDay(sale))}"></label></div>${price}</section>`;
   }
 
   // ----- flags -----
@@ -321,6 +345,7 @@
       if (f.kind === 'refund' || f.kind === 'highValue') return refundEditor(adjFor(f.lotNo), 'sale');
       if (f.kind === 'setup') return `<div class="flag"><div class="t">Needs setup</div><div class="meta">${esc(f.text)} Check the type, client name and email in the box above, and switch to Consignment if it was a consignment sale.</div>
         <div class="row"><button class="btn small primary" data-act="confirm-setup">Type and client are right</button></div></div>`;
+      if (f.kind === 'fee') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-fees">Decide under Fees</button></div></div>`;
       const l = lotRow(f.lotNo) || {};
       if (f.kind === 'metal') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${esc(l.name)} · ${money(l.price)}</div>
         <div class="row"><button class="btn small primary" data-lot-set="${esc(f.lotNo)}" data-field="lotRate" data-val="gs">Pay at 65% (Gold & Silver)</button>
@@ -414,22 +439,63 @@
   // ----- fees -----
   const FEE_FORM = {
     sort: { label: 'Sorting fee', fields: ['qty'], qty: 'Sort days', help: '$800 per day worked.' },
-    removal: { label: 'Item removal', fields: ['qty', 'note'], qty: 'Items removed', help: 'Log each report from Heather. The portal totals them: 10–19 items $150, 20–29 $300, 30 or more $500.' },
     reserve: { label: 'Reserve item', fields: ['lotNo', 'itemName', 'minimum'], help: 'If it doesn’t sell, the fee is 10% of the minimum, up to $250.' },
     access: { label: 'Access/schedule fee', fields: ['qty', 'note'], qty: 'Missed appointments', help: '$250 each. Note the date and what happened.' },
     cancel: { label: 'Cancellation fee', fields: ['amount', 'note'], help: 'Per the contract’s cancellation terms.' },
     other: { label: 'Other fee', fields: ['label', 'amount', 'note'], help: 'Anything else agreed in the proposal.' },
   };
   let feeKind = 'sort';
+  let waiving = null; // the fee whose waive form is open
+  const feeKey = f => f.kind === 'removal' ? 'removal:' + f.payee.key : f.ids[0];
+  const feeLines = () => S.result.payees.flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
+
+  function removedHtml() {
+    const isEst = S.data.Sales[0].type !== 'consignment';
+    const log = S.data.Fees.filter(f => f.kind === 'removal').sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
+    const totals = S.result.payees.filter(p => p.removals.length).map(p => {
+      const n = p.removed, fee = M.removalFee(n), next = [10, 20, 30].find(x => x > n);
+      return `<p style="margin:0 0 6px">${isEst ? '' : `<b>${esc(p.name)}:</b> `}<b>${n} item${n === 1 ? '' : 's'}</b> count toward the fee, so the fee is <b>${money(fee)}</b>.${next ? ` <span class="meta">It becomes ${money(M.removalFee(next))} at ${next} items.</span>` : ''}</p>`;
+    }).join('');
+    const keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
+    return `${totals}${log.length ? `<div class="tbl"><table><thead><tr><th>Logged</th><th class="r">Items</th><th>Why</th><th></th></tr></thead><tbody>${log.map(f => `<tr>
+        <td>${fmtShort(f.addedAt)}<div class="meta">${esc(f.addedBy)}</div></td><td class="r">${esc(f.qty)}</td>
+        <td>${f.removalWhy === 'exempt' ? `${M.REMOVAL_WHY.exempt} <span class="chip plain">Not counted</span>` : M.REMOVAL_WHY.mind}${isEst ? '' : ` <span class="meta">· ${esc(f.payeeKey)}</span>`}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}</td>
+        <td class="r"><button class="btn small link" data-fee-del="${esc(f.id)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing removed so far.</p>'}
+      <form id="removal-form" style="margin-top:12px;display:grid;gap:8px"><div class="row">
+        <label class="field" for="rm-qty">How many items?<input type="number" id="rm-qty" min="1" step="1" required style="width:110px"></label>
+        <label class="field" for="rm-why">Why?<select id="rm-why">${Object.entries(M.REMOVAL_WHY).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+        ${isEst ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
+        <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" placeholder="e.g. Reported by Heather, removed in AssetTrax"></label>
+        <button class="btn" type="submit">Log it</button></div>
+        <span class="meta">Reports on the same sale are added together: 10–19 items $150, 20–29 $300, 30 or more $500.</span></form>`;
+  }
+
+  // Charge, waive or undo. Automatic lines (vehicle listing) and fees with nothing to charge have no buttons.
+  function feeActions(f) {
+    if (f.auto || !(f.amount || f.waivedAmount)) return '';
+    const k = esc(feeKey(f));
+    if (f.status === 'open') return waiving === feeKey(f)
+      ? `<form class="row" data-waive-form="${k}"><label class="field" for="waive-why">Why waive it?<input type="text" id="waive-why" required></label><button class="btn small primary" type="submit">Waive</button><button class="btn small link" type="button" data-act="waive-cancel">Cancel</button></form>`
+      : `<div class="row"><button class="btn small primary" data-fee-set="charged" data-fee-key="${k}">Charge</button><button class="btn small" data-fee-waive="${k}">Waive</button></div>`;
+    return `<div class="row" style="align-items:center"><span class="chip ${f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'charged' ? 'Charged' : 'Waived'}</span>${(f.payee.row || {}).paidAt ? '' : `<button class="btn small link" data-fee-set="open" data-fee-key="${k}">Undo</button>`}</div>`;
+  }
+  async function decideFee(key, status, waiveReason) {
+    const line = feeLines().find(f => !f.auto && feeKey(f) === key); if (!line) return;
+    const rows = line.ids.map(id => ({ id, auctionId: S.id, status, waiveReason: waiveReason || '', decidedBy: status === 'open' ? '' : me.name, decidedAt: status === 'open' ? '' : nowIso() }));
+    try {
+      await save('Fees', rows);
+      rows.forEach(r => Object.assign(S.data.Fees.find(f => f.id === r.id), r));
+      waiving = null; toast({ charged: 'Fee charged.', waived: 'Fee waived.', open: 'Fee reopened.' }[status]); rerender();
+    } catch (err) { toast(err.message, true); }
+  }
   function feesHtml() {
-    const fees = S.data.Fees;
+    const fees = S.data.Fees.filter(f => f.kind !== 'removal');
     const keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
     const isEst = S.data.Sales[0].type !== 'consignment';
-    const lines = S.result.payees.flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
+    const lines = feeLines();
     const desc = f => {
       const k = M.FEES[f.kind] ? f.kind : 'other';
       if (k === 'sort') return `${f.qty} sort day${Number(f.qty) === 1 ? '' : 's'}`;
-      if (k === 'removal') return `${f.qty} item${Number(f.qty) === 1 ? '' : 's'} removed`;
       if (k === 'reserve') return `Reserve on lot ${f.lotNo}${f.itemName ? ' ' + f.itemName : ''}, minimum ${money(f.minimum)}`;
       if (k === 'access') return `${f.qty} missed appointment${Number(f.qty) === 1 ? '' : 's'}`;
       return `${f.label || M.FEES[k].name}: ${money(f.amount)}`;
@@ -437,7 +503,7 @@
     const ff = FEE_FORM[feeKind];
     const field = (n) => ({
       qty: `<label class="field" for="fee-qty">${ff.qty}<input type="number" id="fee-qty" min="1" step="1" required style="width:110px"></label>`,
-      note: `<label class="field" for="fee-note" style="flex:1;min-width:200px">Note<input type="text" id="fee-note" placeholder="${feeKind === 'removal' ? 'e.g. Reported by Heather, removed in AssetTrax' : 'Optional'}"></label>`,
+      note: `<label class="field" for="fee-note" style="flex:1;min-width:200px">Note<input type="text" id="fee-note" placeholder="Optional"></label>`,
       lotNo: `<label class="field" for="fee-lot">Lot number<input type="text" id="fee-lot" required style="width:100px"></label>`,
       itemName: `<label class="field" for="fee-item">Item<input type="text" id="fee-item" placeholder="e.g. Oak roll-top desk"></label>`,
       minimum: `<label class="field" for="fee-min">Agreed minimum<input type="number" id="fee-min" min="0" step="0.01" required style="width:120px"></label>`,
@@ -445,8 +511,9 @@
       label: `<label class="field" for="fee-label">Fee name<input type="text" id="fee-label" required></label>`,
     }[n]);
     return `<div class="two"><div>
-      <h3>On the statement</h3>
-      ${lines.length ? `<div class="tbl"><table><tbody>${lines.map(f => `<tr><td><b>${esc(f.label)}</b>${!isEst ? ` <span class="meta">· ${esc(f.payee.name)}</span>` : ''}<div class="meta">${esc(f.detail)}</div></td><td class="r">${f.amount ? '−' + money(f.amount) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No fees yet.</p>'}
+      <h3>Charge or waive</h3><p class="meta" style="margin:0 0 4px">Every fee needs a decision before the payout can be marked paid. Waived fees stay off the client’s statement.</p>
+      ${lines.length ? `<div class="tbl"><table><tbody>${lines.map(f => `<tr><td><b>${esc(f.label)}</b>${!isEst ? ` <span class="meta">· ${esc(f.payee.name)}</span>` : ''}<div class="meta">${esc(f.detail)}</div>${f.status === 'waived' ? `<div class="meta">Waived by ${esc(f.row.decidedBy)}: ${esc(f.waiveReason)}</div>` : ''}</td>
+        <td class="r">${f.status === 'waived' ? `<s>${money(f.waivedAmount)}</s>` : f.amount ? '−' + money(f.amount) : '—'}</td><td>${feeActions(f)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No fees yet.</p>'}
       </div><div>
       <h3>Logged</h3>
       ${fees.length ? `<div class="tbl"><table><tbody>${fees.map(f => `<tr><td>${esc(desc(f))}${!isEst ? ` <span class="meta">· ${esc(f.payeeKey)}</span>` : ''}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}<div class="meta">${esc(f.addedBy)}, ${fmtShort(f.addedAt)}</div></td>
@@ -607,7 +674,8 @@
           </section>
           ${internal ? `<section class="int"><h2 style="margin:0 0 8px;color:#8a4b12">Refunds &amp; adjustments (internal only)</h2>
             ${adjRows ? `<table class="ledger"><thead><tr><th>Lot</th><th>Item</th><th>Change</th><th>Payout</th></tr></thead><tbody>${adjRows}</tbody></table>` : '<p style="margin:0">No refunds or adjustments on these lots.</p>'}
-            ${S.data.Fees.length ? `<p style="margin:10px 0 0">Fees logged: ${S.data.Fees.filter(f => !f.payeeKey || f.payeeKey === key).map(f => `${esc(M.FEES[f.kind] ? M.FEES[f.kind].name : (f.label || 'Fee'))}${f.qty ? ' ×' + esc(f.qty) : ''}${f.note ? ' (' + esc(f.note) + ')' : ''}, ${esc(f.addedBy)} ${fmtShort(f.addedAt)}`).join('; ')}</p>` : ''}</section>` : ''}
+            ${S.data.Fees.length ? `<p style="margin:10px 0 0">Fees logged: ${S.data.Fees.filter(f => !f.payeeKey || f.payeeKey === key).map(f => `${esc(M.FEES[f.kind] ? M.FEES[f.kind].name : (f.label || 'Fee'))}${f.qty ? ' ×' + esc(f.qty) : ''}${f.note ? ' (' + esc(f.note) + ')' : ''}, ${esc(f.addedBy)} ${fmtShort(f.addedAt)}`).join('; ')}</p>` : ''}
+            ${p.fees.some(f => f.status === 'waived') ? `<p style="margin:10px 0 0">Fees waived: ${p.fees.filter(f => f.status === 'waived').map(f => `${esc(f.label)} ${money(f.waivedAmount)}, ${esc(f.waiveReason)} (${esc(f.row.decidedBy)})`).join('; ')}</p>` : ''}</section>` : ''}
           <section><h2>Lots sold</h2><div class="tbl"><table class="ledger"><thead><tr><th>Lot</th><th>Description</th><th class="r">Sold for</th></tr></thead>
             <tbody>${lots.map(l => `<tr><td>${esc(l.lot.lotNo)}</td><td>${esc(l.lot.name)}${l.cls !== 'general' ? ` <span style="font-size:11px;color:#2D6B5E;font-weight:600">· ${esc(M.CLASS_NAME[l.cls])}</span>` : ''}</td><td class="r">${money(l.price)}</td></tr>`).join('')}</tbody>
             <tfoot><tr><td></td><td>Total, ${lots.length} lots</td><td class="r">${money(b.general + b.gs)}</td></tr></tfoot></table></div>
@@ -696,10 +764,21 @@
       try { await save('Sales', [{ auctionId: S.id, needsSetup: '' }]); S.data.Sales[0].needsSetup = ''; toast('Confirmed.'); rerender(); } catch (err) { toast(err.message, true); }
       return;
     }
+    if (act === 'go-fees') return document.getElementById('fees').scrollIntoView({ behavior: 'smooth' });
+    if (act === 'waive-cancel') { waiving = null; return rerender(); }
+    if (act === 'add-cleanout' || act === 'remove-cleanout') {
+      const row = { auctionId: S.id, cleanout: act === 'add-cleanout' ? 'yes' : '' };
+      const left = act === 'remove-cleanout' && S.data.Fees.some(isCleanoutFee);
+      try { await save('Sales', [row]); Object.assign(S.data.Sales[0], row); toast(left ? 'Cleanout removed. Its fee is still logged under Fees.' : 'Saved.'); rerender(); } catch (err) { toast(err.message, true); }
+      return;
+    }
+    const fs = t.closest('[data-fee-set]'); if (fs) return decideFee(fs.dataset.feeKey, fs.dataset.feeSet);
+    const fw = t.closest('[data-fee-waive]'); if (fw) { waiving = fw.dataset.feeWaive; rerender(); document.getElementById('waive-why').focus(); return; }
     if (act === 'paid-outside') {
       const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && !(p.row || {}).paidAt);
       document.getElementById('paid-outside').innerHTML = `<section class="panel"><h2>Paid outside the portal</h2>
         <p class="meta">For a sale whose checks already went out the old way. This records them and moves the sale to Paid without the close-out steps. Leave a check number blank if you don’t have it.</p>
+        ${S.result.flags.some(f => f.kind === 'fee') ? '<div class="warnbox">This sale still has fees nobody charged or waived. Check them first if the money hasn’t gone out yet.</div>' : ''}
         <form id="po-form" style="display:grid;gap:10px">
           ${due.map((p, i) => `<div class="row"><span style="min-width:180px;flex:1"><b>${esc(p.name)}</b><div class="meta">Portal estimate ${money(p.payout)}</div></span>
             <label class="field" for="po-chk-${i}">Check number<input type="text" id="po-chk-${i}" style="width:120px"></label>
@@ -830,18 +909,33 @@
   });
 
   app.addEventListener('submit', async e => {
-    if (e.target.id !== 'fee-form') return;
+    const form = e.target;
+    if (!form.dataset.waiveForm && !['fee-form', 'removal-form', 'cleanout-fee'].includes(form.id)) return;
     e.preventDefault();
     const isEst = S.data.Sales[0].type !== 'consignment';
     const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
-    const fee = { id: `${S.id}-${Date.now().toString(36)}`, auctionId: S.id, payeeKey: isEst ? 'CLIENT' : val('fee-payee'), kind: feeKind,
+    if (form.dataset.waiveForm) return val('waive-why') ? decideFee(form.dataset.waiveForm, 'waived', val('waive-why')) : toast('Say why the fee is being waived.', true);
+    const base = { id: `${S.id}-${Date.now().toString(36)}`, auctionId: S.id, status: 'open', addedBy: me.name, addedAt: nowIso() };
+    const add = async fee => { try { await save('Fees', [fee]); S.data.Fees.push(fee); toast('Added.'); rerender(); } catch (err) { toast(err.message, true); } };
+    if (form.id === 'cleanout-fee') {
+      if (!(Number(val('co-fee')) > 0)) return toast('Enter the cleanout price.', true);
+      return add({ ...base, payeeKey: 'CLIENT', kind: 'other', label: 'Cleanout', amount: val('co-fee') });
+    }
+    if (form.id === 'removal-form') {
+      const qty = Number(val('rm-qty'));
+      if (!(Number.isInteger(qty) && qty > 0)) return toast('Enter how many items.', true);
+      const payeeKey = isEst ? 'CLIENT' : val('rm-payee');
+      const removal = { ...base, payeeKey, kind: 'removal', label: 'Item removal fee', qty: String(qty), removalWhy: val('rm-why'), note: val('rm-note') };
+      return add(removal);
+    }
+    const fee = { ...base, payeeKey: isEst ? 'CLIENT' : val('fee-payee'), kind: feeKind,
       label: feeKind === 'other' ? val('fee-label') : FEE_FORM[feeKind].label, qty: val('fee-qty'), lotNo: val('fee-lot'), itemName: val('fee-item'),
-      minimum: val('fee-min'), amount: val('fee-amt'), note: val('fee-note'), addedBy: me.name, addedAt: nowIso() };
-    if (['sort', 'removal', 'access'].includes(feeKind) && !(Number(fee.qty) > 0)) return toast('Enter how many.', true);
+      minimum: val('fee-min'), amount: val('fee-amt'), note: val('fee-note') };
+    if (['sort', 'access'].includes(feeKind) && !(Number(fee.qty) > 0)) return toast('Enter how many.', true);
     if (feeKind === 'reserve' && (!fee.lotNo || !(Number(fee.minimum) > 0))) return toast('Enter the lot number and the agreed minimum.', true);
     if (['cancel', 'other'].includes(feeKind) && !(Number(fee.amount) > 0)) return toast('Enter the amount.', true);
     if (feeKind === 'other' && !fee.label) return toast('Give the fee a name.', true);
-    try { await save('Fees', [fee]); S.data.Fees.push(fee); toast('Added.'); rerender(); } catch (err) { toast(err.message, true); }
+    return add(fee);
   });
   app.addEventListener('input', e => {
     if (e.target.id === 'lot-q') {
