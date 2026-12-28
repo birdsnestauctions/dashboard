@@ -8,7 +8,7 @@
 
   const DAY = 86400000;
   const STEPS = {
-    estimate: 'Quote', planning: 'Planning', photos: 'Photo day', catalog: 'Catalog', live: 'Auction live', pickup: 'Pickup', payout: 'Payout',
+    estimate: 'Quote', planning: 'Planning', photos: 'Photo day', catalog: 'Catalog', live: 'Auction live', pickup: 'Pickup', cleanout: 'Cleanout', payout: 'Payout',
   };
   // The dates on a scorecard, in the order they happen. Column names match the Sales tab.
   const DATES = {
@@ -32,11 +32,39 @@
     const t = today || isoDay(new Date());
     if (sale.stage === 'estimate' || sale.stage === 'lost') return 'estimate';
     if (sale.stage === 'paid') return 'payout';
-    if (sale.bidpathStatus === 'CLOSED') return isDay(dayOf(sale.pickupDate)) && dayOf(sale.pickupDate) >= t ? 'pickup' : 'payout';
+    if (sale.bidpathStatus === 'CLOSED') return isDay(dayOf(sale.pickupDate)) && dayOf(sale.pickupDate) >= t ? 'pickup' : cleanoutLeft(sale) ? 'cleanout' : 'payout';
     if (sale.bidpathStatus === 'IN_PROGRESS') return 'live';
     const photo = dayOf(sale.photoDate), photoEnd = dayOf(sale.photoEnd) || photo;
     if (!photo || photo > t) return 'planning';
     return photoEnd >= t ? 'photos' : 'catalog';
+  }
+
+  // The tabs across the top. The auction being over is what moves a project on, even while pickup is still ahead:
+  // to the cleanout when there is one, otherwise straight to payout.
+  const PHASES = { quotes: 'Quotes', prep: 'Getting ready', live: 'Live', cleanout: 'Cleanout', payout: 'Payout', paid: 'Paid' };
+  const cleanoutLeft = sale => sale.cleanout === 'yes' && !sale.cleanoutDoneAt;
+  function phaseOf(sale) {
+    if (sale.stage === 'estimate' || sale.stage === 'lost') return 'quotes';
+    if (sale.stage === 'paid') return 'paid';
+    if (/^P/.test(String(sale.auctionId))) return 'prep';
+    if (sale.bidpathStatus === 'IN_PROGRESS') return 'live';
+    return !sale.bidpathStatus || sale.bidpathStatus === 'CLOSED' ? (cleanoutLeft(sale) ? 'cleanout' : 'payout') : 'prep';
+  }
+  // The close date has passed but the project hasn't moved to payout yet.
+  function auctionOver(sale, today) {
+    const d = closeDay(sale);
+    return ['prep', 'live'].includes(phaseOf(sale)) && isDay(d) && d < (today || isoDay(new Date()));
+  }
+  // Signed and reviewed are two separate things: the client signs, then one of us checks the agreed fees against it.
+  const SIGN_DAYS = 7; // after this many days unsigned, a quote needs a follow-up
+  function contractState(sale, today) {
+    if (sale.type === 'consignment' || sale.stage === 'lost' || sale.stage === 'paid') return null;
+    if (sale.stage === 'estimate') {
+      const from = new Date(sale.createdAt), t = new Date((today || isoDay(new Date())) + 'T12:00:00');
+      const days = isNaN(from) ? 0 : Math.max(0, Math.round((t - new Date(isoDay(from) + 'T12:00:00')) / DAY));
+      return { state: 'unsigned', days, late: days >= SIGN_DAYS };
+    }
+    return { state: sale.feesConfirmedAt ? 'reviewed' : 'review' };
   }
 
   // ---------- reading the "Auction" tab in a Slack channel ----------
@@ -168,20 +196,123 @@
     return { row, from, moved, warnings: parsed.warnings.filter(w => w !== CODES_LEFT_OUT) };
   }
 
+  // ---------- the client questionnaire, which the team pastes into its own tab in the channel ----------
+  const ACCESS = /access|lock\s*up|alarm|\bkeys?\b|enter the/i, WIFI = /wi-?\s*fi|internet|password/i, PEOPLE = /family member|key people|keep in the loop|other contact/i;
+  // Returns { answers: [{ q, a, inSlack }], people: [{ name, email, phone }] }. An access answer with anything like a
+  // code in it is left out whole, because the code is often on a line by itself.
+  function parseQuestionnaire(text) {
+    const lines = String(text || '').replace(/\r/g, '').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<(?:(?:mailto:|tel:|(?=https?:))([^|>]+)|([^\s@<>|]+@[^\s<>|]+))(?:\|([^>]+))?>/g, (x, a, m, b) => b || a || m).replace(/\*\*|__/g, '').replace(/\\([^\w\s])/g, '$1').split('\n').map(l => l.trim()).filter(Boolean);
+    const list = [];
+    let cur = null;
+    lines.forEach(l => {
+      if (/^#*\s*questionnaire( answers)?\s*$/i.test(l)) return;
+      const bullet = /^([*•-]|\d+[.)])\s+/.test(l), plain = l.replace(/^#+\s*/, '').replace(/^([*•-])\s+/, '');
+      const asks = !bullet && (/\?$/.test(plain) || (/:$/.test(plain) && plain.length < 90 && !/[.!]\s/.test(plain)) || (WIFI.test(plain) && plain.length < 40));
+      if (asks) list.push(cur = { q: plain, a: [] });
+      else if (cur) cur.a.push(plain);
+    });
+    let people = [];
+    const answers = list.map(({ q, a }) => {
+      const all = a.join('\n');
+      if (!all) return { q, a: '' };
+      if (WIFI.test(q)) return { q, a: '', inSlack: true };
+      if (ACCESS.test(q) && !PEOPLE.test(q) && (SECRET.test(all) || /\d{3,}|[#*]\s*\d|\d\s*[#*]/.test(all))) return { q, a: '', inSlack: true };
+      if (PEOPLE.test(q)) people = people.concat(readPeople(a));
+      const kept = a.map(l => { const r = removeSecrets(l); return { t: r.text.trim(), cut: r.removed }; });
+      const cut = kept.some(k => k.cut);
+      return { q, a: kept.map(k => k.t).filter(t => t && !(/^[#*]?\d{3,8}[#*]?$/.test(t))).join('\n'), ...(cut ? { inSlack: true } : {}) };
+    });
+    return { answers, people };
+  }
+  function readPeople(lines) {
+    const out = [];
+    lines.forEach(l => {
+      const email = (l.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [''])[0].toLowerCase(), ph = (l.match(/(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/) || [''])[0].replace(/\D/g, '').slice(-10);
+      const phone = ph ? `(${ph.slice(0, 3)}) ${ph.slice(3, 6)}-${ph.slice(6)}` : '', last = out[out.length - 1];
+      const name = l.split(/[,;:(]|\s[-–—]\s|\S+@|\+?1?[\s.-]?\(?\d{3}/)[0].replace(/^(yes|and|my|also)\b[\s,.]*/i, '').trim();
+      if (!email && !phone) { if (/^[A-Z][\w’'-]+(\s+[A-Z][\w’'-]+){1,3}$/.test(name)) out.push({ name, email: '', phone: '' }); return; }
+      // "Rachel" on one line and the number on the next is one person.
+      if (!name && last && !(email && last.email) && !(phone && last.phone)) { last.email = last.email || email; last.phone = last.phone || phone; return; }
+      out.push({ name: name.length < 60 ? name : '', email, phone });
+    });
+    return out.filter(p => p.email || p.phone || p.name);
+  }
+
+  // The project a signed contract or payment belongs to. The street decides. Without one on both sides, a single
+  // match on email, phone or name does, so a returning client's new house never lands on their last job.
+  function matchProject(list, fields) {
+    const street = v => streetOf(v), want = street(fields.address);
+    const same = want ? list.filter(s => street(s.address || s.name) === want) : [];
+    if (same.length) return same.find(s => s.stage === 'estimate') || same.find(s => s.stage !== 'lost') || same[0];
+    const by = list.filter(s => !(want && street(s.address || s.name)) && matchQuote([s], { ...fields, address: '' }));
+    return by.length === 1 ? by[0] : null;
+  }
+  const lowOf = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const streetOf = v => { const t = lowOf(v).split(' '); return /^\d+[a-z]?$/.test(t[0]) && t[1] ? t[0] + ' ' + t[1] : ''; };
+
   // The quote a new Slack channel most likely belongs to: same email, phone, street address or client name.
   function matchQuote(quotes, fields) {
-    const low = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), tail = v => String(v || '').replace(/\D/g, '').slice(-10);
-    const street = v => { const t = low(v).split(' '); return /^\d+$/.test(t[0]) && t[1] ? t[0] + ' ' + t[1] : ''; };
+    const low = lowOf, tail = v => String(v || '').replace(/\D/g, '').slice(-10);
+    const street = streetOf;
     const eq = (a, b) => a && a === b;
     return quotes.find(q => eq(low(q.clientEmail), low(fields.clientEmail)) || (tail(q.clientPhone).length === 10 && eq(tail(q.clientPhone), tail(fields.clientPhone)))
       || eq(street(q.address || q.name), street(fields.address)) || eq(low(q.clientName), low(fields.clientName))) || null;
   }
 
   // ---------- notes, problems and client requests ----------
-  const NOTE_KINDS = { '': 'Note', issue: 'Problem', client: 'Client request' };
-  const openItems = notes => liveNotes(notes).filter(n => (n.kind === 'issue' || n.kind === 'client') && !n.resolvedAt);
+  const NOTE_KINDS = { '': 'Note', issue: 'Problem', client: 'Client request', catalog: 'Catalog follow-up' };
+  const openItems = notes => liveNotes(notes).filter(n => n.kind && NOTE_KINDS[n.kind] && !n.resolvedAt);
   const liveContacts = list => (list || []).filter(c => c.removed !== 'yes');
   const ccList = list => [...new Set(liveContacts(list).filter(c => c.cc === 'yes' && c.email).map(c => c.email.toLowerCase()))];
+
+  // ---------- what the project manager writes down ----------
+  // yesNo questions take a yes or no plus details. The rest are just text. Each answer keeps its own name and time.
+  const QUESTIONS = {
+    planning: [
+      ['property', 'About the property', 'What should the team know before they get there?'],
+      ['materials', 'Materials to bring', 'Tables, bins, tags, packing supplies…'],
+      ['lighting', 'Lighting and setup', 'Dark rooms, where to set up, power…'],
+    ],
+    house: [
+      ['bulkhead', 'Is there a bulkhead?', 'How many, and where each one comes out', 1],
+      ['basement', 'Is there a basement exit?', 'Where it is, and where it comes out', 1],
+      ['stairs', 'Are there stairs to deal with?', 'Where, how many, steep or narrow', 1],
+      ['attic', 'Is there an attic?', 'How you get up there, and what’s in it', 1],
+      ['barriers', 'Anything in the way of moving things out?', 'Tight doors, low ceilings, heavy pieces', 1],
+      ['driveway', 'Any driveway access problems?', 'Steep, narrow, shared, soft ground, parking', 1],
+      ['monitor', 'Do we need team members watching the driveway?', 'How many, and when', 1],
+      ['catalogNotes', 'Anything to follow up on in the catalog?', '', 1],
+    ],
+    cleanout: [
+      ['cleanoutScope', 'What’s included in the cleanout?', 'Which areas, and what stays'],
+      ['cleanoutNeeds', 'What do we need for it?', 'Crew, dumpster, donation pickup…'],
+    ],
+  };
+  const ASKED = Object.fromEntries(Object.values(QUESTIONS).flat().map(q => [q[0], q]));
+  const answerOf = (answers, key) => (answers || []).find(a => a.key === key) || {};
+  const answered = a => !!(a.answer || String(a.note || '').trim());
+  const progress = (answers, group) => { const qs = QUESTIONS[group]; return { done: qs.filter(q => { const a = answerOf(answers, q[0]); return q[3] ? !!a.answer : answered(a); }).length, all: qs.length }; };
+  // Codes belong in Slack, where fewer people can see them.
+  const hasCode = text => String(text || '').split('\n').some(l => SECRET.test(l) && /\d{3,}|[#*]\s*\d/.test(l));
+
+  // Where a project stands, in the order things happen. to = the part of the page where it gets done.
+  function journey(sale, answers, today) {
+    if (sale.type === 'consignment' || sale.stage === 'estimate' || sale.stage === 'lost') return [];
+    const t = today || isoDay(new Date()), past = d => isDay(dayOf(d)) && dayOf(d) < t, plan = progress(answers, 'planning'), house = progress(answers, 'house');
+    const over = sale.bidpathStatus === 'CLOSED' || sale.stage === 'paid';
+    return [
+      { key: 'contract', text: 'Contract signed', done: true, to: 'card-fees' },
+      { key: 'slack', text: 'Slack channel linked', done: !!sale.slackFile, to: 'glance' },
+      { key: 'fees', text: 'Fees entered', done: !!sale.feesConfirmedAt, to: 'card-fees' },
+      { key: 'quest', text: 'Questionnaire in', done: false, to: 'questionnaire' }, // the page fills this in from Slack
+      { key: 'planning', text: 'Planning notes', done: plan.done > 0, to: 'planning' },
+      { key: 'house', text: 'Photo day notes', done: house.done === house.all, part: house.done ? `${house.done} of ${house.all}` : '', due: past(sale.photoDate) || dayOf(sale.photoDate) === t, to: 'house' },
+      { key: 'closed', text: 'Auction closed', done: over, to: 'glance' },
+      ...(sale.cleanout === 'yes' ? [{ key: 'cleanout', text: 'Cleanout done', done: !!sale.cleanoutDoneAt, to: 'cleanout' }] : []),
+      { key: 'paid', text: 'Client paid', done: sale.stage === 'paid', to: 'payout' },
+    ];
+  }
 
   // ---------- fee check ----------
   const isCleanoutFee = f => /clean\s*-?\s*out/i.test((f && f.label) || '');
@@ -210,6 +341,7 @@
     const out = [], rows = feeLines(result);
     if (!sale.feesConfirmedAt && sale.type !== 'consignment') out.push('Nobody has entered the agreed fees from the contract yet, so there is nothing to check the payout against.');
     if (sale.cleanout === 'yes' && !rows.some(f => f.row && isCleanoutFee(f.row))) out.push('This job has a cleanout, but no cleanout fee is logged.');
+    if (cleanoutLeft(sale)) out.push('The cleanout isn’t marked finished yet, so its final cost may still change.');
     result.payees.flatMap(p => p.deposits || []).filter(d => d.status === 'waiting').forEach(d => out.push(`A ${money(d.amount)} deposit was asked for but never marked received.`));
     const min = Number(sale.minFee) || 0;
     // The contract compares gross auction proceeds to the minimum service fee, and the client owes the difference.
@@ -219,5 +351,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, ASKED, answerOf, answered, progress, hasCode, journey, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
