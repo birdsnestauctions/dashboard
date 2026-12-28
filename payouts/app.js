@@ -444,17 +444,20 @@
   // ----- fees -----
   const FEE_FORM = {
     sort: { label: 'Sorting fee', fields: ['qty'], qty: 'Sort days', help: '$800 per day worked.' },
-    reserve: { label: 'Reserve item', fields: ['lotNo', 'itemName', 'minimum'], help: 'If it doesn’t sell, the fee is 10% of the minimum, up to $250.' },
-    access: { label: 'Access/schedule fee', fields: ['qty', 'note'], qty: 'Missed appointments', help: '$250 each. Note the date and what happened.' },
-    minimums: { kind: 'other', label: 'Too many minimums', fields: ['amount', 'note'], help: 'Enter the amount for this job. Note which lots, or how many.' },
     cancel: { label: 'Cancellation fee', fields: ['amount', 'note'], help: 'Per the contract’s cancellation terms.' },
-    other: { label: 'Other fee', fields: ['label', 'amount', 'note'], help: 'Anything else agreed in the proposal.' },
+    other: { label: 'Other fee', fields: ['label', 'amount', 'note'], help: 'For anything else, in the contract or agreed along the way. Name the fee so the client knows what it’s for.' },
   };
   let feeKind = 'sort';
   let waiving = null; // the fee whose waive form is open
   const feeKey = f => f.kind === 'removal' ? 'removal:' + f.payee.key : f.ids[0];
   const feeLines = () => S.result.payees.flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
 
+  // The contract's removal fee chart, with this job's row marked.
+  function removalChart() {
+    const most = Math.max(0, ...S.result.payees.map(p => p.removed || 0)), now = M.removalFee(most);
+    const rows = [['Under 10', 0], ['10 to 19', 10], ['20 to 29', 20], ['30 or more', 30]].map(([l, n]) => [l, M.removalFee(n)]);
+    return `<div class="chart"><b>Removal fee chart</b><table><thead><tr><th>Items removed</th><th class="r">Fee</th></tr></thead><tbody>${rows.map(([l, f]) => `<tr class="${most && f === now ? 'on' : ''}"><td>${l}${most && f === now ? ' <span class="meta">this job</span>' : ''}</td><td class="r">${f ? money(f) : 'None'}</td></tr>`).join('')}</tbody></table></div>`;
+  }
   function removedHtml() {
     const isEst = S.data.Sales[0].type !== 'consignment';
     const log = S.data.Fees.filter(f => f.kind === 'removal').sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
@@ -463,7 +466,7 @@
       return `<p style="margin:0 0 6px">${isEst ? '' : `<b>${esc(p.name)}:</b> `}<b>${n} item${n === 1 ? '' : 's'}</b> removed, so the fee is <b>${money(fee)}</b>.${next ? ` <span class="meta">It becomes ${money(M.removalFee(next))} at ${next} items.</span>` : ''}</p>`;
     }).join('');
     const keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
-    return `${totals}${log.length ? `<div class="tbl"><table><thead><tr><th>Logged</th><th class="r">Items</th><th>Why</th><th></th></tr></thead><tbody>${log.map(f => `<tr>
+    return `<div class="with-chart"><div>${totals}${log.length ? `<div class="tbl"><table><thead><tr><th>Logged</th><th class="r">Items</th><th>Why</th><th></th></tr></thead><tbody>${log.map(f => `<tr>
         <td>${fmtShort(f.addedAt)}<div class="meta">${esc(f.addedBy)}</div></td><td class="r">${esc(f.qty)}</td>
         <td>${esc(M.REMOVAL_WHY[f.removalWhy] || '—')}${isEst ? '' : ` <span class="meta">· ${esc(f.payeeKey)}</span>`}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}</td>
         <td class="r"><button class="btn small link" data-fee-del="${esc(f.id)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing removed so far.</p>'}
@@ -473,7 +476,7 @@
         ${isEst ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
         <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" placeholder="e.g. Reported by Heather, removed in AssetTrax"></label>
         <button class="btn" type="submit">Log it</button></div>
-        <span class="meta">Every removed item counts, and reports on the same sale are added together: 10–19 items $150, 20–29 $300, 30 or more $500.</span></form>`;
+        <span class="meta">Every removed item counts, and reports on the same sale are added together. The fee adds itself from the chart.</span></form></div>${removalChart()}</div>`;
   }
 
   // Charge, waive or undo. Automatic lines (vehicle listing) and fees with nothing to charge have no buttons.
@@ -510,9 +513,6 @@
     const field = (n) => ({
       qty: `<label class="field" for="fee-qty">${ff.qty}<input type="number" id="fee-qty" min="1" step="1" required style="width:110px"></label>`,
       note: `<label class="field" for="fee-note" style="flex:1;min-width:200px">Note<input type="text" id="fee-note" placeholder="Optional"></label>`,
-      lotNo: `<label class="field" for="fee-lot">Lot number<input type="text" id="fee-lot" required style="width:100px"></label>`,
-      itemName: `<label class="field" for="fee-item">Item<input type="text" id="fee-item" placeholder="e.g. Oak roll-top desk"></label>`,
-      minimum: `<label class="field" for="fee-min">Agreed minimum<input type="number" id="fee-min" min="0" step="0.01" required style="width:120px"></label>`,
       amount: `<label class="field" for="fee-amt">Amount<input type="number" id="fee-amt" min="0" step="0.01" required style="width:120px"></label>`,
       label: `<label class="field" for="fee-label">Fee name<input type="text" id="fee-label" required></label>`,
     }[n]);
@@ -525,11 +525,11 @@
       ${fees.length ? `<div class="tbl"><table><tbody>${fees.map(f => `<tr><td>${esc(desc(f))}${!isEst ? ` <span class="meta">· ${esc(f.payeeKey)}</span>` : ''}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}<div class="meta">${esc(f.addedBy)}, ${fmtShort(f.addedAt)}</div></td>
         <td><button class="btn small link" data-fee-del="${esc(f.id)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing logged.</p>'}
       </div></div>
-      <form id="fee-form" style="margin-top:14px;display:grid;gap:8px;border-top:1px solid var(--rule);padding-top:12px">
+      <div class="with-chart" style="margin-top:14px;border-top:1px solid var(--rule);padding-top:12px"><form id="fee-form" style="display:grid;gap:8px">
         <div class="row"><label class="field" for="fee-kind">Add<select id="fee-kind">${Object.entries(FEE_FORM).map(([k, v]) => `<option value="${k}" ${k === feeKind ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
         ${isEst ? '' : `<label class="field" for="fee-payee">Payee<select id="fee-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
         ${ff.fields.map(field).join('')}<label class="tick"><input type="checkbox" id="fee-agreed"> Agreed in the contract</label><button class="btn" type="submit">Add</button></div>
-        <span class="meta">${esc(ff.help)}</span></form>`;
+        <span class="meta">${esc(ff.help)} Removed items go under “Items the client removed” and are priced from the chart.</span></form>${removalChart()}</div>`;
   }
 
   function saleRefundsHtml() {
@@ -793,6 +793,8 @@
       box.innerHTML = `<h2>New in Slack</h2>${fresh.slice(0, 6).map(j => `<div class="fee-line"><div><b>${esc(j.title)}</b><div class="meta">Channel made ${fmtShort(j.created)}</div></div><button class="btn small" data-slack-start="${esc(j.file)}">Start scorecard</button></div>`).join('')}`;
       box.hidden = false;
     }).catch(() => {});
+    // Bring linked projects up to date with Slack, then show the new dates unless someone is already searching.
+    api('/slack-follow', { all: true }).then(r => { const q = document.getElementById('card-q'); if (r.changed && q && !q.value && !document.querySelector('.modal-bg')) route(); }).catch(() => {});
   }
   function filterCards(q) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -813,17 +815,29 @@
     else recompute();
     if (noteDraft.id !== S.id) { noteDraft = { id: S.id, text: '' }; editingNote = null; cardOpen = {}; }
     const s = S.data.Sales[0], est = s.stage === 'estimate', lost = s.stage === 'lost', step = C.stepOf(s), order = Object.keys(C.STEPS), at = order.indexOf(step);
+    app.innerHTML = nav() + `<div class="wrap">
+      <div><a href="#cards" class="meta">← Scorecards</a>
+        <div class="head"><div><h1>${esc(s.name)}</h1><div class="sub" id="card-sub">${cardSub(s)}</div></div>
+        <div class="row"><button class="btn small" data-act="copy-card">Copy link</button>${safeLink(s.slackLink) ? `<a class="btn small" href="${esc(s.slackLink)}" target="_blank" rel="noopener">Slack tab</a>` : ''}${safeLink(s.photosLink) ? `<a class="btn small" href="${esc(s.photosLink)}" target="_blank" rel="noopener">Site photos</a>` : ''}${est || lost ? '' : `<a class="btn small" href="#sale/${esc(S.id)}">Payout page</a>`}</div></div>
+        <div class="path" aria-hidden="true">${order.map((_, i) => `<i class="${!lost && i <= at ? 'on' : ''}"></i>`).join('')}</div><div class="meta" style="margin-top:4px">Now: <b id="card-now">${esc(stepText(s))}</b></div></div>
+      ${est ? `<div class="warnbox head" style="align-items:center"><span>This is an estimate. When the contract is signed, everything here carries over.</span><span class="row"><button class="btn small primary" data-act="card-signed">Client signed</button><button class="btn small" data-act="card-lost">Didn’t go ahead</button></span></div>` : ''}
+      ${lost ? '<div class="warnbox head" style="align-items:center"><span>This one didn’t go ahead.</span><button class="btn small" data-act="card-reopen">Reopen the estimate</button></div>' : ''}
+      <section class="panel" id="glance">${glanceHtml(s)}</section>
+      ${hasCleanout(s) ? `<div class="clean" style="display:block"><b>This job includes a cleanout</b>${C.isDay(cleanoutDay(s)) ? ', ' + weekday(cleanoutDay(s)) : '. No date set yet'}.</div>` : ''}
+      <section class="panel"><h2>Notes</h2>${notesHtml(s, step)}</section>
+      <section class="panel" id="card-fees"><h2>Fees</h2>${cardFeesHtml(s, est)}</section>
+      ${box('removed', 'Items the client removed', removedHtml())}
+      ${box('fees', 'Add, charge or waive a fee', `<div data-fees-box>${feesHtml()}</div>`)}
+      ${box('details', 'Edit project details', `<div id="details-box">${detailsHtml(s)}</div>`)}
+    </div>`;
+    const old = S.follow && S.follow.at && Date.now() - new Date(S.follow.at) > 300000;
+    if (s.slackFile && s.stage !== 'paid' && (!S.follow || old)) followSlack();
+  }
+  function glanceHtml(s) {
     const tel = String(s.clientPhone || '').replace(/[^\d+]/g, ''), map = s.address ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.address) : '';
     const next = nextDate(s), slackDay = C.dayOf(s.closePlan), realDay = C.closeDay(s);
     const show = CARD_DATES.filter(k => k !== 'cleanoutDate' || hasCleanout(s));
-    app.innerHTML = nav() + `<div class="wrap">
-      <div><a href="#cards" class="meta">← Scorecards</a>
-        <div class="head"><div><h1>${esc(s.name)}</h1><div class="sub">${esc([s.clientName, s.manager && 'run by ' + s.manager, s.saleNo && 'Sale ' + s.saleNo].filter(Boolean).join(' · '))}</div></div>
-        <div class="row"><button class="btn small" data-act="copy-card">Copy link</button>${safeLink(s.slackLink) ? `<a class="btn small" href="${esc(s.slackLink)}" target="_blank" rel="noopener">Slack tab</a>` : ''}${safeLink(s.photosLink) ? `<a class="btn small" href="${esc(s.photosLink)}" target="_blank" rel="noopener">Site photos</a>` : ''}${est || lost ? '' : `<a class="btn small" href="#sale/${esc(S.id)}">Payout page</a>`}</div></div>
-        <div class="path" aria-hidden="true">${order.map((_, i) => `<i class="${!lost && i <= at ? 'on' : ''}"></i>`).join('')}</div><div class="meta" style="margin-top:4px">Now: <b>${esc(stepText(s))}</b></div></div>
-      ${est ? `<div class="warnbox head" style="align-items:center"><span>This is an estimate. When the contract is signed, everything here carries over.</span><span class="row"><button class="btn small primary" data-act="card-signed">Client signed</button><button class="btn small" data-act="card-lost">Didn’t go ahead</button></span></div>` : ''}
-      ${lost ? '<div class="warnbox head" style="align-items:center"><span>This one didn’t go ahead.</span><button class="btn small" data-act="card-reopen">Reopen the estimate</button></div>' : ''}
-      <section class="panel"><div class="glance">
+    return `<div class="glance">
         <div><div class="label">Client</div><b>${esc(s.clientName) || '<span class="meta">Not entered</span>'}</b>
           ${tel ? `<div><a href="tel:${esc(tel)}">${esc(s.clientPhone)}</a></div>` : ''}${s.clientEmail ? `<div style="overflow-wrap:anywhere"><a href="mailto:${esc(s.clientEmail)}">${esc(s.clientEmail)}</a></div>` : ''}
           ${map ? `<div style="margin-top:6px"><a href="${esc(map)}" target="_blank" rel="noopener">${esc(s.address)}</a></div>` : '<div class="meta">No address yet</div>'}</div>
@@ -832,26 +846,51 @@
           return `<div class="${n ? 'next' : ''}"><span class="label">${C.DATES[k]}</span><b>${C.isDay(d) ? weekday(d) + end : '<span class="meta">Not set</span>'}</b>${n ? '<span class="meta">Next up</span>' : ''}</div>`; }).join('')}</div></div>
         ${slackDay && realDay && slackDay !== realDay ? `<div class="warnbox" style="margin-top:12px">BidPath says this auction closes ${weekday(realDay)}, but the scorecard was given ${weekday(slackDay)}. The date shown is BidPath’s, so check which is right.</div>` : ''}
         ${s.type !== 'consignment' && s.estLots ? `<p class="meta" style="margin:10px 0 0">About ${esc(s.estLots)} stickers estimated.</p>` : ''}
-        <div class="row" style="margin-top:14px"><button class="btn small" data-act="card-slack">${s.slackFile ? 'Check Slack for changes' : 'Fill in from Slack'}</button></div></section>
-      ${hasCleanout(s) ? `<div class="clean" style="display:block"><b>This job includes a cleanout</b>${C.isDay(cleanoutDay(s)) ? ', ' + weekday(cleanoutDay(s)) : '. No date set yet'}.</div>` : ''}
-      <section class="panel"><h2>Notes</h2>${notesHtml(s, step)}</section>
-      <section class="panel" id="card-fees"><h2>Fees</h2>${cardFeesHtml(s, est)}</section>
-      ${box('removed', 'Log items the client removed', removedHtml())}
-      ${box('fees', 'Add, charge or waive a fee', `<div data-fees-box>${feesHtml()}</div>`)}
-      ${box('details', 'Edit contact info and dates', detailsHtml(s))}
-    </div>`;
+        ${slackHtml(s)}`;
   }
+  // Where the contact info and dates come from, and what to do when Slack has something odd in it.
+  function slackHtml(s) {
+    const f = S.follow || {};
+    if (!s.slackFile || f.state === 'off') return `<div class="row" style="margin-top:14px"><button class="btn small" data-act="card-slack">${s.slackFile ? 'Check Slack for changes' : 'Fill in from Slack'}</button></div>`;
+    if (s.stage === 'paid') return '';
+    const link = safeLink(s.slackLink) ? `<a href="${esc(s.slackLink)}" target="_blank" rel="noopener">Auction tab in Slack</a>` : 'Auction tab in Slack';
+    const again = '<button class="btn small link" data-act="slack-again">Check again</button>';
+    if (f.state === 'error') return `<div class="warnbox" style="margin-top:12px">Couldn’t read Slack just now, so this is what was saved last. ${esc(f.msg)} ${again}</div>`;
+    return `${f.state === 'ok' && f.warnings.length ? `<div class="warnbox" style="margin-top:12px">Something in the ${link} needs a look. Dates that seem wrong aren’t copied over.<br>${f.warnings.map(esc).join('<br>')}</div>` : ''}
+      <p class="meta" style="margin:12px 0 0">Contact info, address and dates follow the ${link}. Change them there. ${f.state === 'ok' ? `Checked ${stampAt(f.at)}. ${again}` : 'Checking now…'}</p>`;
+  }
+  // Runs after the card is on screen, so opening it never waits on Slack. Only the parts Slack fills are redrawn,
+  // so anything half typed stays put.
+  async function followSlack() {
+    const at = S; at.follow = { state: 'checking' };
+    let r;
+    try { r = await api('/slack-follow', { auctionId: at.id }); } catch (err) { r = { state: 'error', msg: err.message }; }
+    at.follow = r;
+    Object.assign(at.data.Sales[0], r.row || {});
+    (r.notes || []).forEach(n => { if (!at.data.Notes.some(x => x.id === n.id)) at.data.Notes.push(n); });
+    const el = document.getElementById('glance'); if (S !== at || !el) return;
+    const s = at.data.Sales[0], put = (id, html) => { const x = document.getElementById(id); if (x) x.innerHTML = html; };
+    el.innerHTML = glanceHtml(s); put('card-sub', cardSub(s)); put('card-now', esc(stepText(s)));
+    if (!editingNote) put('note-list', noteListHtml());
+    if (!app.contains(document.activeElement) || !document.activeElement.closest('#card-details')) put('details-box', detailsHtml(s));
+    if (r.notes && r.notes.length) toast('Updated from Slack.');
+  }
+  const cardSub = s => esc([s.clientName, s.manager && 'run by ' + s.manager, s.saleNo && 'Sale ' + s.saleNo].filter(Boolean).join(' · '));
   const box = (k, title, body) => `<details class="panel fold" data-fold="${k}" ${cardOpen[k] ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
 
   function notesHtml(s, step) {
+    return noteForm('', { text: noteDraft.text, step }) + `<p class="meta" style="margin:6px 0 0">Your name and the time are added for you. Keep door, alarm and lockbox codes in Slack.</p><div id="note-list">${noteListHtml()}</div>`;
+  }
+  function noteForm(id, n) {
     const opts = sel => Object.entries(C.STEPS).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
-    const list = C.liveNotes(S.data.Notes).slice().sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
-    const form = (id, n) => `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text rows="3" placeholder="${id ? '' : 'What does the next person need to know?'}" required>${esc(n.text)}</textarea>
+    return `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text rows="3" placeholder="${id ? '' : 'What does the next person need to know?'}" required>${esc(n.text)}</textarea>
       <div class="row" style="align-items:center"><label class="field" style="display:flex;align-items:center;gap:6px">Step<select data-note-step>${opts(n.step)}</select></label>
       <label class="tick"><input type="checkbox" data-note-pay ${n.forPayout === 'yes' ? 'checked' : ''}> Payouts needs to see this</label>
       <button class="btn primary" type="submit">${id ? 'Save' : 'Add note'}</button>${id ? '<button class="btn link" type="button" data-act="note-cancel">Cancel</button>' : ''}</div></form>`;
-    return form('', { text: noteDraft.text, step }) + `<p class="meta" style="margin:6px 0 0">Your name and the time are added for you. Keep door, alarm and lockbox codes in Slack.</p>
-      ${list.map(n => `<div class="entry">${editingNote === n.id ? form(n.id, n) : `<div class="entry-text">${esc(n.text)}</div>
+  }
+  function noteListHtml() {
+    const list = C.liveNotes(S.data.Notes).slice().sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
+    return `${list.map(n => `<div class="entry">${editingNote === n.id ? noteForm(n.id, n) : `<div class="entry-text">${esc(n.text)}</div>
         <div class="meta"><span class="chip plain">${esc(C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">For payouts</span>' : ''} ${noteStamp(n)}
         <button class="btn small link" data-note-edit="${esc(n.id)}">Edit</button><button class="btn small link" data-note-del="${esc(n.id)}">Remove</button></div>`}</div>`).join('') || '<p class="empty" style="margin-top:10px">No notes yet.</p>'}`;
   }
@@ -887,9 +926,11 @@
   const EDIT = [['name', 'Project name', 'text'], ['clientName', 'Client name', 'text'], ['clientPhone', 'Client phone', 'tel'], ['clientEmail', 'Client email', 'email'], ['address', 'Address', 'text'], ['manager', 'Project manager', 'text'],
     ['photoDate', 'Photo day', 'date'], ['photoEnd', 'Last photo day, if more than one', 'date'], ['catalogDue', 'Cataloging done', 'date'], ['previewDue', 'Catalog due to client', 'date'], ['liveDate', 'Auction opens', 'date'],
     ['closePlan', 'Auction closes', 'date'], ['pickupDate', 'Pickup', 'date'], ['cleanoutDate', 'Cleanout', 'date'], ['contractDate', 'Contract signed', 'date'], ['estLots', 'Estimated stickers', 'text'], ['photosLink', 'Site photos link', 'url']];
-  const editInput = ([k, l, t], v) => `<label class="field">${l}<input type="${t}" data-card-field="${k}" value="${esc(t === 'date' ? C.dayOf(v) : v)}"></label>`;
+  const editInput = ([k, l, t], v, locked) => `<label class="field">${l}<input type="${t}" ${locked ? 'disabled' : `data-card-field="${k}"`} value="${esc(t === 'date' ? C.dayOf(v) : v)}"></label>`;
   function detailsHtml(s) {
-    return `<form id="card-details" style="display:grid;gap:12px"><div class="grid">${EDIT.filter(([k]) => k !== 'cleanoutDate' || hasCleanout(s)).map(f => editInput(f, s[f[0]])).join('')}</div>
+    const slack = (S.follow || {}).from || [];
+    return `<form id="card-details" style="display:grid;gap:12px">${slack.length ? '<p class="meta" style="margin:0">Grayed-out boxes come from the Auction tab in Slack. Change them there and they update here.</p>' : ''}
+      <div class="grid">${EDIT.filter(([k]) => k !== 'cleanoutDate' || hasCleanout(s)).map(f => editInput(f, s[f[0]], slack.includes(f[0]))).join('')}</div>
       <div class="row"><button class="btn primary" type="submit">Save details</button>${hasCleanout(s) ? '' : '<button class="btn" type="button" data-act="add-cleanout">Add a cleanout</button>'}</div></form>`;
   }
 
@@ -939,7 +980,7 @@
           if (isNew) {
             if (!row.address) { go.disabled = false; return toast('The project needs an address.', true); }
             id = (await api('/create', { ...row, name: row.address, type: 'estate' })).id;
-          } else if (Object.keys(row).length) { await save('Sales', [{ auctionId: id, ...row }]); Object.assign(cur, row); }
+          } else if (Object.keys(row).length) { await save('Sales', [{ auctionId: id, ...row }]); Object.assign(cur, row); if (S && S.id === id) S.follow = null; }
           let note = null;
           if (text) note = (await api('/note', { auctionId: id, step: 'planning', text, source: 'slack' })).note;
           bg.remove(); toast(isNew ? 'Scorecard started.' : 'Saved.');
@@ -981,6 +1022,7 @@
     if (act === 'new-card') return newSaleModal(true);
     if (act === 'card-slack-new') return slackModal(true);
     if (act === 'card-slack') return slackModal(false);
+    if (act === 'slack-again') { followSlack(); document.getElementById('glance').innerHTML = glanceHtml(S.data.Sales[0]); return; }
     const st = t.closest('[data-slack-start]'); if (st) return slackModal(true, st.dataset.slackStart);
     if (act === 'copy-card') { try { await navigator.clipboard.writeText(location.href); toast('Link copied. Whoever opens it signs in first.'); } catch (err) { toast('Copy didn’t work here. Copy the address bar instead.', true); } return; }
     if (act === 'card-signed') return saveSale({ stage: 'prep', contractDate: today() }, 'Moved to active. Check the agreed fees next.');
@@ -1229,12 +1271,10 @@
       const removal = { ...base, payeeKey, kind: 'removal', label: 'Item removal fee', qty: String(qty), removalWhy: val('rm-why'), note: val('rm-note') };
       return add(removal);
     }
-    const fee = { ...base, payeeKey: isEst ? 'CLIENT' : val('fee-payee'), kind: FEE_FORM[feeKind].kind || feeKind, ...(document.getElementById('fee-agreed').checked ? { agreed: 'yes' } : {}),
-      label: feeKind === 'other' ? val('fee-label') : FEE_FORM[feeKind].label, qty: val('fee-qty'), lotNo: val('fee-lot'), itemName: val('fee-item'),
-      minimum: val('fee-min'), amount: val('fee-amt'), note: val('fee-note') };
-    if (['sort', 'access'].includes(feeKind) && !(Number(fee.qty) > 0)) return toast('Enter how many.', true);
-    if (feeKind === 'reserve' && (!fee.lotNo || !(Number(fee.minimum) > 0))) return toast('Enter the lot number and the agreed minimum.', true);
-    if (['cancel', 'other', 'minimums'].includes(feeKind) && !(Number(fee.amount) > 0)) return toast('Enter the amount.', true);
+    const fee = { ...base, payeeKey: isEst ? 'CLIENT' : val('fee-payee'), kind: feeKind, ...(document.getElementById('fee-agreed').checked ? { agreed: 'yes' } : {}),
+      label: feeKind === 'other' ? val('fee-label') : FEE_FORM[feeKind].label, qty: val('fee-qty'), amount: val('fee-amt'), note: val('fee-note') };
+    if (feeKind === 'sort' && !(Number(fee.qty) > 0)) return toast('Enter how many.', true);
+    if (['cancel', 'other'].includes(feeKind) && !(Number(fee.amount) > 0)) return toast('Enter the amount.', true);
     if (feeKind === 'other' && !fee.label) return toast('Give the fee a name.', true);
     return add(fee);
   });

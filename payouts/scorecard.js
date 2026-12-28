@@ -48,6 +48,8 @@
     return { text: out, removed };
   }
 
+  const CODES_LEFT_OUT = 'Something that looks like a door, alarm or lockbox code was left out. It stays in Slack.';
+
   const LABELS = [
     ['photoDate', /^photo\s+dates?(\(s\))?\s*:/i], ['catalogDue', /^catalog(ing)?\s+due\s*:/i], ['previewDue', /^(auction|catalog)\s+preview\s+sent(\s+by)?\s*:/i],
     ['liveDate', /^auction\s+live(\s+date)?\s*:/i], ['closePlan', /^auction\s+close(s)?(\s+date)?\s*:/i], ['pickupDate', /^pick\s*-?\s*up\s+date(\(s\)|s)?\s*:/i],
@@ -72,10 +74,14 @@
     return { days: out.sort(), odd };
   }
 
-  // Returns { fields, notes, warnings }. Nothing is saved from here: a person looks it over first.
+  // Contact info, address and dates that Slack is the place to change. Everything else is changed in the tool.
+  const SLACK_FIELDS = ['clientName', 'clientPhone', 'clientEmail', 'address', 'photoDate', 'photoEnd', 'catalogDue', 'previewDue', 'liveDate', 'closePlan', 'pickupDate', 'estLots', 'photosLink'];
+
+  // Returns { fields, notes, warnings, flagged }. flagged = fields that were found but look wrong, so they
+  // should not replace what's saved until a person has looked.
   function parseSlack(text, opts) {
     const o = opts || {}, base = o.created ? new Date(o.created) : new Date();
-    const fields = {}, warnings = [], keep = [];
+    const fields = {}, warnings = [], keep = [], flagged = new Set();
     let raw = String(text || '').replace(/\r/g, '').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ');
     const link = raw.match(/https:\/\/(?:drive|photos)\.google\.com\/[^\s)\]>"]+/);
     if (link) fields.photosLink = link[0];
@@ -87,12 +93,16 @@
       const parts = title.split(/\s+[-–—]+\s+/);
       if (parts.length > 1) fields.clientName = parts.pop().trim();
       fields.address = parts.join(' - ').replace(/\s+/g, ' ').trim();
-      if (!fields.clientName) warnings.push('The address and client name run together in the tab’s title, so check both.');
+      if (!fields.clientName) flagged.add('address'), warnings.push('The address and client name run together in the tab’s title, so check both.');
     }
-    const email = raw.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/);
+    // Look under "Contacts" first, so a phone or email mentioned higher up isn't taken for the client's.
+    const at = raw.search(/^[#\s]*contacts?\s*:?\s*$/im), block = at === -1 ? '' : raw.slice(at);
+    const ours = e => /@birdsnestauctions\.com$/i.test(e);
+    const findEmail = t => { const e = (t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).find(x => !ours(x)); return e && [e]; };
+    const email = findEmail(block) || findEmail(raw);
     if (email) fields.clientEmail = email[0].toLowerCase();
     const phoneRe = /(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/;
-    const phone = raw.match(phoneRe);
+    const phone = block.match(phoneRe) || raw.match(phoneRe);
     if (phone) { const d = phone[0].replace(/\D/g, '').slice(-10); fields.clientPhone = `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`; }
 
     let stickers = false, contacts = false;
@@ -105,7 +115,7 @@
       if (lab) {
         contacts = false;
         const r = readDays(plain.replace(lab[1], ''), base);
-        r.odd.forEach(x => warnings.push(`${DATES[lab[0]]}: ${x}.`));
+        r.odd.forEach(x => { warnings.push(`${DATES[lab[0]]}: ${x}.`); flagged.add(lab[0]); if (lab[0] === 'photoDate') flagged.add('photoEnd'); });
         if (r.days.length) {
           fields[lab[0]] = lab[0] === 'photoDate' ? r.days[0] : r.days[r.days.length - 1];
           if (lab[0] === 'photoDate' && r.days.length > 1) fields.photoEnd = r.days[r.days.length - 1];
@@ -128,14 +138,32 @@
     if (fields.clientName && fields.address && fields.address.toLowerCase().endsWith(' ' + fields.clientName.toLowerCase())) {
       fields.address = fields.address.slice(0, -fields.clientName.length).replace(/[\s,-]+$/, '');
       const i = warnings.findIndex(w => w.includes('run together')); if (i !== -1) warnings.splice(i, 1);
+      flagged.delete('address');
     }
     if (!fields.clientName) delete fields.clientName;
     const order = ['photoDate', 'catalogDue', 'previewDue', 'liveDate', 'closePlan', 'pickupDate'].filter(k => fields[k]);
-    order.forEach((k, i) => { if (i && fields[k] < fields[order[i - 1]]) warnings.push(`${DATES[k]} comes before ${DATES[order[i - 1]].toLowerCase()}.`); });
+    order.forEach((k, i) => { if (i && fields[k] < fields[order[i - 1]]) { warnings.push(`${DATES[k]} comes before ${DATES[order[i - 1]].toLowerCase()}.`); flagged.add(k).add(order[i - 1]); } });
     ['photoDate', 'previewDue', 'closePlan', 'pickupDate'].forEach(k => { if (!fields[k]) warnings.push(`No date found for ${DATES[k].toLowerCase()}.`); });
     const safe = removeSecrets(keep.join('\n'));
-    if (safe.removed) warnings.push('Something that looks like a door, alarm or lockbox code was left out. It stays in Slack.');
-    return { fields, notes: safe.text.replace(/\n{2,}/g, '\n').trim(), warnings };
+    if (safe.removed) warnings.push(CODES_LEFT_OUT);
+    return { fields, notes: safe.text.replace(/\n{2,}/g, '\n').trim(), warnings, flagged: [...flagged] };
+  }
+
+  // What a linked scorecard should take from its Slack tab: { row, from, moved, warnings }.
+  // row = columns to save. from = fields Slack supplies. moved = [field, before, after] for values that were
+  // already filled in. A field Slack doesn't have, or that looks wrong there, keeps what the scorecard has.
+  function followSlack(sale, parsed) {
+    const f = { ...parsed.fields }, row = {}, moved = [];
+    if (f.photoDate && !f.photoEnd) f.photoEnd = ''; // went from two photo days to one
+    const from = SLACK_FIELDS.filter(k => f[k] !== undefined && !parsed.flagged.includes(k));
+    from.forEach(k => {
+      const was = DATES[k] ? dayOf(sale[k]) : String(sale[k] || '').trim();
+      const plain = v => k === 'clientPhone' ? v.replace(/\D/g, '').slice(-10) : v.toLowerCase().replace(/\s+/g, ' ');
+      if (plain(was) === plain(f[k])) return;
+      row[k] = f[k];
+      if (was) moved.push([k, was, f[k]]);
+    });
+    return { row, from, moved, warnings: parsed.warnings.filter(w => w !== CODES_LEFT_OUT) };
   }
 
   // ---------- fee check ----------
@@ -164,14 +192,12 @@
     if (!sale.feesConfirmedAt && sale.type !== 'consignment') out.push('Nobody has entered the agreed fees from the contract yet, so there is nothing to check the payout against.');
     if (sale.cleanout === 'yes' && !rows.some(f => f.row && isCleanoutFee(f.row))) out.push('This job has a cleanout, but no cleanout fee is logged.');
     const min = Number(sale.minFee) || 0;
-    if (min && sale.type !== 'consignment' && result.closed) {
-      const share = result.payees.reduce((a, p) => a + p.share, 0);
-      const kept = Math.round((result.soldTotal - share + rows.filter(f => f.kind === 'sort').reduce((a, f) => a + f.amount, 0)) * 100) / 100;
-      const covered = rows.some(f => /minimum service/i.test(f.label));
-      if (kept < min && !covered) out.push(`The contract has a ${money(min)} minimum service fee. Our commission and sort fee come to ${money(kept)}, which is ${money(min - kept)} short. Check the contract and add the difference if it applies.`);
+    // The contract compares gross auction proceeds to the minimum service fee, and the client owes the difference.
+    if (min && sale.type !== 'consignment' && result.closed && result.soldTotal < min && !rows.some(f => /minimum service/i.test(f.label))) {
+      out.push(`The contract has a ${money(min)} minimum service fee and the auction brought in ${money(result.soldTotal)}. The client owes the ${money(min - result.soldTotal)} difference, and it isn’t logged.`);
     }
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, parseSlack, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, SLACK_FIELDS, parseSlack, followSlack, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });

@@ -87,6 +87,8 @@ input[type=tel],input[type=url]{border:1px solid var(--rule);border-radius:4px;p
 .agreed{background:var(--tint);border-radius:6px;padding:14px 16px;margin-bottom:16px}
 .fold{padding:0}.fold>summary{cursor:pointer;padding:14px 20px;font-weight:600;color:var(--teal-ink)}.fold>div{padding:4px 20px 20px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.grid .field{grid-template-columns:minmax(0,1fr)}.grid input{width:100%}
+.with-chart{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:22px;align-items:start}.chart{border:1px solid var(--rule);border-radius:6px;padding:10px 12px}.chart table{width:100%;margin-top:4px}.chart tr.on td{background:var(--warn-bg);color:var(--warn);font-weight:600}
+@media (max-width:760px){.with-chart{grid-template-columns:1fr}}
 .pick{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:center}.pick>input{width:auto}.pick>.meta{grid-column:2}
 @media (max-width:640px){.card-row,.glance{grid-template-columns:1fr}.dates{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}}
 .empty{color:var(--muted);padding:6px 0}
