@@ -454,12 +454,12 @@
     const log = S.data.Fees.filter(f => f.kind === 'removal').sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
     const totals = S.result.payees.filter(p => p.removals.length).map(p => {
       const n = p.removed, fee = M.removalFee(n), next = [10, 20, 30].find(x => x > n);
-      return `<p style="margin:0 0 6px">${isEst ? '' : `<b>${esc(p.name)}:</b> `}<b>${n} item${n === 1 ? '' : 's'}</b> count toward the fee, so the fee is <b>${money(fee)}</b>.${next ? ` <span class="meta">It becomes ${money(M.removalFee(next))} at ${next} items.</span>` : ''}</p>`;
+      return `<p style="margin:0 0 6px">${isEst ? '' : `<b>${esc(p.name)}:</b> `}<b>${n} item${n === 1 ? '' : 's'}</b> removed, so the fee is <b>${money(fee)}</b>.${next ? ` <span class="meta">It becomes ${money(M.removalFee(next))} at ${next} items.</span>` : ''}</p>`;
     }).join('');
     const keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
     return `${totals}${log.length ? `<div class="tbl"><table><thead><tr><th>Logged</th><th class="r">Items</th><th>Why</th><th></th></tr></thead><tbody>${log.map(f => `<tr>
         <td>${fmtShort(f.addedAt)}<div class="meta">${esc(f.addedBy)}</div></td><td class="r">${esc(f.qty)}</td>
-        <td>${f.removalWhy === 'exempt' ? `${M.REMOVAL_WHY.exempt} <span class="chip plain">Not counted</span>` : M.REMOVAL_WHY.mind}${isEst ? '' : ` <span class="meta">· ${esc(f.payeeKey)}</span>`}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}</td>
+        <td>${esc(M.REMOVAL_WHY[f.removalWhy] || '—')}${isEst ? '' : ` <span class="meta">· ${esc(f.payeeKey)}</span>`}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}</td>
         <td class="r"><button class="btn small link" data-fee-del="${esc(f.id)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing removed so far.</p>'}
       <form id="removal-form" style="margin-top:12px;display:grid;gap:8px"><div class="row">
         <label class="field" for="rm-qty">How many items?<input type="number" id="rm-qty" min="1" step="1" required style="width:110px"></label>
@@ -467,7 +467,7 @@
         ${isEst ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
         <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" placeholder="e.g. Reported by Heather, removed in AssetTrax"></label>
         <button class="btn" type="submit">Log it</button></div>
-        <span class="meta">Reports on the same sale are added together: 10–19 items $150, 20–29 $300, 30 or more $500.</span></form>`;
+        <span class="meta">Every removed item counts, and reports on the same sale are added together: 10–19 items $150, 20–29 $300, 30 or more $500.</span></form>`;
   }
 
   // Charge, waive or undo. Automatic lines (vehicle listing) and fees with nothing to charge have no buttons.

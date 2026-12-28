@@ -14,8 +14,8 @@
 //   Each fee is open, charged or waived. Open fees are deducted from the estimate but block the payout
 //   until someone charges or waives them. A waived fee is not deducted and needs a reason.
 //   Fees saved before this existed have no status and count as charged.
-//   Item removals: every report for a payee is added together, then the tier applies. Reports marked
-//   'exempt' (condition, authenticity, or set aside before sorting) don't count toward the tier.
+//   Item removals: every report for a payee is added together, then the tier applies. Every removed
+//   item counts, whatever the reason; the reason is kept for the record.
 //   Full refund:   client paid on the original price if "client paid" is on, otherwise nothing.
 //   Partial:       client paid on the reduced price unless "pay on original" is on.
 (function (root, factory) {
@@ -101,8 +101,8 @@
     other:    { name: 'Other fee' },
   };
   const REMOVAL_WHY = {
-    mind:   'Client changed their mind',
-    exempt: 'Condition, authenticity or set aside before sorting',
+    mind: 'Client changed their mind',
+    condition: 'Condition, authenticity or set aside before sorting',
   };
   // A waived fee with no reason is still open: nobody has explained it yet.
   function feeStatus(f) {
@@ -215,7 +215,7 @@
       const p = ensure(key);
       const kind = FEES[f.kind] ? f.kind : 'other';
       const qty = num(f.qty) || 0;
-      if (kind === 'removal') { p.removals.push(f); if (f.removalWhy !== 'exempt') p.removed += qty; return; }
+      if (kind === 'removal') { p.removals.push(f); p.removed += qty; return; }
       let amount, label = f.label || FEES[kind].name, detail = '';
       if (kind === 'sort') { amount = qty * 800; detail = `${qty} day${qty === 1 ? '' : 's'} × $800`; }
       else if (kind === 'access') { amount = qty * 250; detail = `${qty} missed appointment${qty === 1 ? '' : 's'} × $250`; }
@@ -232,8 +232,7 @@
     Object.values(payees).forEach(p => {
       if (p.removed > 0) {
         const fee = removalFee(p.removed);
-        const counted = p.removals.filter(f => f.removalWhy !== 'exempt');
-        p.fees.push({ kind: 'removal', row: counted[0], ids: counted.map(f => f.id), label: FEES.removal.name, amount: fee, status: groupStatus(counted),
+        p.fees.push({ kind: 'removal', row: p.removals[0], ids: p.removals.map(f => f.id), label: FEES.removal.name, amount: fee, status: groupStatus(p.removals),
           detail: `${p.removed} item${p.removed === 1 ? '' : 's'} removed${fee ? '' : ', under 10 so no fee'}` });
       }
       p.vehicleLots.forEach(l => p.fees.push({ kind: 'vehicleListing', label: 'Vehicle listing fee', detail: `Lot ${l.lotNo} ${l.name || ''}`.trim(), amount: 250, auto: true, status: 'charged' }));
