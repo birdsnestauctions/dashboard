@@ -50,7 +50,7 @@
     const h = location.hash;
     const on = k => (k === 'pending' ? (!h || h === '#' || h.startsWith('#sale') || h.startsWith('#statement')) : h.startsWith('#' + k)) ? ' class="on"' : '';
     return `<nav class="top noprint"><div class="in"><a href="#"><img src="logo.webp" alt="Bird’s Nest Auctions"></a>
-      <div class="links"><a href="#cards"${on('card')}>Scorecards</a><a href="#"${on('pending')}>Sales</a><a href="#refunds"${on('refunds')}>Refunds</a><a href="#paid"${on('paid')}>Paid</a></div>
+      <div class="links"><a href="#cards"${on('card')}>Projects</a><a href="#"${on('pending')}>Sales</a><a href="#refunds"${on('refunds')}>Refunds</a><a href="#paid"${on('paid')}>Paid</a></div>
       <div class="who">${esc(me ? me.name : '')} <button class="btn small" data-act="signout">Sign out</button></div></div></nav>`;
   }
 
@@ -157,10 +157,10 @@
   function newSaleModal(card) {
     const bg = document.createElement('div'); bg.className = 'modal-bg';
     bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="ns-title"><h2 id="ns-title">${card ? 'New project' : 'New sale'}</h2>
-      <p class="sub">${card ? 'Start it at the estimate or once the contract is signed. You can add the rest later.' : 'Use this on photo day, before the sale is in BidPath. Link it to the BidPath auction once Heather sends it over.'}</p>
+      <p class="sub">${card ? 'Start it at the quote or once the contract is signed. You can add the rest later.' : 'Use this on photo day, before the sale is in BidPath. Link it to the BidPath auction once Heather sends it over.'}</p>
       <form id="ns-form" style="display:grid;gap:12px">
         ${card ? `<fieldset style="border:none;padding:0;margin:0;display:flex;gap:16px;flex-wrap:wrap"><legend class="label" style="margin-bottom:4px">Where is it now?</legend>
-          <label><input type="radio" name="ns-stage" value="estimate" checked> Estimate</label><label><input type="radio" name="ns-stage" value="prep"> Contract signed</label></fieldset>` : ''}
+          <label><input type="radio" name="ns-stage" value="estimate" checked> Quote</label><label><input type="radio" name="ns-stage" value="prep"> Contract signed</label></fieldset>` : ''}
         <label class="field" for="ns-name">${card ? 'Street and town' : 'Sale name, as it reads in AssetTrax'}<input type="text" id="ns-name" required placeholder="e.g. 12 Oak St, Derry"></label>
         <fieldset style="border:none;padding:0;margin:0;display:flex;gap:16px;flex-wrap:wrap"><legend class="label" style="margin-bottom:4px">Type</legend>
           <label><input type="radio" name="ns-type" value="estate" checked> Estate sale</label><label><input type="radio" name="ns-type" value="consignment"> Consignment</label></fieldset>
@@ -168,7 +168,7 @@
         <div class="row"><label class="field" for="ns-photo">Photo day<input type="date" id="ns-photo"></label><label class="field" for="ns-at">AssetTrax sale number<input type="text" id="ns-at" placeholder="Optional"></label></div>
         <div class="row" style="align-items:center"><label><input type="checkbox" id="ns-clean"> This job includes a cleanout</label>
           <label class="field" for="ns-cday" id="ns-cday-wrap" hidden>Cleanout day<input type="date" id="ns-cday"></label></div>
-        <div class="row"><button class="btn primary" type="submit" id="ns-go">${card ? 'Start scorecard' : 'Create sale'}</button><button class="btn" type="button" data-close>Cancel</button></div>
+        <div class="row"><button class="btn primary" type="submit" id="ns-go">${card ? 'Start project' : 'Create sale'}</button><button class="btn" type="button" data-close>Cancel</button></div>
       </form></div>`;
     document.body.appendChild(bg);
     bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-close]')) bg.remove(); });
@@ -182,7 +182,7 @@
           photoDate: document.getElementById('ns-photo').value, assettraxNo: document.getElementById('ns-at').value.trim(),
           ...(card ? { stage: bg.querySelector('input[name=ns-stage]:checked').value, address: document.getElementById('ns-name').value.trim(), clientPhone: document.getElementById('ns-phone').value.trim() } : {}),
           ...(document.getElementById('ns-clean').checked ? { cleanout: 'yes', cleanoutDate: document.getElementById('ns-cday').value } : {}) });
-        bg.remove(); toast(card ? 'Scorecard started.' : 'Sale created.'); location.hash = (card ? '#card/' : '#sale/') + r.id;
+        bg.remove(); toast(card ? 'Project started.' : 'Sale created.'); location.hash = (card ? '#card/' : '#sale/') + r.id;
       } catch (err) { b.disabled = false; toast(err.message, true); }
     });
     document.getElementById('ns-name').focus();
@@ -231,7 +231,7 @@
     const data = await api('/sale/' + id);
     if (!data.Sales.length) throw new Error('This sale isn’t in the portal yet.');
     if (!S || S.id !== String(id)) { feeKind = 'sort'; waiving = null; }
-    data.Notes = data.Notes || [];
+    ['Notes', 'Deposits', 'Contacts'].forEach(t => { data[t] = data[t] || []; });
     S = { id: String(id), data, selected: S && S.id === String(id) ? S.selected : null };
     recompute();
   }
@@ -241,7 +241,7 @@
   }
   function recompute() {
     const d = S.data, sale = d.Sales[0];
-    const input = { sale, lots: d.Lots, fees: d.Fees, adjustments: d.Adjustments, payees: d.Payees };
+    const input = { sale, lots: d.Lots, fees: d.Fees, adjustments: d.Adjustments, payees: d.Payees, deposits: d.Deposits };
     S.result = M.compute(input);
     S.base = M.compute({ ...input, lots: baselineLots(), adjustments: [] });
     persistSummary();
@@ -284,7 +284,7 @@
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><a href="#" class="meta">← Sales</a><h1>${esc(sale.name)}</h1>
         ${sale.presaleName && sale.presaleName !== sale.name ? `<div class="meta">${esc(sale.presaleName)}</div>` : ''}<div class="sub">${sub}</div></div>
-        <div class="row"><a class="btn" href="#card/${esc(S.id)}">Scorecard</a>${pre ? '' : `<button class="btn" data-act="sync">Refresh from BidPath</button>${closed && sale.stage !== 'paid' ? '<button class="btn" data-act="paid-outside">Paid outside the portal</button>' : ''}`}</div></div>
+        <div class="row"><a class="btn" href="#card/${esc(S.id)}">Project page</a>${pre ? '' : `<button class="btn" data-act="sync">Refresh from BidPath</button>${closed && sale.stage !== 'paid' ? '<button class="btn" data-act="paid-outside">Paid outside the portal</button>' : ''}`}</div></div>
       ${sale.stage === 'paid' && sale.paidOutside === 'yes' ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid outside the portal${sale.paidOutsideNote ? ': ' + esc(sale.paidOutsideNote) : ''}. Kept here for reference.</div>` : ''}
       <div id="paid-outside"></div>
       ${hasCleanout(sale) ? cleanoutHtml(sale) : ''}
@@ -350,6 +350,7 @@
       if (f.kind === 'refund' || f.kind === 'highValue') return refundEditor(adjFor(f.lotNo), 'sale');
       if (f.kind === 'setup') return `<div class="flag"><div class="t">Needs setup</div><div class="meta">${esc(f.text)} Check the type, client name and email in the box above, and switch to Consignment if it was a consignment sale.</div>
         <div class="row"><button class="btn small primary" data-act="confirm-setup">Type and client are right</button></div></div>`;
+      if (f.kind === 'deposit') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-check">Decide in the fee check</button></div></div>`;
       if (f.kind === 'fee') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-fees">Decide under Fees</button></div></div>`;
       const l = lotRow(f.lotNo) || {};
       if (f.kind === 'metal') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${esc(l.name)} · ${money(l.price)}</div>
@@ -434,7 +435,7 @@
         <td class="r">${p.soldCount}</td><td class="r">${money(p.general)}</td><td class="r">${p.special ? money(p.special) : '—'}</td>
         <td>${p.key === 'CLIENT' ? '<span class="meta">Estate rates</span>' : `<select id="rate-${esc(p.key)}" data-rate="${esc(p.key)}" aria-label="Pay ${esc(p.name)} as">
           <option value="client" ${p.rate === 'client' ? 'selected' : ''}>Consignor 50/50</option><option value="staff" ${p.rate === 'staff' ? 'selected' : ''}>Staff 100%</option><option value="house" ${p.rate === 'house' ? 'selected' : ''}>BNA house</option></select>`}</td>
-        <td class="r">${p.feeTotal ? '−' + money(p.feeTotal) : '—'}</td><td class="r"><b>${money(p.payout)}</b></td><td>${p.rate === 'house' ? '' : status}</td>
+        <td class="r">${p.feeTotal ? '−' + money(p.feeTotal) : '—'}${p.depositTotal ? `<div class="meta">+${money(p.depositTotal)} deposit</div>` : ''}</td><td class="r"><b>${money(p.payout)}</b></td><td>${p.rate === 'house' ? '' : status}</td>
         <td>${p.rate === 'house' || p.key === 'UNASSIGNED' ? '' : `<button class="btn small ${S.selected === p.key ? 'primary' : ''}" data-select="${esc(p.key)}">Close out</button>`}</td></tr>`;
     }).join('');
     return `<div class="tbl"><table><thead><tr><th>Payee</th><th class="r">Lots</th><th class="r">General</th><th class="r">Gold, silver, vehicles</th><th>Pay as</th><th class="r">Fees</th><th class="r">Payout</th><th>Status</th><th></th></tr></thead>
@@ -575,10 +576,11 @@
   // ----- close-out -----
   function emailText(p, row) {
     const sale = S.data.Sales[0];
+    const cc = p.key === 'CLIENT' ? C.ccList(S.data.Contacts).filter(x => x !== String(p.email || '').toLowerCase()) : [];
     const first = (p.name || '').split(/\s+/)[0] || 'there';
     const mailed = row.mailedOn ? fmtDate(row.mailedOn + 'T12:00:00') : '[date mailed]';
     return {
-      subject: 'Your Bird’s Nest Auctions payment is on its way',
+      cc, subject: 'Your Bird’s Nest Auctions payment is on its way',
       body: `Hi ${first},\n\nYour settlement check for ${sale.name} in the amount of ${money(p.payout)} was mailed on ${mailed}. Your settlement statement is enclosed with the check and lists every lot that sold.\n\nThank you for trusting Bird’s Nest Auctions with your sale. If you were happy with your experience, we would be grateful if you would take a moment to leave us a Google review: ${REVIEW_LINK}\n\nIf you have any questions about your statement, simply reply to this email.\n\nWarm regards,\n${me ? me.name : ''}\nBird’s Nest Auctions`,
     };
   }
@@ -605,7 +607,7 @@
         <label class="field" for="co-mail">Mailed on<input type="date" id="co-mail" data-payee-field="mailedOn" value="${esc(String(row.mailedOn || '').slice(0, 10))}"></label>
         <button class="btn" data-payee-save>Save</button></div></div></div>
       <div class="step ${emailed ? 'done' : ''}"><div class="num">${emailed ? '✓' : '3'}</div><div><h3>Send the payment confirmation email</h3>
-        <p class="meta">${p.email ? `To ${esc(p.email)}.` : 'No email on file. Add one on the sale settings first.'} Create the draft, review it in Missive, then send it from there.</p>
+        <p class="meta">${p.email ? `To ${esc(p.email)}${mail.cc.length ? `, CC ${esc(mail.cc.join(', '))}` : ''}.` : 'No email on file. Add one on the sale settings first.'} Create the draft, review it in Missive, then send it from there.</p>
         <div class="mail"><b>Subject: ${esc(mail.subject)}</b>\n\n${esc(mail.body)}</div>
         <div class="row" style="margin-top:8px"><button class="btn" data-missive ${p.email ? '' : 'disabled'}>Create draft in Missive</button><button class="btn" data-copy-mail>Copy email</button>
         <button class="btn ${emailed ? 'primary' : ''}" data-payee-toggle="emailed">${emailed ? 'Sent ✓' : 'Mark as sent'}</button></div></div></div>
@@ -652,6 +654,7 @@
     calc.push(`<tr class="sub"><td>Subtotal before fees</td><td>${money(b.share)}</td></tr>`);
     p.fees.filter(f => f.amount > 0).forEach(f => calc.push(`<tr class="less"><td>Less ${esc(f.label)}<div style="font-size:12px;color:#5d6b67">${esc(f.detail)}</div></td><td>−${money(f.amount)}</td></tr>`));
     if (lessAdj > 0) calc.push(`<tr class="less"><td>Less adjustments</td><td>−${money(lessAdj)}</td></tr>`);
+    if (p.depositTotal > 0) calc.push(`<tr><td>Plus the deposit you paid</td><td>${money(p.depositTotal)}</td></tr>`);
     calc.push(`<tr class="total"><td>Balance due</td><td>${money(p.payout)}</td></tr>`);
     const adjRows = p.lots.filter(l => l.adj).map(l => {
       const a = l.adj, r = M.REASONS[a.reason] || {}, cp = M.clientPaid(a);
@@ -753,36 +756,40 @@
   const today = () => C.isoDay(new Date());
   const safeLink = u => /^https:\/\//i.test(u || '') ? u : '';
   const stepText = s => s.stage === 'paid' ? 'Paid' : s.stage === 'lost' ? 'Didn’t go ahead' : C.STEPS[C.stepOf(s)];
-  const CARD_DATES = ['photoDate', 'previewDue', 'liveDate', 'closePlan', 'pickupDate', 'cleanoutDate'];
+  const CARD_DATES = ['photoDate', 'previewDue', 'closePlan', 'pickupDate', 'cleanoutDate'];
   const cardDate = (s, k) => k === 'closePlan' ? C.closeDay(s) : k === 'cleanoutDate' && !hasCleanout(s) ? '' : C.dayOf(s[k]);
   function nextDate(s) {
     const t = today();
     return CARD_DATES.map(k => [k, cardDate(s, k)]).filter(([, d]) => C.isDay(d) && d >= t).sort((a, b) => a[1].localeCompare(b[1]))[0];
   }
 
+  let quotes = []; // open quotes, so a new Slack channel can pick up where one left off
   async function renderCards() {
-    loading('Loading scorecards…');
+    loading('Loading projects…');
     let data; try { data = await api('/overview'); } catch (e) { return fail(e); }
     const done = s => s.stage === 'paid' || s.stage === 'lost';
     const line = s => {
       const fees = (data.Fees || []).filter(f => String(f.auctionId) === String(s.auctionId)), open = fees.filter(f => M.feeStatus(f) === 'open').length;
-      const n = nextDate(s), est = s.stage === 'estimate';
-      const hay = [s.name, s.presaleName, s.address, s.clientName, s.clientEmail, s.clientPhone, String(s.clientPhone || '').replace(/\D/g, ''), s.manager, s.saleNo && 'sale ' + s.saleNo].filter(Boolean).join(' ').toLowerCase();
+      const n = nextDate(s), est = s.stage === 'estimate', mine = x => String(x.auctionId) === String(s.auctionId);
+      const issues = C.openItems((data.Notes || []).filter(mine)).length, deps = (data.Deposits || []).filter(x => mine(x) && x.removed !== 'yes').map(M.depositStatus), people = C.liveContacts(data.Contacts).filter(mine);
+      const hay = [s.name, s.presaleName, s.address, s.clientName, s.clientEmail, s.clientPhone, String(s.clientPhone || '').replace(/\D/g, ''), s.manager, s.saleNo && 'sale ' + s.saleNo, ...people.flatMap(c => [c.name, c.email, String(c.phone || '').replace(/\D/g, '')])].filter(Boolean).join(' ').toLowerCase();
       return `<a class="card-row" href="#card/${esc(s.auctionId)}" data-hay="${esc(hay)}" data-done="${done(s) ? 1 : ''}" ${done(s) ? 'hidden' : ''}>
         <div><b>${esc(s.name)}</b><div class="meta">${esc([s.clientName, s.manager && 'run by ' + s.manager].filter(Boolean).join(', ') || (s.type === 'consignment' ? 'Consignment' : 'No client name yet'))}</div></div>
         <div><b>${esc(stepText(s))}</b><div class="meta">${n ? `${C.DATES[n[0]]} ${weekday(n[1])}` : done(s) ? '' : 'No upcoming date'}</div></div>
-        <div class="chips">${hasCleanout(s) ? '<span class="chip warn">Cleanout</span>' : ''}${!done(s) && open ? `<span class="chip plain">${open} open fee${open === 1 ? '' : 's'}</span>` : ''}${!done(s) && !est && s.type !== 'consignment' && !s.feesConfirmedAt ? '<span class="chip bad">Agreed fees not entered</span>' : ''}</div></a>`;
+        <div class="chips">${!done(s) && issues ? `<span class="chip bad">${issues} to follow up</span>` : ''}${!done(s) && deps.includes('waiting') ? '<span class="chip warn">Waiting on deposit</span>' : !done(s) && deps.some(d => d === 'open' || d === 'applied') ? '<span class="chip ok">Deposit received</span>' : ''}${hasCleanout(s) ? '<span class="chip warn">Cleanout</span>' : ''}${!done(s) && open ? `<span class="chip plain">${open} open fee${open === 1 ? '' : 's'}</span>` : ''}${!done(s) && !est && s.type !== 'consignment' && !s.feesConfirmedAt ? '<span class="chip bad">Agreed fees not entered</span>' : ''}</div></a>`;
     };
+    quotes = data.Sales.filter(s => s.stage === 'estimate');
     const key = s => (nextDate(s) || ['', '9999'])[1];
     const active = data.Sales.filter(s => !done(s) && s.stage !== 'estimate').sort((a, b) => key(a).localeCompare(key(b)));
     const ests = data.Sales.filter(s => s.stage === 'estimate'), fin = data.Sales.filter(done);
     app.innerHTML = nav() + `<div class="wrap">
-      <div class="head"><div><h1>Scorecards</h1><div class="sub">Everything about a project in one place, from the estimate to the payout.</div></div>
+      <div class="head"><div><h1>Projects</h1><div class="sub">Everything about a project in one place, from the quote to the payout.</div></div>
         <div class="row"><button class="btn primary" data-act="new-card">New project</button><button class="btn" data-act="card-slack-new">Start from Slack</button></div></div>
       <label class="field" for="card-q">Find a project<input type="text" id="card-q" placeholder="Street, town, client or phone" autocomplete="off" style="font-size:16px;padding:11px 12px"></label>
       <section class="panel" id="slack-new" hidden></section>
       <section class="panel" data-group><h2>Active projects</h2>${active.map(line).join('') || '<p class="empty">No active projects.</p>'}</section>
-      <section class="panel" data-group ${ests.length ? '' : 'hidden'}><h2>Estimates</h2>${ests.map(line).join('')}</section>
+      <section class="panel" data-group data-keep><div class="head" style="margin-bottom:6px"><h2 style="margin:0">Quotes</h2><button class="btn small" data-act="new-card">Start a quote</button></div>
+        <p class="meta" style="margin:0 0 8px">When the client signs, a quote moves up to active projects with everything already filled in.</p>${ests.map(line).join('') || '<p class="empty">No open quotes.</p>'}</section>
       <section class="panel" data-group data-finished hidden><h2>Finished</h2>${fin.map(line).join('')}</section>
       <p class="meta" id="card-none" hidden>Nothing matches that. Try the street name or the client’s last name.</p>
       ${fin.length ? `<p class="meta" id="card-fin">${fin.length} finished project${fin.length === 1 ? '' : 's'} not shown. Search to find ${fin.length === 1 ? 'it' : 'them'}.</p>` : ''}</div>`;
@@ -790,7 +797,7 @@
     api('/slack-jobs').then(r => {
       const box = document.getElementById('slack-new'), fresh = r.jobs.filter(j => !j.used && Date.now() - new Date(j.created) < 30 * DAY);
       if (!box || !fresh.length) return;
-      box.innerHTML = `<h2>New in Slack</h2>${fresh.slice(0, 6).map(j => `<div class="fee-line"><div><b>${esc(j.title)}</b><div class="meta">Channel made ${fmtShort(j.created)}</div></div><button class="btn small" data-slack-start="${esc(j.file)}">Start scorecard</button></div>`).join('')}`;
+      box.innerHTML = `<h2>New in Slack</h2>${fresh.slice(0, 6).map(j => `<div class="fee-line"><div><b>${esc(j.title)}</b><div class="meta">Channel made ${fmtShort(j.created)}${(q => q ? `. Looks like your quote for ${esc(q.name)}` : '')(C.matchQuote(quotes, C.parseSlack('', { title: 'Auction - ' + j.title }).fields))}</div></div><button class="btn small" data-slack-start="${esc(j.file)}">Start project</button></div>`).join('')}`;
       box.hidden = false;
     }).catch(() => {});
     // Bring linked projects up to date with Slack, then show the new dates unless someone is already searching.
@@ -802,36 +809,41 @@
     app.querySelectorAll('[data-group]').forEach(g => {
       let n = 0;
       g.querySelectorAll('[data-hay]').forEach(r => { const hit = words.every(w => r.dataset.hay.includes(w)) && (words.length || !r.dataset.done); r.hidden = !hit; if (hit) n++; });
-      if (words.length || g.querySelector('[data-hay]')) g.hidden = !n;
+      if (words.length || g.querySelector('[data-hay]')) g.hidden = !n && !(g.dataset.keep !== undefined && !words.length);
       if (n) any = true;
     });
     document.getElementById('card-none').hidden = any || !words.length;
     const f = document.getElementById('card-fin'); if (f) f.hidden = !!words.length;
   }
 
-  let noteDraft = { id: '', text: '' }, editingNote = null, cardOpen = {};
+  let noteDraft = { id: '', text: '', kind: '' }, editingNote = null, cardOpen = {};
   async function renderCard(id) {
-    if (!S || S.id !== String(id)) { loading('Loading scorecard…'); try { await loadSale(id); } catch (e) { return fail(e); } }
+    if (!S || S.id !== String(id)) { loading('Loading project…'); try { await loadSale(id); } catch (e) { return fail(e); } }
     else recompute();
-    if (noteDraft.id !== S.id) { noteDraft = { id: S.id, text: '' }; editingNote = null; cardOpen = {}; }
+    if (noteDraft.id !== S.id) { noteDraft = { id: S.id, text: '', kind: '' }; sorting = usingDeposit = null; editingNote = null; cardOpen = {}; }
     const s = S.data.Sales[0], est = s.stage === 'estimate', lost = s.stage === 'lost', step = C.stepOf(s), order = Object.keys(C.STEPS), at = order.indexOf(step);
     app.innerHTML = nav() + `<div class="wrap">
-      <div><a href="#cards" class="meta">← Scorecards</a>
+      <div><a href="#cards" class="meta">← Projects</a>
         <div class="head"><div><h1>${esc(s.name)}</h1><div class="sub" id="card-sub">${cardSub(s)}</div></div>
         <div class="row"><button class="btn small" data-act="copy-card">Copy link</button>${safeLink(s.slackLink) ? `<a class="btn small" href="${esc(s.slackLink)}" target="_blank" rel="noopener">Slack tab</a>` : ''}${safeLink(s.photosLink) ? `<a class="btn small" href="${esc(s.photosLink)}" target="_blank" rel="noopener">Site photos</a>` : ''}${est || lost ? '' : `<a class="btn small" href="#sale/${esc(S.id)}">Payout page</a>`}</div></div>
         <div class="path" aria-hidden="true">${order.map((_, i) => `<i class="${!lost && i <= at ? 'on' : ''}"></i>`).join('')}</div><div class="meta" style="margin-top:4px">Now: <b id="card-now">${esc(stepText(s))}</b></div></div>
-      ${est ? `<div class="warnbox head" style="align-items:center"><span>This is an estimate. When the contract is signed, everything here carries over.</span><span class="row"><button class="btn small primary" data-act="card-signed">Client signed</button><button class="btn small" data-act="card-lost">Didn’t go ahead</button></span></div>` : ''}
-      ${lost ? '<div class="warnbox head" style="align-items:center"><span>This one didn’t go ahead.</span><button class="btn small" data-act="card-reopen">Reopen the estimate</button></div>' : ''}
+      ${est ? `<div class="warnbox head" style="align-items:center"><span>This is a quote. When the contract is signed, everything here carries over.</span><span class="row"><button class="btn small primary" data-act="card-signed">Client signed</button><button class="btn small" data-act="card-lost">Didn’t go ahead</button></span></div>` : ''}
+      ${lost ? '<div class="warnbox head" style="align-items:center"><span>This one didn’t go ahead.</span><button class="btn small" data-act="card-reopen">Reopen the quote</button></div>' : ''}
       <section class="panel" id="glance">${glanceHtml(s)}</section>
       ${hasCleanout(s) ? `<div class="clean" style="display:block"><b>This job includes a cleanout</b>${C.isDay(cleanoutDay(s)) ? ', ' + weekday(cleanoutDay(s)) : '. No date set yet'}.</div>` : ''}
+      <div id="follow-up">${followUpHtml()}</div>
       <section class="panel"><h2>Notes</h2>${notesHtml(s, step)}</section>
       <section class="panel" id="card-fees"><h2>Fees</h2>${cardFeesHtml(s, est)}</section>
+      <section class="panel" id="deposits"><h2>Deposit</h2>${depositHtml(s)}</section>
+      <section class="panel" id="messages"><h2>Emails, texts and calls</h2><div id="message-list">${messagesHtml()}</div></section>
       ${box('removed', 'Items the client removed', removedHtml())}
       ${box('fees', 'Add, charge or waive a fee', `<div data-fees-box>${feesHtml()}</div>`)}
+      ${box('contacts', 'Extra contacts', contactsHtml())}
       ${box('details', 'Edit project details', `<div id="details-box">${detailsHtml(s)}</div>`)}
     </div>`;
     const old = S.follow && S.follow.at && Date.now() - new Date(S.follow.at) > 300000;
     if (s.slackFile && s.stage !== 'paid' && (!S.follow || old)) followSlack();
+    if (!S.msgs) loadMessages();
   }
   function glanceHtml(s) {
     const tel = String(s.clientPhone || '').replace(/[^\d+]/g, ''), map = s.address ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.address) : '';
@@ -840,11 +852,13 @@
     return `<div class="glance">
         <div><div class="label">Client</div><b>${esc(s.clientName) || '<span class="meta">Not entered</span>'}</b>
           ${tel ? `<div><a href="tel:${esc(tel)}">${esc(s.clientPhone)}</a></div>` : ''}${s.clientEmail ? `<div style="overflow-wrap:anywhere"><a href="mailto:${esc(s.clientEmail)}">${esc(s.clientEmail)}</a></div>` : ''}
-          ${map ? `<div style="margin-top:6px"><a href="${esc(map)}" target="_blank" rel="noopener">${esc(s.address)}</a></div>` : '<div class="meta">No address yet</div>'}</div>
+          ${map ? `<div style="margin-top:6px"><a href="${esc(map)}" target="_blank" rel="noopener">${esc(s.address)}</a></div>` : '<div class="meta">No address yet</div>'}
+          ${C.liveContacts(S.data.Contacts).map(c => `<div class="also"><b>${esc(c.name)}</b>${c.relation ? ` <span class="meta">${esc(c.relation)}</span>` : ''}${c.cc === 'yes' && c.email ? ' <span class="chip ok">CC</span>' : ''}${c.phone ? `<div><a href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></div>` : ''}${c.email ? `<div style="overflow-wrap:anywhere"><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></div>` : ''}</div>`).join('')}
+          <button class="btn small link" style="padding-left:0" data-act="add-contact">Add a contact</button>${C.ccList(S.data.Contacts).length ? '<button class="btn small link" data-act="copy-emails">Copy all emails</button>' : ''}</div>
         <div class="dates">${show.map(k => { const d = cardDate(s, k), n = next && next[0] === k;
           const end = k === 'photoDate' && C.isDay(C.dayOf(s.photoEnd)) && C.dayOf(s.photoEnd) !== d ? ' to ' + weekday(C.dayOf(s.photoEnd)) : '';
           return `<div class="${n ? 'next' : ''}"><span class="label">${C.DATES[k]}</span><b>${C.isDay(d) ? weekday(d) + end : '<span class="meta">Not set</span>'}</b>${n ? '<span class="meta">Next up</span>' : ''}</div>`; }).join('')}</div></div>
-        ${slackDay && realDay && slackDay !== realDay ? `<div class="warnbox" style="margin-top:12px">BidPath says this auction closes ${weekday(realDay)}, but the scorecard was given ${weekday(slackDay)}. The date shown is BidPath’s, so check which is right.</div>` : ''}
+        ${slackDay && realDay && slackDay !== realDay ? `<div class="warnbox" style="margin-top:12px">BidPath says this auction closes ${weekday(realDay)}, but this page has ${weekday(slackDay)}. The date shown is BidPath’s, so check which is right.</div>` : ''}
         ${s.type !== 'consignment' && s.estLots ? `<p class="meta" style="margin:10px 0 0">About ${esc(s.estLots)} stickers estimated.</p>` : ''}
         ${slackHtml(s)}`;
   }
@@ -872,27 +886,107 @@
     const s = at.data.Sales[0], put = (id, html) => { const x = document.getElementById(id); if (x) x.innerHTML = html; };
     el.innerHTML = glanceHtml(s); put('card-sub', cardSub(s)); put('card-now', esc(stepText(s)));
     if (!editingNote) put('note-list', noteListHtml());
+    if (r.row && (r.row.clientEmail || r.row.clientPhone)) loadMessages();
     if (!app.contains(document.activeElement) || !document.activeElement.closest('#card-details')) put('details-box', detailsHtml(s));
     if (r.notes && r.notes.length) toast('Updated from Slack.');
   }
   const cardSub = s => esc([s.clientName, s.manager && 'run by ' + s.manager, s.saleNo && 'Sale ' + s.saleNo].filter(Boolean).join(' · '));
   const box = (k, title, body) => `<details class="panel fold" data-fold="${k}" ${cardOpen[k] ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
 
+  // What's worth writing down changes with the step, so the box asks for it.
+  const ASK = {
+    estimate: 'What did you see at the walkthrough? What matters most to the client?', planning: 'Access, parking, what stays, who will be there?', photos: 'How did photos go? Any problems, or anything the client brought up?',
+    catalog: 'Anything holding up the catalog, or changes the client asked for?', live: 'Buyer questions, or lots that need attention?', pickup: 'How did pickup go? Anything left behind, damaged or not collected?', payout: 'Anything to settle before the check goes out?',
+  };
   function notesHtml(s, step) {
-    return noteForm('', { text: noteDraft.text, step }) + `<p class="meta" style="margin:6px 0 0">Your name and the time are added for you. Keep door, alarm and lockbox codes in Slack.</p><div id="note-list">${noteListHtml()}</div>`;
+    return noteForm('', { text: noteDraft.text, step, kind: noteDraft.kind }) + `<p class="meta" style="margin:6px 0 0">Your name and the time are added for you. Problems and client requests stay at the top of the page until someone marks them sorted. Keep door, alarm and lockbox codes in Slack.</p><div id="note-list">${noteListHtml()}</div>`;
   }
   function noteForm(id, n) {
     const opts = sel => Object.entries(C.STEPS).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
-    return `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text rows="3" placeholder="${id ? '' : 'What does the next person need to know?'}" required>${esc(n.text)}</textarea>
-      <div class="row" style="align-items:center"><label class="field" style="display:flex;align-items:center;gap:6px">Step<select data-note-step>${opts(n.step)}</select></label>
-      <label class="tick"><input type="checkbox" data-note-pay ${n.forPayout === 'yes' ? 'checked' : ''}> Payouts needs to see this</label>
+    return `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text rows="3" placeholder="${id ? '' : esc(ASK[n.step] || '')}" required>${esc(n.text)}</textarea>
+      <div class="row" style="align-items:center"><label class="field inline">This is a<select data-note-kind>${Object.entries(C.NOTE_KINDS).map(([k, v]) => `<option value="${k}" ${k === (n.kind || '') ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="field inline">Step<select data-note-step>${opts(n.step)}</select></label>
+      <label class="tick"><input type="checkbox" data-note-pay ${n.forPayout === 'yes' ? 'checked' : ''}> Commission note</label>
       <button class="btn primary" type="submit">${id ? 'Save' : 'Add note'}</button>${id ? '<button class="btn link" type="button" data-act="note-cancel">Cancel</button>' : ''}</div></form>`;
   }
+  const kindChip = n => n.kind ? `<span class="chip ${n.resolvedAt ? 'ok' : n.kind === 'issue' ? 'bad' : 'warn'}">${esc(C.NOTE_KINDS[n.kind] || '')}${n.resolvedAt ? ', sorted' : ''}</span> ` : '';
+  // Grouped by step, newest step first, so the page reads as the story of the project.
   function noteListHtml() {
     const list = C.liveNotes(S.data.Notes).slice().sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
-    return `${list.map(n => `<div class="entry">${editingNote === n.id ? noteForm(n.id, n) : `<div class="entry-text">${esc(n.text)}</div>
-        <div class="meta"><span class="chip plain">${esc(C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">For payouts</span>' : ''} ${noteStamp(n)}
-        <button class="btn small link" data-note-edit="${esc(n.id)}">Edit</button><button class="btn small link" data-note-del="${esc(n.id)}">Remove</button></div>`}</div>`).join('') || '<p class="empty" style="margin-top:10px">No notes yet.</p>'}`;
+    if (!list.length) return '<p class="empty" style="margin-top:10px">No notes yet.</p>';
+    return Object.keys(C.STEPS).reverse().map(k => {
+      const at = list.filter(n => (C.STEPS[n.step] ? n.step : 'planning') === k); if (!at.length) return '';
+      return `<h3 class="step-head">${esc(C.STEPS[k])}</h3>${at.map(n => `<div class="entry">${editingNote === n.id ? noteForm(n.id, n) : `<div class="entry-text">${esc(n.text)}</div>
+        ${n.resolvedAt ? `<div class="entry-text meta">Sorted by ${esc(n.resolvedBy)}, ${stampAt(n.resolvedAt)}${n.outcome ? ': ' + esc(n.outcome) : ''} <button class="btn small link" data-note-reopen="${esc(n.id)}">Reopen</button></div>` : ''}
+        <div class="meta">${kindChip(n)}${n.forPayout === 'yes' ? '<span class="chip warn">Commission note</span> ' : ''}${noteStamp(n)}
+        <button class="btn small link" data-note-edit="${esc(n.id)}">Edit</button><button class="btn small link" data-note-del="${esc(n.id)}">Remove</button></div>`}</div>`).join('')}`;
+    }).join('');
+  }
+  let sorting = null; // the problem whose "what happened" box is open
+  function followUpHtml() {
+    const open = C.openItems(S.data.Notes).slice().sort((a, b) => String(a.addedAt).localeCompare(String(b.addedAt)));
+    if (!open.length) return '';
+    return `<section class="panel"><h2>Needs follow-up</h2><div class="flags">${open.map(n => `<div class="flag"><div class="entry-text" style="margin:0">${esc(n.text)}</div>
+      <div class="meta">${kindChip(n)}${esc(C.STEPS[n.step] || '')}. ${noteStamp(n)}</div>
+      ${sorting === n.id ? `<form class="row" data-sort-form="${esc(n.id)}"><label class="field" style="flex:1;min-width:220px">How was it sorted?<input type="text" id="sort-how" required></label><button class="btn small primary" type="submit">Save</button><button class="btn small link" type="button" data-act="sort-cancel">Cancel</button></form>`
+        : `<div class="row"><button class="btn small" data-note-sort="${esc(n.id)}">Mark sorted</button></div>`}</div>`).join('')}</div></section>`;
+  }
+
+  // ----- deposits -----
+  const payeeKeys = () => S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
+  let usingDeposit = null;
+  function depositHtml(s, short) {
+    const cons = s.type === 'consignment', list = S.result.payees.flatMap(p => p.deposits.map(d => ({ ...d, payee: p }))), day = d => C.isDay(C.dayOf(d)) ? weekday(C.dayOf(d)) : '';
+    const rows = list.map(d => { const r = d.row, st = d.status, id = esc(d.id), paid = (d.payee.row || {}).paidAt;
+      const chip = { waiting: '<span class="chip warn">Not received yet</span>', open: '<span class="chip plain">Received</span>', applied: '<span class="chip ok">Applied to the payout</span>', other: '<span class="chip plain">Used another way</span>' }[st];
+      return `<div class="fee-line"><div><b>${money(d.amount)}</b> ${chip}${cons ? ` <span class="meta">${esc(d.payee.name)}</span>` : ''}
+          <div class="meta">${[r.askedOn && 'Asked for ' + day(r.askedOn), r.receivedOn && 'Received ' + day(r.receivedOn), r.method].filter(Boolean).map(esc).join(', ')}</div>${r.note ? `<div class="meta">${esc(r.note)}</div>` : ''}${st === 'other' ? `<div class="meta">${esc(r.reason)}</div>` : ''}
+          <div class="meta">Added by ${esc(r.addedBy)}, ${stampAt(r.addedAt)}${r.decidedBy ? `. Decided by ${esc(r.decidedBy)}, ${stampAt(r.decidedAt)}` : ''}</div>
+          ${st === 'waiting' ? `<form class="row" data-dep-got="${id}" style="margin-top:6px"><label class="field">Received on<input type="date" name="on" value="${today()}" required></label><label class="field">How<input type="text" name="how" placeholder="Check, Zelle…" style="width:130px"></label><button class="btn small primary" type="submit">Mark received</button></form>` : ''}
+          ${usingDeposit === d.id ? `<form class="row" data-dep-other="${id}" style="margin-top:6px"><label class="field" style="flex:1;min-width:220px">How was it used?<input type="text" name="why" placeholder="e.g. Refunded by check on Jan 4" required></label><button class="btn small primary" type="submit">Save</button><button class="btn small link" type="button" data-act="dep-cancel">Cancel</button></form>` : ''}</div>
+        <div class="row" style="align-content:start;justify-content:flex-end">${paid ? '' : st === 'open' ? (usingDeposit === d.id ? '' : `<button class="btn small primary" data-dep-use="${id}">Apply to the payout</button><button class="btn small" data-dep-why="${id}">Used another way</button>`) : st === 'waiting' ? '' : `<button class="btn small link" data-dep-undo="${id}">Undo</button>`}${paid || st === 'applied' ? '' : `<button class="btn small link" data-dep-del="${id}">Remove</button>`}</div></div>`; }).join('');
+    const got = list.filter(d => d.status === 'open' || d.status === 'applied').reduce((a, d) => a + d.amount, 0), fees = S.result.feeTotal;
+    const sum = got ? `<p style="margin:0 0 6px"><b>${money(got)}</b> received toward <b>${money(fees)}</b> in fees so far${fees > got ? `, which leaves <b>${money(fees - got)}</b> to come out of the sale` : fees ? ', so the fees are covered' : ''}. <span class="meta">Applying it adds the deposit back to the client’s payout, since the full fees are deducted there.</span></p>` : '';
+    if (short) return list.length ? sum + rows : '<p class="empty">No deposit on this project.</p>';
+    return `${sum}${rows || '<p class="empty">No deposit recorded.</p>'}
+      <form id="deposit-form" class="row" style="margin-top:12px"><label class="field">Deposit ($)<input type="number" id="dep-amt" min="0.01" step="0.01" required style="width:120px"></label>
+        ${cons ? `<label class="field">Consignor<select id="dep-payee">${payeeKeys().map(k => `<option>${esc(k)}</option>`).join('')}</select></label>` : ''}
+        <label class="field">Received on<input type="date" id="dep-on"></label><label class="field">How<input type="text" id="dep-how" placeholder="Check, Zelle…" style="width:130px"></label>
+        <label class="field" style="flex:1;min-width:160px">Note<input type="text" id="dep-note" placeholder="Optional"></label><button class="btn" type="submit">Add deposit</button></form>
+      <p class="meta" style="margin:6px 0 0">Leave “Received on” empty if you’ve asked for it but it hasn’t come in.</p>`;
+  }
+  async function saveDeposit(id, row, msg) {
+    try { await save('Deposits', [{ id, auctionId: S.id, ...row }]); Object.assign(S.data.Deposits.find(d => d.id === id), row); usingDeposit = null; toast(msg); rerender(); } catch (err) { toast(err.message, true); }
+  }
+
+  // ----- extra contacts -----
+  function contactsHtml() {
+    const list = C.liveContacts(S.data.Contacts);
+    return `<p class="meta" style="margin:0 0 6px">A spouse, sibling or anyone else who needs updates. People marked CC are copied on the payment email the portal drafts, and “Copy all emails” gives you the whole list for anything you write yourself.</p>
+      ${list.map(c => `<div class="fee-line"><div><b>${esc(c.name)}</b>${c.relation ? ` <span class="meta">${esc(c.relation)}</span>` : ''}<div class="meta">${esc([c.email, c.phone].filter(Boolean).join(', '))}</div><div class="meta">Added by ${esc(c.addedBy)}, ${stampAt(c.addedAt)}</div></div>
+        <div class="row" style="align-items:center">${c.email ? `<label class="tick"><input type="checkbox" data-contact-cc="${esc(c.id)}" ${c.cc === 'yes' ? 'checked' : ''}> CC</label>` : ''}<button class="btn small link" data-contact-del="${esc(c.id)}">Remove</button></div></div>`).join('')}
+      <form id="contact-form" style="display:grid;gap:10px;margin-top:12px"><div class="grid"><label class="field">Name<input type="text" id="ct-name" required></label><label class="field">Who are they?<input type="text" id="ct-rel" placeholder="Spouse, sister, attorney…"></label>
+        <label class="field">Email<input type="email" id="ct-email"></label><label class="field">Phone<input type="tel" id="ct-phone"></label></div>
+        <div class="row" style="align-items:center"><label class="tick"><input type="checkbox" id="ct-cc" checked> CC on client emails</label><button class="btn primary" type="submit">Add contact</button></div></form>`;
+  }
+
+  // ----- emails, texts and calls: read live from Missive and Quo, never saved here -----
+  function messagesHtml() {
+    const m = S.msgs;
+    if (!m || m.loading) return '<p class="empty">Looking for messages…</p>';
+    if (m.error) return `<p class="empty">${esc(m.error)}</p>`;
+    if (!m.on.missive && !m.on.quo) return '<p class="empty">Missive and Quo aren’t connected yet. Once they are, this client’s emails, texts and calls show up here.</p>';
+    const icon = { email: 'Email', text: 'Text', call: 'Call' }, all = S.allMsgs, items = all ? m.items : m.items.slice(0, 6);
+    const off = [!m.on.missive && 'Missive', !m.on.quo && 'Quo'].filter(Boolean);
+    return `${m.problems.map(p => `<div class="warnbox">${esc(p)}</div>`).join('')}${items.map(x => `<div class="entry"><div class="entry-text">${safeLink(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.text)}</a>` : esc(x.text)}</div>
+      <div class="meta"><span class="chip plain">${icon[x.kind]}</span> ${esc(x.who)}, ${stampAt(x.at)}${x.count > 1 ? `, ${x.count} messages` : ''}</div></div>`).join('') || `<p class="empty">${m.emails || m.phones ? 'Nothing found for this client’s email or phone.' : 'Add the client’s email or phone to find their messages.'}</p>`}
+      ${!all && m.items.length > 6 ? `<button class="btn small" data-act="all-msgs">Show ${m.items.length - 6} more</button>` : ''}
+      ${off.length ? `<p class="meta">${off[0]} isn’t connected yet.</p>` : ''}`;
+  }
+  async function loadMessages() {
+    const at = S; at.msgs = { loading: true };
+    try { at.msgs = await api('/messages/' + at.id); } catch (err) { at.msgs = { error: err.message }; }
+    const el = document.getElementById('message-list'); if (S === at && el) el.innerHTML = messagesHtml();
   }
   const noteStamp = n => `<b>${esc(n.addedBy)}</b>, ${stampAt(n.addedAt)}${n.source === 'slack' ? ', from the Slack tab' : ''}${n.editedAt ? `. Edited by ${esc(n.editedBy)}, ${stampAt(n.editedAt)}` : ''}`;
 
@@ -924,7 +1018,7 @@
     return form + feeSplitHtml();
   }
   const EDIT = [['name', 'Project name', 'text'], ['clientName', 'Client name', 'text'], ['clientPhone', 'Client phone', 'tel'], ['clientEmail', 'Client email', 'email'], ['address', 'Address', 'text'], ['manager', 'Project manager', 'text'],
-    ['photoDate', 'Photo day', 'date'], ['photoEnd', 'Last photo day, if more than one', 'date'], ['catalogDue', 'Cataloging done', 'date'], ['previewDue', 'Catalog due to client', 'date'], ['liveDate', 'Auction opens', 'date'],
+    ['photoDate', 'Photo day', 'date'], ['photoEnd', 'Last photo day, if more than one', 'date'], ['previewDue', 'Catalog due to client', 'date'],
     ['closePlan', 'Auction closes', 'date'], ['pickupDate', 'Pickup', 'date'], ['cleanoutDate', 'Cleanout', 'date'], ['contractDate', 'Contract signed', 'date'], ['estLots', 'Estimated stickers', 'text'], ['photosLink', 'Site photos link', 'url']];
   const editInput = ([k, l, t], v, locked) => `<label class="field">${l}<input type="${t}" ${locked ? 'disabled' : `data-card-field="${k}"`} value="${esc(t === 'date' ? C.dayOf(v) : v)}"></label>`;
   function detailsHtml(s) {
@@ -937,12 +1031,14 @@
   // ----- the last look before money goes out -----
   function feeCheckHtml() {
     const s = S.data.Sales[0], state = C.feeCheck(s, S.result), gaps = C.feeGaps(s, S.result, money), notes = C.payoutNotes(S.data.Notes);
-    return `<div class="head" style="margin-bottom:10px"><div><h2 style="margin:0">Fee check</h2><div class="sub">Make sure every fee is in the payout. <a href="#card/${esc(S.id)}">Open the full scorecard</a></div></div>
+    return `<div class="head" style="margin-bottom:10px"><div><h2 style="margin:0">Fee check</h2><div class="sub">Make sure every fee is in the payout. <a href="#card/${esc(S.id)}">Open the full project page</a></div></div>
         ${state === 'ok' ? `<span class="chip ok">Checked by ${esc(s.feesCheckedBy)}, ${stampAt(s.feesCheckedAt)}</span>` : ''}</div>
       ${state === 'changed' ? `<div class="badbox" style="margin-bottom:10px">A fee changed after ${esc(s.feesCheckedBy)} checked on ${stampAt(s.feesCheckedAt)}. Please look again.</div>` : ''}
       ${state !== 'ok' && gaps.length ? `<div class="flags" style="margin-bottom:12px">${gaps.map(g => `<div class="flag"><div>${esc(g)}</div></div>`).join('')}</div>` : ''}
       ${feeSplitHtml()}
-      <h3 style="margin-top:14px">Notes that mention money</h3>${notes.map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta"><span class="chip plain">${esc(C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">For payouts</span>' : ''} ${noteStamp(n)}</div></div>`).join('') || '<p class="empty">None.</p>'}
+      <h3 style="margin-top:14px">Deposit</h3>${depositHtml(s, true)}
+      ${C.openItems(S.data.Notes).length ? `<h3 style="margin-top:14px">Still needs follow-up</h3>${C.openItems(S.data.Notes).map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta">${kindChip(n)}${noteStamp(n)}</div></div>`).join('')}` : ''}
+      <h3 style="margin-top:14px">Commission notes</h3>${notes.map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta"><span class="chip plain">${esc(C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">Commission note</span>' : ''} ${noteStamp(n)}</div></div>`).join('') || '<p class="empty">None.</p>'}
       ${state === 'ok' ? '' : '<div class="row" style="margin-top:12px"><button class="btn primary" data-act="fees-checked">All fees are covered</button><span class="meta">Records your name and the time. The payout can’t be marked paid until this is done.</span></div>'}`;
   }
 
@@ -957,7 +1053,7 @@
     bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-close]')) bg.remove(); });
 
     const review = r => {
-      const labels = Object.fromEntries(EDIT.map(f => [f[0], f]));
+      const labels = Object.fromEntries(EDIT.map(f => [f[0], f])), hit = isNew ? C.matchQuote(quotes, r.fields) : null;
       const same = k => String(cur[k] || '').trim() === String(r.fields[k]).trim() || (labels[k][2] === 'date' && C.dayOf(cur[k]) === r.fields[k]);
       const keys = EDIT.map(f => f[0]).filter(k => r.fields[k]), changed = keys.filter(k => !same(k));
       const seen = !isNew && C.liveNotes(S.data.Notes).some(n => n.text.trim() === r.notes);
@@ -965,9 +1061,10 @@
       draw(`<h2 id="sl-title">${isNew ? 'Start this project' : 'Check these before saving'}</h2>
         ${r.warnings.length ? `<div class="warnbox">${r.warnings.map(esc).join('<br>')}</div>` : ''}
         <form id="sl-form" style="display:grid;gap:12px">
-        ${changed.length ? `<div class="grid">${changed.map(k => `<div class="pick"><input type="checkbox" checked data-use="${k}" aria-label="Use ${esc(labels[k][1])}">${editInput(labels[k], r.fields[k])}${cur[k] ? `<div class="meta">Scorecard has ${esc(shown(k, cur[k]))}</div>` : ''}</div>`).join('')}</div>` : '<p class="empty">The contact info and dates already match Slack.</p>'}
+        ${isNew && quotes.length ? `<label class="field">Did this start as a quote?<select id="sl-quote"><option value="">No, start a new project</option>${quotes.map(q => `<option value="${esc(q.auctionId)}" ${hit === q ? 'selected' : ''}>Yes, ${esc([q.name, q.clientName].filter(Boolean).join(', '))}</option>`).join('')}</select><span class="meta" style="font-weight:400">Its notes, quoted fees, deposit and contacts come along.</span></label>` : ''}
+        ${changed.length ? `<div class="grid">${changed.map(k => `<div class="pick"><input type="checkbox" checked data-use="${k}" aria-label="Use ${esc(labels[k][1])}">${editInput(labels[k], r.fields[k])}${cur[k] ? `<div class="meta">This page has ${esc(shown(k, cur[k]))}</div>` : ''}</div>`).join('')}</div>` : '<p class="empty">The contact info and dates already match Slack.</p>'}
         ${r.notes && !seen ? `<label class="tick"><input type="checkbox" id="sl-usenote" checked> Add these as a site visit note</label><textarea id="sl-note" rows="6" aria-label="Site visit notes">${esc(r.notes)}</textarea>` : ''}
-        <div class="row">${changed.length || (r.notes && !seen) ? `<button class="btn primary" type="submit" id="sl-go">${isNew ? 'Start scorecard' : 'Save to the scorecard'}</button>` : ''}<button class="btn" type="button" data-close>${changed.length ? 'Cancel' : 'Close'}</button></div></form>`);
+        <div class="row">${changed.length || (r.notes && !seen) ? `<button class="btn primary" type="submit" id="sl-go">${isNew ? 'Start project' : 'Save to the project'}</button>` : ''}<button class="btn" type="button" data-close>${changed.length ? 'Cancel' : 'Close'}</button></div></form>`);
       document.getElementById('sl-form').addEventListener('submit', async e => {
         e.preventDefault();
         const go = document.getElementById('sl-go'); go.disabled = true;
@@ -979,11 +1076,13 @@
           let id = sid;
           if (isNew) {
             if (!row.address) { go.disabled = false; return toast('The project needs an address.', true); }
-            id = (await api('/create', { ...row, name: row.address, type: 'estate' })).id;
+            const from = (document.getElementById('sl-quote') || {}).value;
+            if (from) { id = from; await save('Sales', [{ auctionId: id, ...row, stage: 'prep', contractDate: C.isoDay(r.created ? new Date(r.created) : new Date()) }]); if (S && S.id === id) S = null; }
+            else id = (await api('/create', { ...row, name: row.address, type: 'estate' })).id;
           } else if (Object.keys(row).length) { await save('Sales', [{ auctionId: id, ...row }]); Object.assign(cur, row); if (S && S.id === id) S.follow = null; }
           let note = null;
           if (text) note = (await api('/note', { auctionId: id, step: 'planning', text, source: 'slack' })).note;
-          bg.remove(); toast(isNew ? 'Scorecard started.' : 'Saved.');
+          bg.remove(); toast(isNew ? 'Project started.' : 'Saved.');
           if (isNew) location.hash = '#card/' + id;
           else { if (note && S && S.id === id) S.data.Notes.push(note); rerender(); }
         } catch (err) { go.disabled = false; toast(err.message, true); }
@@ -1007,7 +1106,18 @@
     try { const r = await api('/slack-jobs'); choose(r.jobs, r.connected, note); } catch (err) { choose([], false, note || err.message); }
   }
 
-  // ----- scorecard events -----
+  async function saveContact(id, row, msg) {
+    try {
+      await save('Contacts', [{ id, auctionId: S.id, ...row }]);
+      const old = S.data.Contacts.find(c => c.id === id); old ? Object.assign(old, row) : S.data.Contacts.push({ id, auctionId: S.id, ...row });
+      cardOpen.contacts = true; S.msgs = null; toast(msg); rerender();
+    } catch (err) { toast(err.message, true); }
+  }
+  async function sortNote(id, resolve, outcome) {
+    try { const { note } = await api('/note', { auctionId: S.id, id, resolve, outcome }); S.data.Notes = S.data.Notes.map(n => n.id === id ? note : n); sorting = null; toast(resolve === 'yes' ? 'Sorted.' : 'Reopened.'); rerender(); } catch (err) { toast(err.message, true); }
+  }
+
+  // ----- project page events -----
   async function saveSale(row, msg) {
     try { await save('Sales', [{ auctionId: S.id, ...row }]); Object.assign(S.data.Sales[0], row); toast(msg || 'Saved.'); rerender(); return true; }
     catch (err) { toast(err.message, true); return false; }
@@ -1016,6 +1126,8 @@
   app.addEventListener('input', e => {
     if (e.target.id === 'card-q') filterCards(e.target.value);
     if (e.target.matches('[data-note-text]') && !e.target.closest('form').dataset.noteForm) noteDraft.text = e.target.value;
+    if (e.target.matches('[data-note-kind]') && !e.target.closest('form').dataset.noteForm) noteDraft.kind = e.target.value;
+    if (e.target.dataset.contactCc) saveContact(e.target.dataset.contactCc, { cc: e.target.checked ? 'yes' : '' }, 'Saved.');
   });
   app.addEventListener('click', async e => {
     const t = e.target, act = t.closest('[data-act]')?.dataset.act;
@@ -1031,6 +1143,21 @@
     if (act === 'edit-agreed') { cardOpen.agreed = true; return rerender(); }
     if (act === 'fees-checked') return saveSale({ feesCheckedBy: me.name, feesCheckedAt: nowIso(), feesCheckedStamp: C.feeStamp(S.result) }, 'Fee check recorded.');
     if (act === 'note-cancel') { editingNote = null; return rerender(); }
+    if (act === 'sort-cancel') { sorting = null; return rerender(); }
+    if (act === 'dep-cancel') { usingDeposit = null; return rerender(); }
+    if (act === 'all-msgs') { S.allMsgs = true; document.getElementById('message-list').innerHTML = messagesHtml(); return; }
+    if (act === 'add-contact') { cardOpen.contacts = true; const d = document.querySelector('[data-fold=contacts]'); d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'center' }); document.getElementById('ct-name').focus({ preventScroll: true }); return; }
+    if (act === 'copy-emails') { const all = [S.data.Sales[0].clientEmail, ...C.ccList(S.data.Contacts)].filter(Boolean).join(', '); try { await navigator.clipboard.writeText(all); toast('Copied: ' + all); } catch (err) { toast(all, true); } return; }
+    const so = t.closest('[data-note-sort]'); if (so) { sorting = so.dataset.noteSort; rerender(); document.getElementById('sort-how').focus(); return; }
+    const ro = t.closest('[data-note-reopen]'); if (ro) return sortNote(ro.dataset.noteReopen, 'no', '');
+    const du = t.closest('[data-dep-use],[data-dep-undo]'); if (du) { const undo = !du.dataset.depUse; return saveDeposit(du.dataset.depUse || du.dataset.depUndo, { use: undo ? '' : 'applied', reason: '', decidedBy: undo ? '' : me.name, decidedAt: undo ? '' : nowIso() }, undo ? 'Undone.' : 'Deposit applied to the payout.'); }
+    const dw = t.closest('[data-dep-why]'); if (dw) { usingDeposit = dw.dataset.depWhy; return rerender(); }
+    const gone = t.closest('[data-dep-del],[data-contact-del]');
+    if (gone) {
+      if (!gone.dataset.sure) { gone.dataset.sure = 1; gone.textContent = 'Tap again to remove'; return; }
+      if (gone.dataset.depDel) return saveDeposit(gone.dataset.depDel, { removed: 'yes' }, 'Deposit removed.');
+      return saveContact(gone.dataset.contactDel, { removed: 'yes' }, 'Contact removed.');
+    }
     const ne = t.closest('[data-note-edit]'); if (ne) { editingNote = ne.dataset.noteEdit; return rerender(); }
     const nd = t.closest('[data-note-del]');
     if (nd) {
@@ -1040,12 +1167,28 @@
   });
   app.addEventListener('submit', async e => {
     const f = e.target;
+    if (f.dataset.sortForm) { e.preventDefault(); return sortNote(f.dataset.sortForm, 'yes', document.getElementById('sort-how').value); }
+    if (f.dataset.depGot) { e.preventDefault(); return saveDeposit(f.dataset.depGot, { receivedOn: f.elements.on.value, method: f.elements.how.value.trim() }, 'Deposit marked received.'); }
+    if (f.dataset.depOther) { e.preventDefault(); return saveDeposit(f.dataset.depOther, { use: 'other', reason: f.elements.why.value.trim(), decidedBy: me.name, decidedAt: nowIso() }, 'Saved.'); }
+    if (f.id === 'deposit-form') {
+      e.preventDefault();
+      const v = id => (document.getElementById(id) || { value: '' }).value.trim(), on = v('dep-on');
+      const row = { id: `D${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, auctionId: S.id, payeeKey: v('dep-payee') || 'CLIENT', amount: v('dep-amt'), askedOn: on ? '' : today(), receivedOn: on, method: v('dep-how'), note: v('dep-note'), addedBy: me.name, addedAt: nowIso() };
+      try { await save('Deposits', [row]); S.data.Deposits.push(row); toast('Deposit added.'); rerender(); } catch (err) { toast(err.message, true); }
+      return;
+    }
+    if (f.id === 'contact-form') {
+      e.preventDefault();
+      const v = id => document.getElementById(id).value.trim();
+      if (!v('ct-email') && !v('ct-phone')) return toast('Add an email or a phone number.', true);
+      return saveContact(`K${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, { name: v('ct-name'), relation: v('ct-rel'), email: v('ct-email').toLowerCase(), phone: v('ct-phone'), cc: document.getElementById('ct-cc').checked && v('ct-email') ? 'yes' : '', addedBy: me.name, addedAt: nowIso() }, 'Contact added.');
+    }
     if (f.dataset.noteForm !== undefined) {
       e.preventDefault();
       const btn = f.querySelector('[type=submit]'), id = f.dataset.noteForm; btn.disabled = true;
       try {
-        const { note } = await api('/note', { auctionId: S.id, ...(id ? { id } : {}), text: f.querySelector('[data-note-text]').value, step: f.querySelector('[data-note-step]').value, forPayout: f.querySelector('[data-note-pay]').checked ? 'yes' : '' });
-        if (id) { S.data.Notes = S.data.Notes.map(n => n.id === id ? note : n); editingNote = null; } else { S.data.Notes.push(note); noteDraft.text = ''; }
+        const { note } = await api('/note', { auctionId: S.id, ...(id ? { id } : {}), text: f.querySelector('[data-note-text]').value, step: f.querySelector('[data-note-step]').value, kind: f.querySelector('[data-note-kind]').value, forPayout: f.querySelector('[data-note-pay]').checked ? 'yes' : '' });
+        if (id) { S.data.Notes = S.data.Notes.map(n => n.id === id ? note : n); editingNote = null; } else { S.data.Notes.push(note); noteDraft.text = noteDraft.kind = ''; }
         toast(id ? 'Note updated.' : 'Note added.'); rerender();
       } catch (err) { btn.disabled = false; toast(err.message, true); }
     } else if (f.id === 'card-details') {
@@ -1193,9 +1336,9 @@
     if (t.closest('[data-copy-mail]') || t.closest('[data-missive]')) {
       const p = S.result.payees.find(x => x.key === S.selected), m = emailText(p, p.row || {});
       if (t.closest('[data-missive]')) {
-        try { await api('/missive-draft', { to: p.email, subject: m.subject, body: m.body }); toast('Draft created in Missive. Review it there, then send.'); } catch (err) { toast(err.message, true); }
+        try { await api('/missive-draft', { to: p.email, cc: m.cc, subject: m.subject, body: m.body }); toast('Draft created in Missive. Review it there, then send.'); } catch (err) { toast(err.message, true); }
       } else {
-        try { await navigator.clipboard.writeText(`Subject: ${m.subject}\n\n${m.body}`); toast('Email copied.'); } catch (err) { toast('Copy didn’t work here; select the text and copy it.', true); }
+        try { await navigator.clipboard.writeText(`${m.cc.length ? `CC: ${m.cc.join(', ')}\n` : ''}Subject: ${m.subject}\n\n${m.body}`); toast('Email copied.'); } catch (err) { toast('Copy didn’t work here; select the text and copy it.', true); }
       }
       return;
     }

@@ -135,7 +135,15 @@
     return r === 'staff' || r === 'house' ? r : 'client';
   }
 
-  // Main entry. data = { sale, lots, fees, adjustments, payees }
+  // A deposit the client already paid us. 'waiting' = asked for, not here yet. 'open' = here, nobody has decided what
+  // it goes toward. 'applied' = credited on the payout. 'other' = used some other way, with a reason.
+  function depositStatus(d) {
+    if (!d.receivedOn) return 'waiting';
+    if (d.use === 'applied') return 'applied';
+    return d.use === 'other' && String(d.reason || '').trim() ? 'other' : 'open';
+  }
+
+  // Main entry. data = { sale, lots, fees, adjustments, payees, deposits }
   function compute(data) {
     const sale = data.sale || {};
     const lots = data.lots || [];
@@ -229,7 +237,13 @@
       } else amount = num(f.amount) || 0;
       p.fees.push({ row: f, ids: [f.id], kind, label, detail, amount: r2(amount), note: f.note || '', status: feeStatus(f) });
     });
+    Object.values(payees).forEach(p => { p.deposits = []; });
+    (data.deposits || []).filter(d => d.removed !== 'yes').forEach(d => {
+      const p = ensure(d.payeeKey ? String(d.payeeKey) : (sale.type === 'consignment' ? 'UNASSIGNED' : 'CLIENT'));
+      (p.deposits = p.deposits || []).push({ row: d, id: d.id, amount: r2(num(d.amount) || 0), status: depositStatus(d) });
+    });
     Object.values(payees).forEach(p => {
+      p.deposits = p.deposits || [];
       if (p.removed > 0) {
         const fee = removalFee(p.removed);
         p.fees.push({ kind: 'removal', row: p.removals[0], ids: p.removals.map(f => f.id), label: FEES.removal.name, amount: fee, status: groupStatus(p.removals),
@@ -242,11 +256,12 @@
       });
       p.fees = p.fees.filter(f => f.amount > 0 || f.detail);
       p.feeTotal = r2(p.fees.reduce((s, f) => s + f.amount, 0));
-      p.payout = p.rate === 'house' ? 0 : r2(p.share - p.feeTotal);
+      p.depositTotal = r2(p.deposits.filter(d => d.status === 'applied').reduce((s, d) => s + d.amount, 0));
+      p.payout = p.rate === 'house' ? 0 : r2(p.share - p.feeTotal + p.depositTotal);
     });
 
     const list = Object.values(payees)
-      .filter(p => p.lots.length || p.fees.length || p.key === 'CLIENT' || p.row.payeeKey)
+      .filter(p => p.lots.length || p.fees.length || p.deposits.length || p.key === 'CLIENT' || p.row.payeeKey)
       .sort((a, b) => (a.key === 'BNA') - (b.key === 'BNA') || a.name.localeCompare(b.name));
 
     const flags = buildFlags(sale, lots, list, adjs);
@@ -269,6 +284,10 @@
     payees.filter(p => p.rate !== 'house').forEach(p => p.fees.filter(f => f.status === 'open' && f.amount > 0).forEach(f => flags.push({
       kind: 'fee', blocking: true, payee: p.key,
       text: `${f.label}, ${money(f.amount)}${sale.type === 'consignment' ? ` for ${p.name}` : ''}: charge it or waive it`,
+    })));
+    payees.forEach(p => p.deposits.filter(d => d.status === 'open').forEach(d => flags.push({
+      kind: 'deposit', blocking: true, payee: p.key, id: d.id,
+      text: `${money(d.amount)} deposit received${sale.type === 'consignment' ? ` from ${p.name}` : ''}: apply it to the payout, or say how it was used`,
     })));
     if (sale.needsSetup === 'yes') flags.push({ kind: 'setup', blocking: true,
       text: 'Added automatically when the auction closed. Confirm the sale type and the client before paying out.' });
@@ -352,6 +371,6 @@
     return '';
   }
 
-  return { compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, REMOVAL_WHY, removalFee, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
+  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, REMOVAL_WHY, removalFee, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
     money, dueDates, parseRefundNotes, suggestReason, r2, truthy };
 });

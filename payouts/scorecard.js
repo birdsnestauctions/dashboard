@@ -8,12 +8,12 @@
 
   const DAY = 86400000;
   const STEPS = {
-    estimate: 'Estimate', planning: 'Planning', photos: 'Photo day', catalog: 'Catalog', live: 'Auction live', pickup: 'Pickup', payout: 'Payout',
+    estimate: 'Quote', planning: 'Planning', photos: 'Photo day', catalog: 'Catalog', live: 'Auction live', pickup: 'Pickup', payout: 'Payout',
   };
   // The dates on a scorecard, in the order they happen. Column names match the Sales tab.
   const DATES = {
-    photoDate: 'Photo day', photoEnd: 'Last photo day', catalogDue: 'Cataloging done', previewDue: 'Catalog due to client',
-    liveDate: 'Auction opens', closePlan: 'Auction closes', pickupDate: 'Pickup', cleanoutDate: 'Cleanout',
+    photoDate: 'Photo day', photoEnd: 'Last photo day', previewDue: 'Catalog due to client',
+    closePlan: 'Auction closes', pickupDate: 'Pickup', cleanoutDate: 'Cleanout',
   };
   const isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
   const dayOf = d => String(d || '').slice(0, 10);
@@ -50,9 +50,10 @@
 
   const CODES_LEFT_OUT = 'Something that looks like a door, alarm or lockbox code was left out. It stays in Slack.';
 
+  // null = a line we know but don't use, so it isn't mistaken for a site visit note.
   const LABELS = [
-    ['photoDate', /^photo\s+dates?(\(s\))?\s*:/i], ['catalogDue', /^catalog(ing)?\s+due\s*:/i], ['previewDue', /^(auction|catalog)\s+preview\s+sent(\s+by)?\s*:/i],
-    ['liveDate', /^auction\s+live(\s+date)?\s*:/i], ['closePlan', /^auction\s+close(s)?(\s+date)?\s*:/i], ['pickupDate', /^pick\s*-?\s*up\s+date(\(s\)|s)?\s*:/i],
+    ['photoDate', /^photo\s+dates?(\(s\))?\s*:/i], [null, /^catalog(ing)?\s+due\s*:/i], ['previewDue', /^(auction|catalog)\s+preview\s+sent(\s+by)?\s*:/i],
+    [null, /^auction\s+live(\s+date)?\s*:/i], ['closePlan', /^auction\s+close(s)?(\s+date)?\s*:/i], ['pickupDate', /^pick\s*-?\s*up\s+date(\(s\)|s)?\s*:/i],
   ];
   const WEEK = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
@@ -75,7 +76,7 @@
   }
 
   // Contact info, address and dates that Slack is the place to change. Everything else is changed in the tool.
-  const SLACK_FIELDS = ['clientName', 'clientPhone', 'clientEmail', 'address', 'photoDate', 'photoEnd', 'catalogDue', 'previewDue', 'liveDate', 'closePlan', 'pickupDate', 'estLots', 'photosLink'];
+  const SLACK_FIELDS = ['clientName', 'clientPhone', 'clientEmail', 'address', 'photoDate', 'photoEnd', 'previewDue', 'closePlan', 'pickupDate', 'estLots', 'photosLink'];
 
   // Returns { fields, notes, warnings, flagged }. flagged = fields that were found but look wrong, so they
   // should not replace what's saved until a person has looked.
@@ -114,6 +115,7 @@
       const lab = LABELS.find(([, re]) => re.test(plain));
       if (lab) {
         contacts = false;
+        if (!lab[0]) return;
         const r = readDays(plain.replace(lab[1], ''), base);
         r.odd.forEach(x => { warnings.push(`${DATES[lab[0]]}: ${x}.`); flagged.add(lab[0]); if (lab[0] === 'photoDate') flagged.add('photoEnd'); });
         if (r.days.length) {
@@ -141,7 +143,7 @@
       flagged.delete('address');
     }
     if (!fields.clientName) delete fields.clientName;
-    const order = ['photoDate', 'catalogDue', 'previewDue', 'liveDate', 'closePlan', 'pickupDate'].filter(k => fields[k]);
+    const order = ['photoDate', 'previewDue', 'closePlan', 'pickupDate'].filter(k => fields[k]);
     order.forEach((k, i) => { if (i && fields[k] < fields[order[i - 1]]) { warnings.push(`${DATES[k]} comes before ${DATES[order[i - 1]].toLowerCase()}.`); flagged.add(k).add(order[i - 1]); } });
     ['photoDate', 'previewDue', 'closePlan', 'pickupDate'].forEach(k => { if (!fields[k]) warnings.push(`No date found for ${DATES[k].toLowerCase()}.`); });
     const safe = removeSecrets(keep.join('\n'));
@@ -166,6 +168,21 @@
     return { row, from, moved, warnings: parsed.warnings.filter(w => w !== CODES_LEFT_OUT) };
   }
 
+  // The quote a new Slack channel most likely belongs to: same email, phone, street address or client name.
+  function matchQuote(quotes, fields) {
+    const low = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), tail = v => String(v || '').replace(/\D/g, '').slice(-10);
+    const street = v => { const t = low(v).split(' '); return /^\d+$/.test(t[0]) && t[1] ? t[0] + ' ' + t[1] : ''; };
+    const eq = (a, b) => a && a === b;
+    return quotes.find(q => eq(low(q.clientEmail), low(fields.clientEmail)) || (tail(q.clientPhone).length === 10 && eq(tail(q.clientPhone), tail(fields.clientPhone)))
+      || eq(street(q.address || q.name), street(fields.address)) || eq(low(q.clientName), low(fields.clientName))) || null;
+  }
+
+  // ---------- notes, problems and client requests ----------
+  const NOTE_KINDS = { '': 'Note', issue: 'Problem', client: 'Client request' };
+  const openItems = notes => liveNotes(notes).filter(n => (n.kind === 'issue' || n.kind === 'client') && !n.resolvedAt);
+  const liveContacts = list => (list || []).filter(c => c.removed !== 'yes');
+  const ccList = list => [...new Set(liveContacts(list).filter(c => c.cc === 'yes' && c.email).map(c => c.email.toLowerCase()))];
+
   // ---------- fee check ----------
   const isCleanoutFee = f => /clean\s*-?\s*out/i.test((f && f.label) || '');
   const MONEY_WORDS = /\$\s?\d|\bfees?\b|\bcharg(e|ed|ing)\b|\bclean\s*-?\s*outs?\b|\bminimums?\b|\breserves?\b|\bremov(ed|ing|al)\b|\bwaiv(e|ed|ing)\b|\bquot(e|ed|ing)\b|\bdeposit\b|\brefund(ed)?\b/i;
@@ -176,7 +193,9 @@
   const feeLines = result => result.payees.filter(p => p.rate !== 'house').flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
   // Changes whenever a fee is added, removed, charged, waived or repriced, so an old check can't cover a new fee.
   function feeStamp(result) {
-    const s = feeLines(result).map(f => [f.payee.key, (f.ids ? [...f.ids].sort() : [f.detail]).join('+'), f.status, f.waivedAmount || f.amount].join(':')).sort().join('|');
+    let s = feeLines(result).map(f => [f.payee.key, (f.ids ? [...f.ids].sort() : [f.detail]).join('+'), f.status, f.waivedAmount || f.amount].join(':')).sort().join('|');
+    const dep = result.payees.flatMap(p => p.deposits || []).filter(d => d.status === 'applied').map(d => `${d.id}:${d.amount}`).sort().join('|');
+    if (dep) s += '|deposits|' + dep;
     let h = 5381;
     for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
     return `${feeLines(result).length}-${h.toString(36)}`;
@@ -191,6 +210,7 @@
     const out = [], rows = feeLines(result);
     if (!sale.feesConfirmedAt && sale.type !== 'consignment') out.push('Nobody has entered the agreed fees from the contract yet, so there is nothing to check the payout against.');
     if (sale.cleanout === 'yes' && !rows.some(f => f.row && isCleanoutFee(f.row))) out.push('This job has a cleanout, but no cleanout fee is logged.');
+    result.payees.flatMap(p => p.deposits || []).filter(d => d.status === 'waiting').forEach(d => out.push(`A ${money(d.amount)} deposit was asked for but never marked received.`));
     const min = Number(sale.minFee) || 0;
     // The contract compares gross auction proceeds to the minimum service fee, and the client owes the difference.
     if (min && sale.type !== 'consignment' && result.closed && result.soldTotal < min && !rows.some(f => /minimum service/i.test(f.label))) {
@@ -199,5 +219,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, SLACK_FIELDS, parseSlack, followSlack, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
