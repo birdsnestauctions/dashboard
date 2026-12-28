@@ -15,7 +15,6 @@
 //   until someone charges or waives them. A waived fee is not deducted and needs a reason.
 //   Fees saved before this existed have no status and count as charged.
 //   Item removals: staff decide how many items count and type the number in. The tier turns it into one fee.
-//   item counts, whatever the reason; the reason is kept for the record.
 //   Full refund:   client paid on the original price if "client paid" is on, otherwise nothing.
 //   Partial:       client paid on the reduced price unless "pay on original" is on.
 (function (root, factory) {
