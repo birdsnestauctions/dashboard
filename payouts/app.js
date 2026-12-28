@@ -303,7 +303,7 @@
         <div class="stat"><div class="label">Fees logged</div><div class="v">${money(r.feeTotal)}</div><div class="n">Deducted from the payout</div></div>
         ${pre ? '' : `<div class="stat"><div class="label">Current bids</div><div class="v">${money(r.soldTotal)}</div><div class="n">Not final until the auction closes</div></div>`}
       </section>`}
-      <section class="panel"><h2>Items the client removed</h2>${removedHtml()}</section>
+      <section class="panel"><h2>Removed items</h2>${removedHtml()}</section>
       <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
       ${closed ? `<section class="panel"><h2>Refunds on this sale</h2>${saleRefundsHtml()}</section>` : ''}
       ${pre ? '' : `<section class="panel"><h2>Lots</h2>${lotsHtml()}</section>`}
@@ -459,25 +459,22 @@
     const rows = [['Under 10', 0], ['10 to 19', 10], ['20 to 29', 20], ['30 or more', 30]].map(([l, n]) => [l, M.removalFee(n)]);
     return `<div class="chart"><b>Removal fee chart</b><table><thead><tr><th>Items removed</th><th class="r">Fee</th></tr></thead><tbody>${rows.map(([l, f]) => `<tr class="${most && f === now ? 'on' : ''}"><td>${l}${most && f === now ? ' <span class="meta">this job</span>' : ''}</td><td class="r">${f ? money(f) : 'None'}</td></tr>`).join('')}</tbody></table></div>`;
   }
+  // Staff decide how many removed items count and type the number in. The chart turns it into the fee.
   function removedHtml() {
-    const isEst = S.data.Sales[0].type !== 'consignment';
-    const log = S.data.Fees.filter(f => f.kind === 'removal').sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
-    const totals = S.result.payees.filter(p => p.removals.length).map(p => {
-      const n = p.removed, fee = M.removalFee(n), next = [10, 20, 30].find(x => x > n);
-      return `<p style="margin:0 0 6px">${isEst ? '' : `<b>${esc(p.name)}:</b> `}<b>${n} item${n === 1 ? '' : 's'}</b> removed, so the fee is <b>${money(fee)}</b>.${next ? ` <span class="meta">It becomes ${money(M.removalFee(next))} at ${next} items.</span>` : ''}</p>`;
+    const isEst = S.data.Sales[0].type !== 'consignment', list = S.result.payees.filter(p => p.rate !== 'house');
+    const now = list.filter(p => p.removals.length).map(p => {
+      const last = p.removals[p.removals.length - 1];
+      return `<p style="margin:0 0 8px">${isEst ? '' : `<b>${esc(p.name)}:</b> `}<b>${p.removed} item${p.removed === 1 ? '' : 's'}</b> to charge for, so the fee is <b>${money(M.removalFee(p.removed))}</b>.
+        <span class="meta">Entered by ${esc(last.addedBy)}, ${stampAt(last.addedAt)}.${last.note ? ' ' + esc(last.note) : ''}</span></p>`;
     }).join('');
-    const keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
-    return `<div class="with-chart"><div>${totals}${log.length ? `<div class="tbl"><table><thead><tr><th>Logged</th><th class="r">Items</th><th>Why</th><th></th></tr></thead><tbody>${log.map(f => `<tr>
-        <td>${fmtShort(f.addedAt)}<div class="meta">${esc(f.addedBy)}</div></td><td class="r">${esc(f.qty)}</td>
-        <td>${esc(M.REMOVAL_WHY[f.removalWhy] || '—')}${isEst ? '' : ` <span class="meta">· ${esc(f.payeeKey)}</span>`}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}</td>
-        <td class="r"><button class="btn small link" data-fee-del="${esc(f.id)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing removed so far.</p>'}
-      <form id="removal-form" style="margin-top:12px;display:grid;gap:8px"><div class="row">
-        <label class="field" for="rm-qty">How many items?<input type="number" id="rm-qty" min="1" step="1" required style="width:110px"></label>
-        <label class="field" for="rm-why">Why?<select id="rm-why">${Object.entries(M.REMOVAL_WHY).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
-        ${isEst ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
-        <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" placeholder="e.g. Reported by Heather, removed in AssetTrax"></label>
-        <button class="btn" type="submit">Log it</button></div>
-        <span class="meta">Every removed item counts, and reports on the same sale are added together. The fee adds itself from the chart.</span></form></div>${removalChart()}</div>`;
+    const only = isEst ? list.find(p => p.key === 'CLIENT') : null, row = only && only.removals[only.removals.length - 1];
+    return `<div class="with-chart"><div>${now || '<p class="empty">No removed items entered.</p>'}
+      <form id="removal-form" style="margin-top:8px;display:grid;gap:8px"><div class="row">
+        ${isEst ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${list.map(p => `<option>${esc(p.key)}</option>`).join('')}</select></label>`}
+        <label class="field" for="rm-qty">Removed items to charge for<input type="number" id="rm-qty" min="0" step="1" required value="${row ? esc(only.removed) : ''}" style="width:130px"></label>
+        <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" value="${row ? esc(row.note) : ''}" placeholder="Optional"></label>
+        <button class="btn" type="submit">${now ? 'Update' : 'Save'}</button></div>
+        <span class="meta">Enter the total for the whole job. You decide which items count. Saving a new number replaces the old one, and 0 clears it.</span></form></div>${removalChart()}</div>`;
   }
 
   // Charge, waive or undo. Automatic lines (vehicle listing) and fees with nothing to charge have no buttons.
@@ -530,7 +527,7 @@
         <div class="row"><label class="field" for="fee-kind">Add<select id="fee-kind">${Object.entries(FEE_FORM).map(([k, v]) => `<option value="${k}" ${k === feeKind ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
         ${isEst ? '' : `<label class="field" for="fee-payee">Payee<select id="fee-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
         ${ff.fields.map(field).join('')}<label class="tick"><input type="checkbox" id="fee-agreed"> Agreed in the contract</label><button class="btn" type="submit">Add</button></div>
-        <span class="meta">${esc(ff.help)} Removed items go under “Items the client removed” and are priced from the chart.</span></form>${removalChart()}</div>`;
+        <span class="meta">${esc(ff.help)} The removal fee has its own box, “Removed items,” and is priced from the chart.</span></form>${removalChart()}</div>`;
   }
 
   function saleRefundsHtml() {
@@ -836,7 +833,7 @@
       <section class="panel" id="card-fees"><h2>Fees</h2>${cardFeesHtml(s, est)}</section>
       <section class="panel" id="deposits"><h2>Deposit</h2>${depositHtml(s)}</section>
       <section class="panel" id="messages"><h2>Emails, texts and calls</h2><div id="message-list">${messagesHtml()}</div></section>
-      ${box('removed', 'Items the client removed', removedHtml())}
+      ${box('removed', 'Removed items', removedHtml())}
       ${box('fees', 'Add, charge or waive a fee', `<div data-fees-box>${feesHtml()}</div>`)}
       ${box('contacts', 'Extra contacts', contactsHtml())}
       ${box('details', 'Edit project details', `<div id="details-box">${detailsHtml(s)}</div>`)}
@@ -1409,10 +1406,19 @@
     }
     if (form.id === 'removal-form') {
       const qty = Number(val('rm-qty'));
-      if (!(Number.isInteger(qty) && qty > 0)) return toast('Enter how many items.', true);
-      const payeeKey = isEst ? 'CLIENT' : val('rm-payee');
-      const removal = { ...base, payeeKey, kind: 'removal', label: 'Item removal fee', qty: String(qty), removalWhy: val('rm-why'), note: val('rm-note') };
-      return add(removal);
+      if (val('rm-qty') === '' || !(Number.isInteger(qty) && qty >= 0)) return toast('Enter how many items, or 0 for none.', true);
+      const payeeKey = isEst ? 'CLIENT' : val('rm-payee'), p = S.result.payees.find(x => x.key === payeeKey);
+      if (p && (p.row || {}).paidAt) return toast('This one is already marked paid, so the count can’t change.', true);
+      const rows = p ? p.removals : [], keep = rows[0], same = p && p.removed === qty;
+      const row = { ...base, ...(keep ? { id: keep.id } : {}), payeeKey, kind: 'removal', label: 'Item removal fee', qty: String(qty), note: val('rm-note'),
+        ...(same && keep ? { status: M.groupStatus(rows) } : { waiveReason: '', decidedBy: '', decidedAt: '' }) };
+      try {
+        // Drop the extras first: a failure part way through can't leave the count too high.
+        for (const old of qty ? rows.slice(1) : rows) { await api('/remove', { tab: 'Fees', row: { id: old.id } }); S.data.Fees = S.data.Fees.filter(f => f.id !== old.id); }
+        if (qty) { await save('Fees', [row]); keep ? Object.assign(keep, row) : S.data.Fees.push(row); }
+        toast(qty ? 'Removed items saved.' : 'Cleared.'); rerender();
+      } catch (err) { toast(err.message, true); rerender(); }
+      return;
     }
     const fee = { ...base, payeeKey: isEst ? 'CLIENT' : val('fee-payee'), kind: feeKind, ...(document.getElementById('fee-agreed').checked ? { agreed: 'yes' } : {}),
       label: feeKind === 'other' ? val('fee-label') : FEE_FORM[feeKind].label, qty: val('fee-qty'), amount: val('fee-amt'), note: val('fee-note') };

@@ -14,7 +14,7 @@
 //   Each fee is open, charged or waived. Open fees are deducted from the estimate but block the payout
 //   until someone charges or waives them. A waived fee is not deducted and needs a reason.
 //   Fees saved before this existed have no status and count as charged.
-//   Item removals: every report for a payee is added together, then the tier applies. Every removed
+//   Item removals: staff decide how many items count and type the number in. The tier turns it into one fee.
 //   item counts, whatever the reason; the reason is kept for the record.
 //   Full refund:   client paid on the original price if "client paid" is on, otherwise nothing.
 //   Partial:       client paid on the reduced price unless "pay on original" is on.
@@ -99,10 +99,6 @@
     access:   { name: 'Access/schedule fee', unit: 250, qtyLabel: 'missed appointments' },
     cancel:   { name: 'Cancellation fee' },
     other:    { name: 'Other fee' },
-  };
-  const REMOVAL_WHY = {
-    mind: 'Client changed their mind',
-    condition: 'Condition, authenticity or set aside before sorting',
   };
   // A waived fee with no reason is still open: nobody has explained it yet.
   function feeStatus(f) {
@@ -371,6 +367,6 @@
     return '';
   }
 
-  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, REMOVAL_WHY, removalFee, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
+  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
     money, dueDates, parseRefundNotes, suggestReason, r2, truthy };
 });
