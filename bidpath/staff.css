@@ -1,0 +1,65 @@
+/* Bird's Nest look for the BidPath (SAM) staff pages.
+   Loaded by BidPath: Settings > System Parameters > Layout & site customization >
+   Look & Feel > "Admin CSS override location".
+   Undo: clear that box and save. Styling only: hides nothing, changes no data.
+   Changes here go live for every staff login once merged to main. */
+
+/* ---------- Every staff page: colors and readable type ---------- */
+body, #main, #content-wrapper { background: #f7faf9 !important; }
+#header { background: #16403d !important; }
+#header a { font-size: 16px !important; }
+#main { font-size: 16px; line-height: 1.5; color: #1d2f2d; }
+#content h1, #content .headlines h1 { color: #16403d !important; }
+
+#tab-sub-menu, #side-menu { background: #eaf3f1 !important; }
+#tab-sub-menu a {
+  background: transparent !important; color: #16403d !important;
+  border-bottom: 1px solid #d3e4e0 !important; font-size: 16px !important;
+}
+#tab-sub-menu a:hover { background: #d9ede7 !important; }
+
+/* Tables: larger print, left aligned, room around each cell */
+#main table.datagrid { border-color: #d3e4e0 !important; }
+#main table.datagrid th {
+  background: #d9ede7 !important; color: #16403d !important;
+  font-size: 15px !important; font-weight: 700 !important;
+  text-align: left !important; padding: 14px 12px !important;
+  border-color: #c3dad4 !important;
+}
+#main table.datagrid th a { color: #16403d !important; font-size: 15px !important; }
+#main table.datagrid td {
+  font-size: 16px !important; line-height: 1.5 !important;
+  text-align: left !important; padding: 16px 12px !important;
+  vertical-align: middle !important; border-color: #e3eeeb !important;
+}
+#main table.datagrid td a { font-size: 16px !important; }
+#main table.datagrid tr:hover td { background: #eef7f4 !important; }
+
+/* Form boxes and labels */
+#main input[type=text], #main input[type=email], #main input[type=search],
+#main select, #main textarea { font-size: 16px !important; border-color: #a9c1bb !important; border-radius: 6px !important; }
+#main .label, #main .label-input label { font-size: 16px !important; }
+#main input:focus, #main select:focus, #main textarea:focus { outline: 3px solid #f08f78 !important; outline-offset: 1px; }
+
+/* Buttons: same size and place as before, in our teal instead of orange */
+#main input.button, #main a.button, #main button.button, #main .button_filter {
+  background: #567a7b !important; color: #fff !important; border-radius: 8px !important; font-size: 16px !important;
+}
+#main input.button:hover, #main a.button:hover, #main .button_filter:hover { background: #16403d !important; }
+
+/* Section bars */
+#main legend, #main .searchfilters > h1 { background: #567a7b !important; }
+
+/* ---------- Lots, Invoices, Users: extra room (computer screens) ---------- */
+@media (min-width: 1000px) {
+  .manage-auctions-lots #main .search-options .group,
+  .manage-invoices-index #main .search-options .group,
+  .manage-users-index #main .search-options .group { background: #fff !important; }
+
+  /* Edit and delete icons: bigger, further apart */
+  .manage-auctions-lots #main table.datagrid td .editlink, .manage-invoices-index #main table.datagrid td .editlink, .manage-users-index #main table.datagrid td .editlink { margin-right: 14px !important; }
+  .manage-auctions-lots #main table.datagrid td .deletelink, .manage-invoices-index #main table.datagrid td .deletelink, .manage-users-index #main table.datagrid td .deletelink { margin-right: 14px !important; }
+
+  /* Invoices: stop the buyer's email being cut off, give the sale name room */
+  .manage-invoices-index #main table.datagrid .user-info { width: auto !important; min-width: 230px; overflow: visible !important; }
+}
