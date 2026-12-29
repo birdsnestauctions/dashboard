@@ -926,7 +926,9 @@
         ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
-      ${job ? stage('planning', 'Planning notes', askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', `<p class="meta" style="margin:0 0 4px">Fill in what matters and skip the rest. It saves on its own. Keep door, alarm and lockbox codes in Slack.</p>${askHtml('house')}`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house')) : ''}
+      ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${profileHtml()}</section>` : ''}
+      ${job ? stage('planning', planTitle(), profileHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', askHtml('house'), step !== 'planning' || C.anyAnswer(S.data.Answers, 'house'))
+        + stage('scope', 'Scope changes', askHtml('scope'), true) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
       ${stage('card-fees', feesTitle(s, est || lost), `${cardFeesHtml(s, est)}
         ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div data-fees-box>${feesHtml()}</div></div>`}
@@ -954,6 +956,9 @@
         <textarea rows="2" ${yn ? `aria-label="${q} Details"` : `aria-labelledby="lab-${k}"`} placeholder="${hint}" ${yn && a.answer !== 'yes' && !a.note ? 'hidden' : ''}>${esc(a.note)}</textarea>
         <div class="meta" data-ask-stamp>${askStamp(a)}</div></div>`; }).join('')}</div>`;
   }
+  const profileHtml = () => `<div class="picks">${C.QUESTIONS.profile.map(([k, q, , list]) => { const a = C.answerOf(S.data.Answers, k);
+    return `<div data-ask="${k}" role="group" aria-label="${q}"><b>${q}</b><div class="pick">${list.map(([v, label]) => `<button type="button" data-pick="${v}" aria-pressed="${a.answer === v}">${label}</button>`).join('')}</div><div class="meta" data-ask-stamp>${askStamp(a)}</div></div>`; }).join('')}</div>`;
+  const planTitle = () => { const p = C.picked(S.data.Answers); return `Planning notes${p.length ? ` <span class="meta">${p.join(', ')}</span>` : ''}`; };
   function cleanStageHtml(s) {
     const over = C.phaseOf(s) === 'cleanout', fee = C.feeLines(S.result).filter(f => f.row && C.isCleanoutFee(f.row));
     return `<div class="row" style="align-items:end"><label class="field" for="cl-day">Cleanout day<input type="date" id="cl-day" value="${esc(cleanoutDay(s))}"></label>
@@ -995,6 +1000,14 @@
     saveAnswer(k, { answer: e.target.value });
   });
   app.addEventListener('click', e => {
+    const pick = e.target.closest('[data-pick]');
+    if (pick) {
+      const on = pick.getAttribute('aria-pressed') !== 'true';
+      pick.parentElement.querySelectorAll('[data-pick]').forEach(b => b.setAttribute('aria-pressed', String(on && b === pick)));
+      saveAnswer(pick.closest('[data-ask]').dataset.ask, { answer: on ? pick.dataset.pick : '' });
+      const line = document.querySelector('#planning > summary'); if (line) line.innerHTML = planTitle();
+      return;
+    }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'cleanout-done') return saveSale({ cleanoutDoneBy: me.name, cleanoutDoneAt: nowIso() }, C.phaseOf(S.data.Sales[0]) === 'cleanout' ? 'Cleanout finished. This project is in payout now.' : 'Cleanout marked finished.');
     if (act === 'cleanout-undo') return saveSale({ cleanoutDoneBy: '', cleanoutDoneAt: '' }, 'Marked as not finished.');
@@ -1206,7 +1219,7 @@
 
   // ----- the last look before money goes out -----
   function feeCheckHtml() {
-    const s = S.data.Sales[0], state = C.feeCheck(s, S.result), gaps = C.feeGaps(s, S.result, money), notes = C.payoutNotes([...S.data.Notes, ...S.data.Answers.filter(x => C.ASKED[x.key]).map(x => ({ ...x, text: x.note, step: C.QUESTIONS.planning.some(q => q[0] === x.key) ? 'planning' : C.QUESTIONS.house.some(q => q[0] === x.key) ? 'photos' : 'cleanout' }))]);
+    const s = S.data.Sales[0], state = C.feeCheck(s, S.result), gaps = C.feeGaps(s, S.result, money), notes = C.payoutNotes([...S.data.Notes, ...S.data.Answers.filter(x => C.ASKED[x.key]).map(x => ({ ...x, text: x.note, label: x.key === 'scope' ? 'Scope changes' : '', step: C.QUESTIONS.planning.some(q => q[0] === x.key) ? 'planning' : C.QUESTIONS.house.some(q => q[0] === x.key) ? 'photos' : 'cleanout' }))]);
     return `<div class="head" style="margin-bottom:10px"><div><h2 style="margin:0">Fee check</h2><div class="sub">Make sure every fee is in the payout. <a href="#card/${esc(S.id)}">Open the full project page</a></div></div>
         ${state === 'ok' ? `<span class="chip ok">Checked by ${esc(s.feesCheckedBy)}, ${stampAt(s.feesCheckedAt)}</span>` : ''}</div>
       ${state === 'changed' ? `<div class="badbox" style="margin-bottom:10px">A fee changed after ${esc(s.feesCheckedBy)} checked on ${stampAt(s.feesCheckedAt)}. Please look again.</div>` : ''}
@@ -1214,7 +1227,7 @@
       ${feeSplitHtml()}
       <h3 style="margin-top:14px">Deposit</h3>${depositHtml(s, true)}
       ${C.openItems(S.data.Notes).length ? `<h3 style="margin-top:14px">Still needs follow-up</h3>${C.openItems(S.data.Notes).map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta">${kindChip(n)}${noteStamp(n)}</div></div>`).join('')}` : ''}
-      <h3 style="margin-top:14px">Commission notes</h3>${notes.map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta"><span class="chip plain">${esc(C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">Commission note</span>' : ''} ${noteStamp(n)}</div></div>`).join('') || '<p class="empty">None.</p>'}
+      <h3 style="margin-top:14px">Commission notes</h3>${notes.map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta"><span class="chip plain">${esc(n.label || C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">Commission note</span>' : ''} ${noteStamp(n)}</div></div>`).join('') || '<p class="empty">None.</p>'}
       ${state === 'ok' ? '' : '<div class="row" style="margin-top:12px"><button class="btn primary" data-act="fees-checked">All fees are covered</button><span class="meta">Records your name and the time. The payout can’t be marked paid until this is done.</span></div>'}`;
   }
 

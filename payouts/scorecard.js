@@ -286,7 +286,13 @@
 
   // ---------- what the project manager writes down ----------
   // yesNo questions take a yes or no plus details. The rest are just text. Each answer keeps its own name and time.
+  // A list in the fourth place means one tap picks an answer, and a second tap clears it.
   const QUESTIONS = {
+    profile: [
+      ['propertyType', 'Property type', '', [['curated', 'Curated downsize'], ['highend', 'High-end property'], ['cluttered', 'Cluttered, lots of sorting'], ['average', 'Average estate, mixed values']]],
+      ['estateSize', 'Full or partial estate', '', [['full', 'Full estate'], ['partial', 'Partial estate']]],
+      ['fullness', 'How full is the home?', '', [['light', 'Lightly filled'], ['average', 'Average'], ['packed', 'Packed']]],
+    ],
     planning: [
       ['property', 'About the property', 'What should the team know before they get there?'],
       ['materials', 'Materials to bring', 'Tables, bins, tags, packing supplies…'],
@@ -299,6 +305,9 @@
       ['driveway', 'Are there any driveway access problems?', 'Anything for the pickup notes? Do we need team members watching the driveway?', 1],
       ['photoNotes', 'Additional notes', 'Anything that happened today that people need to know, or more about getting in and out'],
     ],
+    scope: [
+      ['scope', 'Any client removals, or other changes to the original project scope', 'What changed, when, and who agreed to it'],
+    ],
     cleanout: [
       ['cleanoutScope', 'What’s included in the cleanout?', 'Which areas, and what stays'],
       ['cleanoutNeeds', 'What do we need for it?', 'Crew, dumpster, donation pickup…'],
@@ -306,6 +315,8 @@
   };
   const ASKED = Object.fromEntries(Object.values(QUESTIONS).flat().map(q => [q[0], q]));
   const answerOf = (answers, key) => (answers || []).find(a => a.key === key) || {};
+  const choicesOf = q => Array.isArray(q[3]) ? q[3].map(x => x[0]) : q[3] ? ['yes', 'no'] : [];
+  const picked = answers => QUESTIONS.profile.map(q => (q[3].find(x => x[0] === answerOf(answers, q[0]).answer) || [])[1]).filter(Boolean);
   const anyAnswer = (answers, group) => QUESTIONS[group].some(q => { const a = answerOf(answers, q[0]); return a.answer || String(a.note || '').trim(); });
   // Codes belong in Slack, where fewer people can see them.
   const hasCode = text => String(text || '').split('\n').some(l => SECRET.test(l) && /\d{3,}|[#*]\s*\d/.test(l));
@@ -331,7 +342,7 @@
   const MONEY_WORDS = /\$\s?\d|\bfees?\b|\bcharg(e|ed|ing)\b|\bclean\s*-?\s*outs?\b|\bminimums?\b|\breserves?\b|\bremov(ed|ing|al)\b|\bwaiv(e|ed|ing)\b|\bquot(e|ed|ing)\b|\bdeposit\b|\brefund(ed)?\b/i;
   const liveNotes = notes => (notes || []).filter(n => n.removed !== 'yes');
   // Notes accounts payable should read: flagged by whoever wrote them, or mentioning money or fees.
-  const payoutNotes = notes => liveNotes(notes).filter(n => n.forPayout === 'yes' || MONEY_WORDS.test(n.text || ''));
+  const payoutNotes = notes => liveNotes(notes).filter(n => n.forPayout === 'yes' || (n.key === 'scope' && String(n.text || '').trim()) || MONEY_WORDS.test(n.text || ''));
 
   const feeLines = result => result.payees.filter(p => p.rate !== 'house').flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
   // Changes whenever a fee is added, removed, charged, waived or repriced, so an old check can't cover a new fee.
@@ -363,5 +374,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, ASKED, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
