@@ -1079,7 +1079,7 @@
     const a = ans(k), name = label || q, stamp = `<div class="meta" data-ask-stamp>${askStamp(a)}</div>`;
     if (hint === 'date') return `<div class="ask" data-ask="${k}"><b id="lab-${k}">${name}</b><div class="row" style="align-items:center"><input type="date" aria-labelledby="lab-${k}" value="${esc(a.note)}">${k === 'visitDate' ? '<button type="button" class="btn small" data-today>Today</button>' : ''}</div>${stamp}</div>`;
     if (hint === 'number' || hint === 'money') return `<div class="ask" data-ask="${k}" ${k === 'haul' || k === 'cleanHours' ? 'data-clean' : ''} ${(k === 'haul' || k === 'cleanHours') && !hasCleanout(S.data.Sales[0]) ? 'hidden' : ''}><b id="lab-${k}">${name}</b><div class="row" style="align-items:center">${hint === 'money' ? '$' : ''}<input type="text" inputmode="numeric" data-number aria-labelledby="lab-${k}" value="${esc(a.note)}" style="width:140px"></div>${stamp}</div>`;
-    if (Array.isArray(kind)) return `<div class="ask" data-ask="${k}" role="group" aria-label="${name}"><b>${name}</b>${help ? `<span class="meta">${help}</span>` : ''}${k === 'wu2-remaining' && /^\d+$/.test(S.id) ? `<a class="btn small" style="justify-self:start" href="#pickup/${esc(S.id)}">Look up items</a>` : ''}${tapsHtml(kind, a)}${hint ? `<textarea rows="2" data-when="${k === 'pd-punch' ? 'done' : 'no'}" aria-label="${name} ${hint}" placeholder="${hint}" ${a.answer === (k === 'pd-punch' ? 'done' : 'no') || (a.note && k !== 'pd-punch') ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}${stamp}</div>`;
+    if (Array.isArray(kind)) return `<div class="ask" data-ask="${k}" role="group" aria-label="${name}"><b>${name}</b>${help ? `<span class="meta">${help}</span>` : ''}${k === 'wu2-remaining' && /^\d+$/.test(S.id) ? `<a class="btn small" style="justify-self:start" href="#pickup/${esc(S.id)}">Look up items</a>` : ''}${tapsHtml(kind, a)}${hint ? `<textarea rows="2" data-when="no" aria-label="${name} ${hint}" placeholder="${hint}" ${a.answer === 'no' || a.note ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}${stamp}</div>`;
     return `<div class="ask" data-ask="${k}">${kind ? `<fieldset><legend>${name}</legend><div class="yn">${['yes', 'no'].map(v => `<label><input type="radio" name="ask-${k}" value="${v}" ${a.answer === v ? 'checked' : ''}><span>${v === 'yes' ? 'Yes' : 'No'}</span></label>`).join('')}</div></fieldset>` : `<b id="lab-${k}">${name}</b>`}
         <textarea rows="2" ${kind ? `aria-label="${name} Details"` : `aria-labelledby="lab-${k}"`} placeholder="${hint}" ${kind && a.answer !== 'yes' && !a.note ? 'hidden' : ''}>${esc(a.note)}</textarea>${stamp}</div>`;
   }
@@ -1159,7 +1159,6 @@
   document.addEventListener('visibilitychange', () => { if (myPending().length) sendSoon(0); });
   app.addEventListener('input', e => {
     const box = e.target.closest('[data-ask]');
-    if (box && e.target.matches('select') && e.target.value === '+') { box.innerHTML = `<input type="text" data-room-name aria-label="${e.target.getAttribute('aria-label')}" placeholder="Photographer">`; saveAnswer(box.dataset.ask, { note: '' }, 1500); box.firstChild.focus(); return walkLine(); }
     if (box && (e.target.matches('textarea') || e.target.matches('[data-room-name],[data-number]'))) saveAnswer(box.dataset.ask, { note: e.target.value }, 1500);
     if (box && formOpen === 'walkphoto') walkLine();
   });
@@ -1188,11 +1187,11 @@
     const back = kind === 'walkpickup' && fromPickup === S.id;
     const walk = () => `${w.example ? '<div class="warnbox"><b>Example list.</b> These items are placeholders until the real checklist goes in.</div>' : ''}${highEnd().length ? `<section class="panel"><h2>High-end items from the site visit</h2><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
       <section class="panel">${w.lead ? `<h2>${w.lead}</h2>` : ''}${askHtml(kind)}</section><div class="panel" id="walk-end" role="status"></div>`;
-    const photo = () => part('During the day', asks([askOne(find('pd-plan')), `<div class="ask" id="pd-assign">${assignHtml()}</div>`, askOne(find('pd-sort')), askOne(find('pd-progress'))]))
-      + `<section class="panel"><h2>1:30 PM: Final walkthrough, room by room</h2><p><b>A room is not finished simply because the photography is finished.</b> It’s finished when all eligible lots have been photographed, the space has been returned to an orderly condition, and the final walkthrough has been completed. Walk each one with its photographer before they’re dismissed.</p>
+    const photo = () => part('During the day', asks([askOne(find('pd-plan')), askOne(find('pd-sort')), askOne(find('pd-progress'))]))
+      + `<section class="panel"><h2>Mid-afternoon: Final walkthrough</h2><p>A room is finished when all eligible lots have been photographed, the space has been returned to an orderly condition, and the final walkthrough has been completed. This verifies that all items have been photographed and nothing was missed.</p>
         <details class="inner" ${Q.photorooms.some(q => C.answerOf(A, q[0]).answer === 'done') ? '' : 'open'}><summary>What to check in every room</summary><div>${C.ROOM_DONE.map(([t, list]) => `<h3>${t}</h3><ul class="checks">${list.map(x => `<li>${x}</li>`).join('')}</ul>`).join('')}</div></details>
         ${highEnd().length ? `<h3>High-end items to account for</h3><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<div id="pd-rooms">${photoRoomsHtml()}</div></section>`
-      + part('Before you leave', askHtml('photoleave')) + part('Exceptions and follow-up', asks([askOne(find('pd-notes'), 'Anything else')]), 'Everything marked not done is listed at the bottom with its reason. Add anything else here.')
+      + part('Before you leave', askHtml('photoleave')) + `<section class="panel" data-ask="pd-notes"><h2 id="lab-pd-notes">Exceptions and Follow-up</h2><textarea rows="5" aria-labelledby="lab-pd-notes">${esc(C.answerOf(A, 'pd-notes').note)}</textarea><div class="meta" data-ask-stamp>${askStamp(C.answerOf(A, 'pd-notes'))}</div></section>`
       + '<div class="panel" id="walk-end" role="status"></div>';
     app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="${back ? '#pickup/' : '#card/'}${esc(S.id)}" class="meta">← Back to ${back ? 'pickup' : 'the project'}</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : '', w && C.leadOf(s, A, kind) ? `${kind === 'walkphoto' ? 'Project' : 'Pickup'} manager: ${C.leadOf(s, A, kind)}` : ''].filter(Boolean).join(', '))}</div></div>
       <div class="save-state" id="save-state" role="status"></div>${kind === 'walkphoto' ? photo() : w ? walk() : visit()}<div class="row">${back ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Done</a>` : w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
@@ -1208,30 +1207,25 @@
   // The end of the photo day checklist: what's still open, what wasn't done, and one sign-off that only works when nothing is open.
   const signHtml = w => `${w.missed.length ? `<ul class="checks">${w.missed.map(x => `<li>Not done: ${esc(x.name)}${x.a.note ? `. ${esc(x.a.note)}` : ''}</li>`).join('')}</ul>` : ''}${w.left ? `<div class="open-list">${w.open.slice(0, 6).map(x => `<button type="button" class="btn small" data-go-ask="${x.key}">${esc(x.name.replace(/^[\d:]+ [AP]M: /, '').slice(0, 44))}${x.name.length > 58 ? '…' : ''}: ${x.open}</button>`).join('')}${w.left > 6 ? `<span class="meta">and ${w.left - 6} more</span>` : ''}</div>` : ''}
     ${w.done ? '' : `<div class="row" style="align-items:center;margin-top:12px" data-ask="pd-sign"><button type="button" class="btn primary" data-sign ${w.left ? 'aria-disabled="true"' : ''}>Sign off on photo day</button><span class="meta" data-ask-stamp>${w.left ? 'Opens up when everything above has an answer.' : 'Puts your name and the time on it.'}</span></div>`}`;
-  // One person, several rooms: pick the person, then tap their rooms.
-  let giving = '', extra = [];
-  const teamNames = () => { const at = k => C.answerOf(S.data.Answers, k).note; return [...new Set([at('siteManager'), ...String(at('siteTeam') || '').split(/[,;\n]| and /), ...C.QUESTIONS.rooms.map(q => at('pw-' + q[0])), ...extra].map(x => String(x || '').trim()).filter(x => x && x.length < 40))]; };
-  function assignHtml() {
-    loadPeople();
-    const A = S.data.Answers, team = teamNames(), rooms = C.photoRooms(A), who = r => String(C.answerOf(A, 'pw-' + r.key).note || '').trim(), open = rooms.filter(r => !who(r)); if (!team.includes(giving)) giving = '';
-    return `<b>Who’s photographing what?</b><span class="meta">Pick a person, then tap their rooms.</span>${team.length ? `<div class="taps" role="group" aria-label="Person">${team.map(n => `<button type="button" data-give-to="${esc(n)}" aria-pressed="${n === giving}">${esc(n)}</button>`).join('')}</div>` : ''}
-      ${giving ? `<div class="taps give" role="group" aria-label="${esc(giving)}’s rooms">${rooms.map(r => `<button type="button" data-give="${r.key}" aria-pressed="${who(r) === giving}">${esc(r.name)}${who(r) && who(r) !== giving ? ` <span class="meta">${esc(who(r))}</span>` : ''}</button>`).join('')}${open.length > 1 ? `<button type="button" class="rest" data-give="*">All ${open.length} left</button>` : ''}</div>` : ''}
-      <div class="row"><input type="text" id="person-new" list="people" maxlength="39" aria-label="Add a photographer" placeholder="Add a photographer"><datalist id="people">${peopleOptions()}</datalist><button type="button" class="btn" data-person-add>Add</button></div>`;
+  let extra = []; // photographers typed in on this page
+  const teamNames = () => { const at = k => C.answerOf(S.data.Answers, k).note; return [...new Set([at('siteManager'), ...String(at('siteTeam') || '').split(/[,;\n]| and /), ...C.QUESTIONS.rooms.flatMap(q => C.namesIn(at('pw-' + q[0]))), ...extra].map(x => String(x || '').trim()).filter(x => x && x.length < 40))]; };
+  const drawRooms = () => { document.getElementById('pd-rooms').innerHTML = photoRoomsHtml(); walkLine(); };
+  // Who photographed a room: a dropdown where several people can be ticked. The names fill in when it opens, so one added on another room is there too.
+  const whoSays = key => C.namesIn(C.answerOf(S.data.Answers, 'pw-' + key).note).join(', ') || 'Photographers';
+  function whoList(key) {
+    const on = C.namesIn(C.answerOf(S.data.Answers, 'pw-' + key).note), team = teamNames(), all = [...team, ...(people || []).filter(n => !team.includes(n))];
+    return `<div class="names">${all.map(n => `<label><input type="checkbox" data-who value="${esc(n)}" ${on.includes(n) ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div><div class="row"><input type="text" data-who-new maxlength="39" aria-label="Someone else" placeholder="Someone else"><button type="button" class="btn small" data-who-add>Add</button></div>`;
   }
-  const drawRooms = () => { document.getElementById('pd-assign').innerHTML = assignHtml(); document.getElementById('pd-rooms').innerHTML = photoRoomsHtml(); walkLine(); };
-  app.addEventListener('click', e => {
-    const to = e.target.closest('[data-give-to]'), give = e.target.closest('[data-give]'), who = k => String(C.answerOf(S.data.Answers, k).note || '').trim();
-    if (to) { giving = giving === to.dataset.giveTo ? '' : to.dataset.giveTo; drawRooms(); }
-    else if (give) {
-      if (give.dataset.give === '*') C.photoRooms(S.data.Answers).filter(r => !who('pw-' + r.key)).forEach(r => saveAnswer('pw-' + r.key, { note: giving }));
-      else { const k = 'pw-' + give.dataset.give; saveAnswer(k, { note: who(k) === giving ? '' : giving }); }
-      drawRooms();
-    } else if (e.target.closest('[data-person-add]')) { const box = document.getElementById('person-new'), n = box.value.trim(); if (!n) return box.focus(); extra.push(n); giving = n; drawRooms(); }
-  });
+  const setWho = (box, names) => { const key = box.dataset.whoFor; saveAnswer('pw-' + key, { note: names.join(', ') }); box.querySelector('summary').textContent = whoSays(key); walkLine(); };
+  app.addEventListener('toggle', e => { const box = e.target.closest && e.target.closest('[data-who-for]'); if (!box || !box.open) return; box.querySelector('.menu').innerHTML = whoList(box.dataset.whoFor); app.querySelectorAll('[data-who-for][open]').forEach(x => { if (x !== box) x.open = false; }); }, true);
+  app.addEventListener('change', e => { const box = e.target.matches('[data-who]') && e.target.closest('[data-who-for]'); if (box) setWho(box, [...box.querySelectorAll('[data-who]:checked')].map(x => x.value)); });
+  document.addEventListener('click', e => { const add = e.target.closest('[data-who-add]'), at = e.target.closest('[data-who-for]');
+    if (add) { const box = at.querySelector('[data-who-new]'), n = box.value.replace(/,/g, ' ').trim(); if (!n) return box.focus(); extra.push(n); setWho(at, [...new Set([...C.namesIn(C.answerOf(S.data.Answers, 'pw-' + at.dataset.whoFor).note), n])]); at.querySelector('.menu').innerHTML = whoList(at.dataset.whoFor); }
+    document.querySelectorAll('[data-who-for][open]').forEach(x => { if (!at && document.contains(e.target)) x.open = false; }); });
   function photoRoomsHtml() {
     const A = S.data.Answers, at = k => C.answerOf(A, k), rooms = C.photoRooms(A), on = rooms.map(r => r.key);
-    const team = teamNames();
-    const who = r => { const n = String(at('pw-' + r.key).note || '').trim(), label = `Photographer, ${esc(r.name)}`; return team.length ? `<select data-room-name aria-label="${label}"><option value="">Photographer</option>${team.map(t => `<option ${t === n ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="+">Someone else</option></select>` : `<input type="text" data-room-name aria-label="${label}" placeholder="Photographer" value="${esc(n)}">`; };
+    const who = r => `<details class="multi" data-who-for="${r.key}"><summary aria-label="Photographers, ${esc(r.name)}">${esc(whoSays(r.key))}</summary><div class="menu"></div></details>`;
+    loadPeople();
     const add = C.QUESTIONS.rooms.filter(q => !q[2] && !on.includes(q[0]));
     return `<div class="rooms">${rooms.map(r => { const k = 'pd-' + r.key, q = C.ASKED[k], a = at(k); return `<div class="room pd"><div><b>${esc(r.name)}</b>${r.about ? `<div class="meta">${esc(r.about)}</div>` : ''}</div><div class="who" data-ask="pw-${r.key}">${who(r)}</div>
       <div class="fin" data-ask="${k}" role="group" aria-label="${esc(r.name)}">${tapsHtml(q[3], a)}<textarea rows="2" data-when="no" aria-label="${esc(r.name)}: ${q[2]}" placeholder="${q[2]}" ${a.answer === 'no' || a.note ? '' : 'hidden'}>${esc(a.note)}</textarea><div class="meta" data-ask-stamp>${askStamp(a)}</div></div></div>`; }).join('')}</div>
@@ -1355,7 +1349,7 @@
   app.addEventListener('change', e => {
     if (e.target.id === 'cl-day') return saveSale({ cleanoutDate: e.target.value });
     if (e.target.id === 'item-new') return addItem();
-    const box = e.target.closest('[data-ask]'); if (!box) return;
+    const box = e.target.closest('[data-ask]'); if (!box || e.target.closest('[data-who-for]')) return; // the photographer dropdown saves itself
     const k = box.dataset.ask;
     if (e.target.type !== 'radio') { saveAnswer(k, { note: e.target.value }); const line = document.querySelector('#planning > summary'); if (k === 'propertyType' && line) line.innerHTML = planTitle(); return; }
     const more = box.querySelector('textarea'), yes = e.target.value === 'yes';

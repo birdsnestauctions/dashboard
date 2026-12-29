@@ -356,29 +356,29 @@
     // steps during the day, one sign-off per room, then what's left before leaving. walkState counts all of it.
     // Give a changed item a new key, so an old answer never ends up under a different question.
     walkphoto: [
-      ['pd-plan', '9:00 AM: Pre-walkthrough', 'Confirm the plan still works, and assign rooms and areas to each team member. Put their names on the rooms below.'],
+      ['pd-plan', '9:00 AM: Pre-walkthrough', 'Confirm the plan still works, and assign rooms and areas to each team member.'],
       ['pd-sort', '9:45 AM: Sort check-in', 'Reassess. Was anything uncovered that means a shift in strategy?'],
       ['pd-progress', '12:00 PM: Progress check', 'Where are we at? Do we need another day, or a small re-check day tomorrow?'],
     ].map(walkItem),
     photoleave: [
-      walkItem(['pd-broll', '2:30 PM: B-roll and photos']),
-      ['pd-punch', '2:30 PM: Punch list, if day 2 is needed', 'What’s on the day 2 punch list?', [['done', 'Day 2 is needed'], ['na', 'No day 2']]],
-      walkItem(['pd-client', '3:15 PM: Check in with the client on next steps']),
+      walkItem(['pd-broll', 'B-roll and photos']),
+      ['pd-punch', 'Punch list, if day 2 is needed', '', [['done', 'Day 2 is needed'], ['na', 'No day 2']], 'Write it under Exceptions and Follow-up below, with any unphotographed items, unresolved questions or return visits, and who has each one.'],
+      walkItem(['pd-client', 'Check in with the client on next steps']),
       ...[
         ['pd-supplies', 'Tape measures, sticker rolls, photography equipment and other company supplies have been collected'],
         ['pd-belongings', 'Employee coffee cups, water bottles, food containers and personal belongings have been removed'],
         ['pd-stations', 'Photography stations and work surfaces have been cleared'],
-        ['pd-open', 'Any unphotographed items, unresolved questions or necessary return visits have been documented and assigned'],
         ['pd-lights', 'Lights, thermostats and other property settings have been returned to their agreed-upon state'],
         ['pd-secure', 'Windows, exterior doors, garages and outbuildings have been secured as instructed'],
         ['pd-keys', 'Keys and lockboxes have been handled according to the property instructions'],
+        ['pd-text', 'As applicable, if the client is not present, send them a text letting them know the team is done for the day'],
       ].map(walkItem),
     ],
-    // 'pd-' says whether the room is finished. 'pw-' is who photographed it, and its answer is 'on' for a room added on the day.
+    // 'pd-' says whether the room is finished. 'pw-' is who photographed it, one or more names with commas between, and its answer is 'on' for a room added on the day.
     photorooms: ROOMS.flatMap(([k, t]) => [['pd-room-' + k, t, 'What’s left, and who’s handling it?', [['done', 'Finished'], ['no', 'Not finished'], ['na', 'Doesn’t apply']]], ['pw-room-' + k, t + ' photographer', 'Photographer', [['on', 'On the list']]]]),
     leads: [['pickupManager', 'Pickup manager', 'Who’s running pickup day']], // the project manager is a detail on the project itself
     photoend: [
-      ['pd-notes', 'Exceptions and follow-up', 'Anything that could not be completed, and who is responsible'],
+      ['pd-notes', 'Exceptions and Follow-up', ''],
       ['pd-sign', 'Signed off', '', [['done', 'Signed off']]],
     ],
     walkpickup: [ // Katie's list, 12/29/2026, in Katie's words
@@ -419,10 +419,12 @@
   // The photo day checklist is mandatory: something not done needs a reason, a room needs its photographer, and a person signs off at the end.
   function photoState(answers) {
     const at = k => answerOf(answers, k), noted = a => String(a.note || '').trim(), row = (key, name, open) => ({ key, name, open, a: at(key) });
-    const why = (k, needs) => { const a = at(k); return !a.answer ? 'not checked' : a.answer === needs && !noted(a) ? (needs === 'no' ? 'needs a reason' : 'needs the punch list') : ''; };
-    const all = [...QUESTIONS.walkphoto.map(q => row(q[0], q[1], why(q[0], 'no'))),
-      ...photoRooms(answers).map(r => row('pd-' + r.key, r.name, why('pd-' + r.key, 'no') || (at('pd-' + r.key).answer !== 'na' && !noted(at('pw-' + r.key)) ? 'needs a photographer' : ''))),
-      ...QUESTIONS.photoleave.map(q => row(q[0], q[1], why(q[0], q[0] === 'pd-punch' ? 'done' : 'no')))];
+    const why = k => { const a = at(k); return !a.answer ? 'not checked' : a.answer === 'no' && !noted(a) ? 'needs a reason' : ''; };
+    const all = [...QUESTIONS.walkphoto.map(q => row(q[0], q[1], why(q[0]))),
+      ...photoRooms(answers).map(r => row('pd-' + r.key, r.name, why('pd-' + r.key) || (at('pd-' + r.key).answer !== 'na' && !noted(at('pw-' + r.key)) ? 'needs a photographer' : ''))),
+      ...QUESTIONS.photoleave.map(q => row(q[0], q[1], why(q[0]))),
+      // The punch list is written in the follow-up box, so day 2 can't be marked needed with nothing in it.
+      ...(at('pd-punch').answer === 'done' && !noted(at('pd-notes')) ? [row('pd-notes', 'Exceptions and Follow-up', 'needs the punch list')] : [])];
     const open = all.filter(x => x.open), sign = at('pd-sign'), signed = sign.answer === 'done', missed = all.filter(x => x.a.answer === 'no');
     return { total: all.length, left: open.length, open, missed, done: !open.length && signed, ready: !open.length && !signed, started: all.some(x => x.a.answer), notDone: missed.length, by: signed ? sign.addedBy || '' : '', at: signed ? sign.addedAt || '' : '' };
   }
@@ -433,6 +435,7 @@
     const last = got.filter(a => a.answer && a.addedAt).sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)))[0] || {};
     return { total: got.length, left, done: !left, started: left < got.length, notDone: got.filter(a => a.answer === 'no').length, missed: QUESTIONS[group].map((q, i) => ({ name: q[1], a: got[i] })).filter(x => x.a.answer === 'no'), by: last.addedBy || '', at: last.addedAt || '' };
   }
+  const namesIn = text => [...new Set(String(text || '').split(',').map(x => x.trim()).filter(Boolean))];
   const itemList = text => String(text || '').split('\n').map(x => x.trim()).filter(Boolean);
   const ASKED = Object.fromEntries(Object.values(QUESTIONS).flat().map(q => [q[0], q]));
   const answerOf = (answers, key) => (answers || []).find(a => a.key === key) || {};
@@ -495,5 +498,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, namesIn, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
