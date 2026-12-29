@@ -376,6 +376,7 @@
     ],
     // 'pd-' says whether the room is finished. 'pw-' is who photographed it, and its answer is 'on' for a room added on the day.
     photorooms: ROOMS.flatMap(([k, t]) => [['pd-room-' + k, t, 'What’s left, and who’s handling it?', [['done', 'Finished'], ['no', 'Not finished'], ['na', 'Doesn’t apply']]], ['pw-room-' + k, t + ' photographer', 'Photographer', [['on', 'On the list']]]]),
+    leads: [['pickupManager', 'Pickup manager', 'Who’s running pickup day']], // the project manager is a detail on the project itself
     photoend: [
       ['pd-notes', 'Exceptions and follow-up', 'Anything that could not be completed, and who is responsible'],
       ['pd-sign', 'Signed off', '', [['done', 'Signed off']]],
@@ -399,6 +400,8 @@
     walkphoto: { title: 'Photo day checklist', day: 'photo day', example: false },
     walkpickup: { title: 'Final walkthrough before leaving pickup', lead: 'Before leaving site, confirm:', day: 'pickup day', example: false },
   };
+  // Whose checklist it is: the project manager's on photo day, the pickup manager's on pickup day.
+  const leadOf = (sale, answers, kind) => String((kind === 'walkpickup' ? answerOf(answers, 'pickupManager').note : sale.manager) || '').trim();
   // What "finished" means for a room, in Katie's words. Shown next to the rooms, not ticked one by one.
   const ROOM_DONE = [
     ['Room-by-room walkthrough', ['Every room and assigned area has been physically checked, ideally with the photographer responsible for that space.', 'All items identified for auction have been photographed.', 'Inventory stickers have been applied to all applicable lots.', 'Closets, cabinets, garages, basements, sheds and outdoor areas have been checked, as applicable.', 'Any items intentionally excluded from the auction or requiring follow-up have been noted.']],
@@ -492,5 +495,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, walkState, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });

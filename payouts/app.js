@@ -861,6 +861,9 @@
       ${addingLink ? `<form id="link-form" class="row" style="margin-top:12px"><label class="field">Name<input type="text" id="lk-name" required></label><label class="field" style="flex:1;min-width:200px">Address<input type="url" id="lk-url" placeholder="https://" required></label><label class="field">What it’s for<input type="text" id="lk-note" placeholder="Optional"></label><button class="btn primary" type="submit">Add link</button><button class="btn link" type="button" data-act="link-cancel">Cancel</button></form>`
         : '<div class="row" style="margin-top:12px"><button class="btn small" data-act="link-add">Add a link</button></div>'}`;
   }
+  // From 4 PM on the day, an unfinished checklist is late. The Slack reminder goes out at the same time (reminders.js in bna-proxy).
+  const DUE_HOUR = 16, cap = x => x[0].toUpperCase() + x.slice(1);
+  const easternHour = () => Number(new Date().toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }));
   // What a person should do next, most urgent first.
   function toDo(data) {
     const out = [], add = (rank, s, text, to, fix) => out.push({ rank, s, text, fix, to: to || '#card/' + s.auctionId });
@@ -883,17 +886,15 @@
       // The walkthroughs. Ones from more than two weeks ago stop asking here, but still say so on the project.
       if (s.type !== 'consignment' && ph !== 'quotes') [['walkphoto', C.dayOf(s.photoDate)], ['walkpickup', C.pickupDay(s)]].forEach(([k, day]) => {
         if (!walksOn(k)) return;
-        const w = C.walkState((data.Answers || []).filter(mine), k), t = today(), name = C.WALKS[k].day, to = `#${k}/` + s.auctionId;
-        if (k === 'walkphoto') { // mandatory, so once it's begun it asks until it's signed off
-          const last = photoLast(s); if (!C.isDay(day) || day > t || (last < C.isoDay(new Date(Date.now() - 14 * DAY)) && (w.done || !w.started))) return;
-          if (!w.done) add(last < t ? 0.5 : 3, s, last >= t ? 'It’s photo day. Finish the checklist before anyone leaves' : `The photo day checklist ${w.ready ? 'was never signed off' : w.started ? `isn’t finished. ${w.left} left to do` : 'was never done'}`, to);
-          else if (w.notDone) add(3, s, `${w.notDone} thing${w.notDone === 1 ? '' : 's'} marked not done on the photo day checklist`, to);
-          return;
-        }
-        if (!C.isDay(day) || day > t || day < C.isoDay(new Date(Date.now() - 14 * DAY))) return;
-        if (k === 'walkpickup' && day === t && linked(s)) return; // the pickup button at the top of Home has both
-        if (!w.done) add(3, s, day === t ? `It’s ${name}. Do the walkthrough before you leave` : `The ${name} walkthrough ${w.started ? `has ${w.left} item${w.left === 1 ? '' : 's'} nobody checked` : 'was never done'}`, to);
-        else if (w.notDone) add(3, s, `${w.notDone} thing${w.notDone === 1 ? '' : 's'} marked not done on the ${name} walkthrough`, to);
+        const w = C.walkState((data.Answers || []).filter(mine), k), t = today(), name = C.WALKS[k].day, lead = C.leadOf(s, (data.Answers || []).filter(mine), k), whose = lead ? `. Assigned to ${lead}` : '. Nobody is assigned', to = `#${k}/` + s.auctionId;
+        if (!lead && C.isDay(day) && day > t && day <= C.isoDay(new Date(Date.now() + 7 * DAY))) add(4, s, `${cap(name)} is ${weekday(day)}, and there’s no ${k === 'walkphoto' ? 'project' : 'pickup'} manager yet`);
+        const last = k === 'walkphoto' ? photoLast(s) : day, what = `the ${name} checklist`; if (!C.isDay(day) || day > t) return;
+        // Once someone is assigned or has begun, it keeps asking until it's finished. Otherwise it drops off after two weeks.
+        if (last < C.isoDay(new Date(Date.now() - 14 * DAY)) && (w.done || !(lead || w.started))) return;
+        const late = last < t || (last === t && easternHour() >= DUE_HOUR), left = `${w.left} item${w.left === 1 ? '' : 's'} open`;
+        if (!w.done && !late) { if (k === 'walkphoto' || !linked(s)) add(3, s, `It’s ${name}. Finish the checklist before anyone leaves${whose}`, to); } // on pickup day, the button at the top of Home has it
+        else if (!w.done) add(0.5, s, w.ready ? `${cap(what)} was never signed off${whose}` : lead ? `${lead} hasn’t ${w.started ? `finished ${what}. ${cap(left)}` : `started ${what}`}` : `${cap(what)} ${w.started ? `isn’t finished. ${cap(left)}` : 'was never started'}${whose}`, to);
+        else if (w.notDone) add(3, s, `${w.notDone} thing${w.notDone === 1 ? '' : 's'} marked not done on ${what}`, to);
       });
       if (s.type !== 'consignment' && ph !== 'quotes' && ph !== 'payout') {
         const answers = (data.Answers || []).filter(mine), pd = C.dayOf(s.photoDate), t = today();
@@ -915,7 +916,7 @@
     const t = today(), from = C.isoDay(new Date(Date.now() - PICKUP_AFTER * DAY)), line = s => [s.name, s.type === 'consignment' ? 'Consignment' : s.clientName].filter(Boolean);
     const all = data.Sales.filter(s => !['estimate', 'lost'].includes(s.stage) && C.isDay(C.pickupDay(s))).sort((a, b) => C.pickupDay(b).localeCompare(C.pickupDay(a)) || a.name.localeCompare(b.name));
     const now = all.filter(s => C.pickupDay(s) === t), late = all.filter(s => linked(s) && C.pickupDay(s) < t && C.pickupDay(s) >= from);
-    return [now.length ? `<section class="pickups" id="pickups"><h2>Pickup today</h2>${now.map(s => `<a class="pickup-go" href="${linked(s) ? '#pickup/' : '#card/'}${esc(s.auctionId)}"><span><b>${esc(line(s)[0])}</b><span>${esc([line(s)[1], linked(s) ? '' : 'Not linked to BidPath yet, so there’s no item search'].filter(Boolean).join('. '))}</span></span><span class="go">${linked(s) ? 'Open pickup' : 'Open project'}</span></a>`).join('')}</section>` : '',
+    return [now.length ? `<section class="pickups" id="pickups"><h2>Pickup today</h2>${now.map(s => `<a class="pickup-go" href="${linked(s) ? '#pickup/' : '#card/'}${esc(s.auctionId)}"><span><b>${esc(line(s)[0])}</b><span>${esc([line(s)[1], C.leadOf(s, (data.Answers || []).filter(a => String(a.auctionId) === String(s.auctionId)), 'walkpickup') && 'Pickup manager: ' + C.leadOf(s, (data.Answers || []).filter(a => String(a.auctionId) === String(s.auctionId)), 'walkpickup'), linked(s) ? '' : 'Not linked to BidPath yet, so there’s no item search'].filter(Boolean).join('. '))}</span></span><span class="go">${linked(s) ? 'Open pickup' : 'Open project'}</span></a>`).join('')}</section>` : '',
       late.length ? `<div class="recent-pick"><span class="meta">Recent pickups</span>${late.map(s => `<a class="btn small" href="#pickup/${esc(s.auctionId)}">${esc(s.name)}, ${weekday(C.pickupDay(s))}</a>`).join('')}</div>` : ''];
   }
   async function renderHome() {
@@ -969,7 +970,7 @@
         <div id="progress">${progressHtml(s)}</div></div>
       ${contractHtml(s)}
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
-      <div class="top-two"><section class="panel"><div id="glance">${glanceHtml(s)}</div>
+      <div class="top-two"><section class="panel"><div id="glance">${glanceHtml(s)}</div>${job ? `<div id="leads" class="leads">${leadsHtml(s)}</div>` : ''}
         ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
@@ -1016,10 +1017,12 @@
     if (e.state === 'lots') { box.innerHTML = '<p class="empty">Add about how many lots, and a suggested quote shows up here.</p>'; return; }
     const o = e.offers[S.pick] || e.offers[0], min = Number(o.min) || 0, had = Number(S.data.Sales[0].minFee) || 0, used = !!C.answerOf(S.data.Answers, 'estimate').note;
     const extra = S.data.Fees.filter(f => f.agreed === 'yes' && ['other', 'sort'].includes(f.kind) && !o.fees.some(x => sameFee(x) === f));
+    const leaves = (o, i) => `We keep ${o.left[i] < 0 ? 'nothing, short ' : 'about '}${whole(Math.abs(o.left[i]))} after ${e.overhead ? 'all our costs' : 'crew and direct costs'}`;
     const line = (id, on, name, why, amount, more) => `<li><label class="tick"><input type="checkbox" data-est-fee="${esc(id)}" ${on ? 'checked' : ''}> <span><b>${esc(name)}</b><span class="meta">${esc(why)}</span></span></label><span class="est-amt">${more || '$'}<input type="text" inputmode="numeric" data-est-amt="${esc(id)}" aria-label="${esc(name)} ${more ? 'days' : 'amount'}" value="${esc(amount)}"></span></li>`;
     box.innerHTML = `<div class="verdict">${esc(e.verdict)}</div>
-      <div class="three">${['Slow sale', 'Expected', 'Strong sale'].map((t, i) => `<div class="${i === 1 ? 'mid' : ''}"><span class="label">${t}</span><b>${whole(o.hammer[i])}</b><span class="meta">Client ${o.client[i] < 0 ? 'owes' : 'gets'} ${whole(Math.abs(o.client[i]))}<br>${o.covers[i] ? 'Covers our costs' : 'Doesn’t cover our costs'}</span></div>`).join('')}</div>
+      <div class="three">${['Slow sale', 'Expected', 'Strong sale'].map((t, i) => `<div class="${i === 1 ? 'mid' : ''}"><span class="label">${t}</span><b>${whole(o.hammer[i])}</b><span class="meta">Client ${o.client[i] < 0 ? 'owes' : 'gets'} ${whole(Math.abs(o.client[i]))}<br>${leaves(o, i)}</span></div>`).join('')}</div>
       <p class="meta">What the auction could bring in total, from about ${o.lots[1]} lots. Past guesses were often off by about a third, so use this to set the price, not to decide on its own.</p>
+      ${e.overhead ? '' : '<p class="meta"><b>Before overhead.</b> Nobody has entered overhead yet, so what we keep still has to pay for it.</p>'}
       ${[...e.warnings].map(w => `<div class="warnbox" style="margin-bottom:8px">${esc(w)}</div>`).join('')}
       ${e.assumed.length ? `<p class="meta">${e.assumed.map(x => esc(x) + '.').join(' ')}</p>` : ''}
       ${e.offers.length > 1 ? `<div class="taps" role="group" aria-label="Which offer">${e.offers.map((x, i) => `<button type="button" data-est-offer="${i}" aria-pressed="${i === S.pick}">${esc(x.name)}</button>`).join('')}</div>` : ''}
@@ -1029,6 +1032,7 @@
         ${min || had ? line('min', !used || !!had, 'Minimum service fee', had && had !== min ? `On the quote now. ${min ? `We’d suggest ${whole(min)}` : 'Not usual with a cleanout'}` : 'Only charged if commission and sorting come to less', had || min) : ''}
         ${extra.map(f => line('id:' + f.id, true, f.label || 'Sorting fee', 'Already on the quote. Untick to take it off', f.kind === 'sort' ? f.qty : f.amount, f.kind === 'sort' ? 'Days ' : '')).join('')}</ul>
       <button class="btn primary" data-act="est-use" style="min-height:48px">Put these on the quote</button>
+      ${inner('est-costs', `Our costs: ${whole(e.rate)} an hour per person, overhead ${e.overhead ? whole(e.overhead) : 'blank'}`, `<label class="field" for="overhead">Overhead for one auction<input type="text" id="overhead" inputmode="decimal" value="${esc(e.overhead)}" placeholder="Leave blank until you know it" style="max-width:260px"></label><p class="meta">Fixed costs like rent, software and insurance, split across your auctions. Leave out any pay already covered by the ${whole(e.rate)} an hour, so it isn’t counted twice. This changes every quote.${e.overheadBy ? ` ${e.overhead ? 'Set' : 'Cleared'} by ${esc(e.overheadBy)}, ${fmtShort(e.overheadAt)}.` : ''}</p><button class="btn" data-act="overhead-save">Save overhead</button>`)}
       ${inner('est-like', `Similar past auctions, out of ${e.basis}`, `<ul class="items">${e.similar.map(p => `<li><span>${esc(p.town)}, ${esc(p.month)}<span class="meta" style="display:block">${esc(p.lots)} lots${p.notes ? '. ' + esc(p.notes) : ''}</span></span><b>${whole(p.hammer)}</b></li>`).join('')}</ul>`)}`;
   }
   async function useEstimate(btn) {
@@ -1184,28 +1188,49 @@
     const back = kind === 'walkpickup' && fromPickup === S.id;
     const walk = () => `${w.example ? '<div class="warnbox"><b>Example list.</b> These items are placeholders until the real checklist goes in.</div>' : ''}${highEnd().length ? `<section class="panel"><h2>High-end items from the site visit</h2><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
       <section class="panel">${w.lead ? `<h2>${w.lead}</h2>` : ''}${askHtml(kind)}</section><div class="panel" id="walk-end" role="status"></div>`;
-    const photo = () => part('During the day', askHtml('walkphoto'))
+    const photo = () => part('During the day', asks([askOne(find('pd-plan')), `<div class="ask" id="pd-assign">${assignHtml()}</div>`, askOne(find('pd-sort')), askOne(find('pd-progress'))]))
       + `<section class="panel"><h2>1:30 PM: Final walkthrough, room by room</h2><p><b>A room is not finished simply because the photography is finished.</b> It’s finished when all eligible lots have been photographed, the space has been returned to an orderly condition, and the final walkthrough has been completed. Walk each one with its photographer before they’re dismissed.</p>
         <details class="inner" ${Q.photorooms.some(q => C.answerOf(A, q[0]).answer === 'done') ? '' : 'open'}><summary>What to check in every room</summary><div>${C.ROOM_DONE.map(([t, list]) => `<h3>${t}</h3><ul class="checks">${list.map(x => `<li>${x}</li>`).join('')}</ul>`).join('')}</div></details>
         ${highEnd().length ? `<h3>High-end items to account for</h3><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<div id="pd-rooms">${photoRoomsHtml()}</div></section>`
       + part('Before you leave', askHtml('photoleave')) + part('Exceptions and follow-up', asks([askOne(find('pd-notes'), 'Anything else')]), 'Everything marked not done is listed at the bottom with its reason. Add anything else here.')
       + '<div class="panel" id="walk-end" role="status"></div>';
-    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="${back ? '#pickup/' : '#card/'}${esc(S.id)}" class="meta">← Back to ${back ? 'pickup' : 'the project'}</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : '', kind === 'walkphoto' && s.manager ? 'Project manager: ' + s.manager : ''].filter(Boolean).join(', '))}</div></div>
+    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="${back ? '#pickup/' : '#card/'}${esc(S.id)}" class="meta">← Back to ${back ? 'pickup' : 'the project'}</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : '', w && C.leadOf(s, A, kind) ? `${kind === 'walkphoto' ? 'Project' : 'Pickup'} manager: ${C.leadOf(s, A, kind)}` : ''].filter(Boolean).join(', '))}</div></div>
       <div class="save-state" id="save-state" role="status"></div>${kind === 'walkphoto' ? photo() : w ? walk() : visit()}<div class="row">${back ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Done</a>` : w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
     saveLine(); walkLine();
     const y = String(store.get('bna_form_at') || '').split('|'); if (y[0] === location.hash) window.scrollTo(0, Number(y[1]) || 0);
   }
   // Coming back from the camera, even if the iPad closed the page, lands in the same spot.
   window.addEventListener('scroll', () => { if (FORMS.includes(formOpen) && document.querySelector('.form-page')) store.set('bna_form_at', location.hash + '|' + Math.round(scrollY)); }, { passive: true });
+  const isLate = day => C.isDay(day) && (day < today() || (day === today() && easternHour() >= DUE_HOUR));
   const photoLast = s => { const a = C.dayOf(s.photoDate), b = C.dayOf(s.photoEnd); return C.isDay(b) && b > a ? b : a; };
   const walkSays = w => w.done ? `Finished by ${esc(w.by || (me && me.name))}${w.at ? `, ${stampAt(w.at)}` : ''}${w.notDone ? `. ${w.notDone} marked not done` : ''}` : w.ready ? 'Everything is checked. It still needs a sign-off' : w.started ? `Not finished. ${w.left} of ${w.total} ${w.open ? 'left to do' : 'not checked'}` : 'Not started';
   function walkLine() { const el = document.getElementById('walk-end'); if (el && S) { const w = C.walkState(S.data.Answers, formOpen); el.innerHTML = `<b>${walkSays(w)}</b>${formOpen === 'walkphoto' ? signHtml(w) : ''}`; } }
   // The end of the photo day checklist: what's still open, what wasn't done, and one sign-off that only works when nothing is open.
   const signHtml = w => `${w.missed.length ? `<ul class="checks">${w.missed.map(x => `<li>Not done: ${esc(x.name)}${x.a.note ? `. ${esc(x.a.note)}` : ''}</li>`).join('')}</ul>` : ''}${w.left ? `<div class="open-list">${w.open.slice(0, 6).map(x => `<button type="button" class="btn small" data-go-ask="${x.key}">${esc(x.name.replace(/^[\d:]+ [AP]M: /, '').slice(0, 44))}${x.name.length > 58 ? '…' : ''}: ${x.open}</button>`).join('')}${w.left > 6 ? `<span class="meta">and ${w.left - 6} more</span>` : ''}</div>` : ''}
     ${w.done ? '' : `<div class="row" style="align-items:center;margin-top:12px" data-ask="pd-sign"><button type="button" class="btn primary" data-sign ${w.left ? 'aria-disabled="true"' : ''}>Sign off on photo day</button><span class="meta" data-ask-stamp>${w.left ? 'Opens up when everything above has an answer.' : 'Puts your name and the time on it.'}</span></div>`}`;
+  // One person, several rooms: pick the person, then tap their rooms.
+  let giving = '', extra = [];
+  const teamNames = () => { const at = k => C.answerOf(S.data.Answers, k).note; return [...new Set([at('siteManager'), ...String(at('siteTeam') || '').split(/[,;\n]| and /), ...C.QUESTIONS.rooms.map(q => at('pw-' + q[0])), ...extra].map(x => String(x || '').trim()).filter(x => x && x.length < 40))]; };
+  function assignHtml() {
+    loadPeople();
+    const A = S.data.Answers, team = teamNames(), rooms = C.photoRooms(A), who = r => String(C.answerOf(A, 'pw-' + r.key).note || '').trim(), open = rooms.filter(r => !who(r)); if (!team.includes(giving)) giving = '';
+    return `<b>Who’s photographing what?</b><span class="meta">Pick a person, then tap their rooms.</span>${team.length ? `<div class="taps" role="group" aria-label="Person">${team.map(n => `<button type="button" data-give-to="${esc(n)}" aria-pressed="${n === giving}">${esc(n)}</button>`).join('')}</div>` : ''}
+      ${giving ? `<div class="taps give" role="group" aria-label="${esc(giving)}’s rooms">${rooms.map(r => `<button type="button" data-give="${r.key}" aria-pressed="${who(r) === giving}">${esc(r.name)}${who(r) && who(r) !== giving ? ` <span class="meta">${esc(who(r))}</span>` : ''}</button>`).join('')}${open.length > 1 ? `<button type="button" class="rest" data-give="*">All ${open.length} left</button>` : ''}</div>` : ''}
+      <div class="row"><input type="text" id="person-new" list="people" maxlength="39" aria-label="Add a photographer" placeholder="Add a photographer"><datalist id="people">${peopleOptions()}</datalist><button type="button" class="btn" data-person-add>Add</button></div>`;
+  }
+  const drawRooms = () => { document.getElementById('pd-assign').innerHTML = assignHtml(); document.getElementById('pd-rooms').innerHTML = photoRoomsHtml(); walkLine(); };
+  app.addEventListener('click', e => {
+    const to = e.target.closest('[data-give-to]'), give = e.target.closest('[data-give]'), who = k => String(C.answerOf(S.data.Answers, k).note || '').trim();
+    if (to) { giving = giving === to.dataset.giveTo ? '' : to.dataset.giveTo; drawRooms(); }
+    else if (give) {
+      if (give.dataset.give === '*') C.photoRooms(S.data.Answers).filter(r => !who('pw-' + r.key)).forEach(r => saveAnswer('pw-' + r.key, { note: giving }));
+      else { const k = 'pw-' + give.dataset.give; saveAnswer(k, { note: who(k) === giving ? '' : giving }); }
+      drawRooms();
+    } else if (e.target.closest('[data-person-add]')) { const box = document.getElementById('person-new'), n = box.value.trim(); if (!n) return box.focus(); extra.push(n); giving = n; drawRooms(); }
+  });
   function photoRoomsHtml() {
     const A = S.data.Answers, at = k => C.answerOf(A, k), rooms = C.photoRooms(A), on = rooms.map(r => r.key);
-    const team = [...new Set([at('siteManager').note, ...String(at('siteTeam').note || '').split(/[,;\n]| and /), ...C.QUESTIONS.rooms.map(q => at('pw-' + q[0]).note)].map(x => String(x || '').trim()).filter(x => x && x.length < 40))];
+    const team = teamNames();
     const who = r => { const n = String(at('pw-' + r.key).note || '').trim(), label = `Photographer, ${esc(r.name)}`; return team.length ? `<select data-room-name aria-label="${label}"><option value="">Photographer</option>${team.map(t => `<option ${t === n ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="+">Someone else</option></select>` : `<input type="text" data-room-name aria-label="${label}" placeholder="Photographer" value="${esc(n)}">`; };
     const add = C.QUESTIONS.rooms.filter(q => !q[2] && !on.includes(q[0]));
     return `<div class="rooms">${rooms.map(r => { const k = 'pd-' + r.key, q = C.ASKED[k], a = at(k); return `<div class="room pd"><div><b>${esc(r.name)}</b>${r.about ? `<div class="meta">${esc(r.about)}</div>` : ''}</div><div class="who" data-ask="pw-${r.key}">${who(r)}</div>
@@ -1219,7 +1244,7 @@
       key = free[0]; saveAnswer(key, { note: name });
     }
     saveAnswer('pw-' + key, { answer: 'on' });
-    document.getElementById('pd-rooms').innerHTML = photoRoomsHtml(); walkLine();
+    drawRooms();
   }
   app.addEventListener('click', e => {
     const add = e.target.closest('[data-room-add]'); if (add) return addRoom(add.dataset.roomAdd);
@@ -1229,9 +1254,9 @@
   });
   function walkHtml(k) {
     if (!walksOn(k)) return '';
-    const s = S.data.Sales[0], w = C.walkState(S.data.Answers, k), day = k === 'walkphoto' ? photoLast(s) : C.pickupDay(s), late = C.isDay(day) && day < today() && !w.done;
+    const s = S.data.Sales[0], w = C.walkState(S.data.Answers, k), day = k === 'walkphoto' ? photoLast(s) : C.pickupDay(s), late = isLate(day) && !w.done;
     const word = k === 'walkphoto' ? 'checklist' : 'walkthrough', extra = k === 'walkphoto' && C.answerOf(S.data.Answers, 'pd-notes');
-    return `<div class="on-site"><div><b>${k === 'walkphoto' ? 'Photo day checklist' : 'End-of-day walkthrough'}</b><div class="${late ? 'why' : 'meta'}">${walkSays(w)}</div>${w.missed.map(({ name, a }) => `<div class="meta">Not done: ${esc(name)}${a.note ? `. ${esc(a.note)}` : ''} (${esc(a.addedBy)})</div>`).join('')}${extra && extra.note ? `<div class="meta">Follow-up: ${esc(extra.note)} (${esc(extra.addedBy)})</div>` : ''}</div><a class="btn ${w.done ? '' : 'primary'}" href="#${k}/${esc(S.id)}">${w.done ? 'See the ' + word : w.started ? 'Keep going' : 'Start the ' + word}</a></div>`;
+    return `<div class="on-site"><div><b>${k === 'walkphoto' ? 'Photo day checklist' : 'End-of-day walkthrough'}</b>${C.leadOf(s, S.data.Answers, k) ? `<div class="meta">${esc(C.leadOf(s, S.data.Answers, k))}’s to finish</div>` : ''}<div class="${late ? 'why' : 'meta'}">${walkSays(w)}</div>${w.missed.map(({ name, a }) => `<div class="meta">Not done: ${esc(name)}${a.note ? `. ${esc(a.note)}` : ''} (${esc(a.addedBy)})</div>`).join('')}${extra && extra.note ? `<div class="meta">Follow-up: ${esc(extra.note)} (${esc(extra.addedBy)})</div>` : ''}</div><a class="btn ${w.done ? '' : 'primary'}" href="#${k}/${esc(S.id)}">${w.done ? 'See the ' + word : w.started ? 'Keep going' : 'Start the ' + word}</a></div>`;
   }
   const planAsks = who => ['dayType', 'crew', 'siteDays', 'siteHours', ...(who ? ['siteManager', 'siteTeam', 'marketing'] : [])].map(k => askOne(C.ASKED[k]));
   const planHtml = () => `<div class="part"><h3>Photo day plan</h3><div class="asks">${planAsks(true).join('')}</div></div>`;
@@ -1440,6 +1465,24 @@
     if (!app.contains(document.activeElement) || !document.activeElement.closest('#card-details')) put('details-box', detailsHtml(s));
     if (r.notes && r.notes.length) toast('Updated from Slack.');
   }
+  // ---------- who's responsible: picked from the people in Slack, so a reminder can reach them ----------
+  let people = null;
+  async function loadPeople() { if (people) return; people = []; try { people = (await api('/people')).people; } catch (e) { people = null; return; }
+    const el = document.getElementById('leads'); if (el && S && !el.contains(document.activeElement)) el.innerHTML = leadsHtml(S.data.Sales[0]);
+    const list = document.getElementById('people'); if (list) list.innerHTML = peopleOptions(); }
+  const peopleOptions = () => (people || []).map(n => `<option value="${esc(n)}">`).join('');
+  const personPick = (attr, label, now, names) => names.length ? `<select ${attr} aria-label="${label}"><option value="">Choose a person</option>${[...new Set([...(now ? [now] : []), ...names])].map(n => `<option ${n === now ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="+">Someone else</option></select>` : `<input type="text" ${attr} aria-label="${label}" placeholder="Name" value="${esc(now)}">`;
+  function leadsHtml(s) {
+    loadPeople();
+    return [['walkphoto', 'Project manager', 'Photo day checklist'], ['walkpickup', 'Pickup manager', 'Pickup day checklist']].map(([k, t, what]) => `<div><b>${t}</b>${personPick(`data-lead="${k}"`, t, C.leadOf(s, S.data.Answers, k), people || [])}<span class="meta">${what}</span></div>`).join('');
+  }
+  app.addEventListener('change', async e => {
+    const el = e.target.closest('[data-lead]'); if (!el) return;
+    const s = S.data.Sales[0], v = el.value.trim();
+    if (v === '+') { const p = el.parentElement, l = el.getAttribute('aria-label'); el.outerHTML = `<input type="text" data-lead="${el.dataset.lead}" aria-label="${l}" placeholder="Name">`; p.querySelector('input').focus(); return; }
+    if (el.dataset.lead === 'walkpickup') return saveAnswer('pickupManager', { note: v });
+    try { await save('Sales', [{ auctionId: S.id, manager: v }]); s.manager = v; const sub = document.getElementById('card-sub'); if (sub) sub.innerHTML = cardSub(s); toast('Saved.'); } catch (err) { toast(err.message, true); }
+  });
   const cardSub = s => esc([s.clientName, s.manager && 'run by ' + s.manager, s.saleNo && 'Sale ' + s.saleNo].filter(Boolean).join(' · '));
 
   function notesHtml() {
@@ -1565,7 +1608,7 @@
   function detailsHtml(s) {
     const slack = (S.follow || {}).from || [];
     return `<form id="card-details" style="display:grid;gap:12px">${slack.length ? '<p class="meta" style="margin:0">Grayed-out boxes come from the Auction tab in Slack. Change them there and they update here.</p>' : ''}
-      <div class="grid">${EDIT.filter(([k]) => (k !== 'cleanoutDate' || hasCleanout(s)) && !(s.stage === 'estimate' && s.type !== 'consignment' && ['photoDate', 'photoEnd', 'previewDue', 'closePlan', 'pickupDate', 'contractDate', 'estLots'].includes(k) && !s[k]) && !(k === 'estLots' && s.stage === 'estimate')).map(f => editInput(f, s[f[0]], slack.includes(f[0]))).join('')}</div>
+      <div class="grid">${EDIT.filter(([k]) => !(k === 'manager' && document.getElementById('leads')) && (k !== 'cleanoutDate' || hasCleanout(s)) && !(s.stage === 'estimate' && s.type !== 'consignment' && ['photoDate', 'photoEnd', 'previewDue', 'closePlan', 'pickupDate', 'contractDate', 'estLots'].includes(k) && !s[k]) && !(k === 'estLots' && s.stage === 'estimate')).map(f => editInput(f, s[f[0]], slack.includes(f[0]))).join('')}</div>
       <div class="row"><button class="btn primary" type="submit">Save details</button>${hasCleanout(s) ? '' : '<button class="btn" type="button" data-act="add-cleanout">Add a cleanout</button>'}</div></form>`;
   }
 
@@ -1692,6 +1735,11 @@
     if (ld) {
       if (!ld.dataset.sure) { ld.dataset.sure = 1; ld.textContent = 'Tap again to remove'; return; }
       try { await save('Links', [{ id: ld.dataset.linkDel, removed: 'yes' }]); homeLinks = homeLinks.filter(l => l.id !== ld.dataset.linkDel); document.getElementById('tool-list').innerHTML = toolsHtml(); } catch (err) { toast(err.message, true); }
+      return;
+    }
+    if (act === 'overhead-save') {
+      const box = document.getElementById('overhead');
+      t.disabled = true; try { await api('/overhead', { amount: box.value }); toast(box.value.trim() ? 'Overhead saved for every quote.' : 'Overhead is blank.'); loadEstimate(); } catch (err) { t.disabled = false; toast(err.message, true); box.focus(); }
       return;
     }
     if (act === 'card-reopen') return saveSale({ stage: 'estimate' }, 'Quote is back.');
