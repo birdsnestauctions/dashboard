@@ -764,9 +764,11 @@
     const hay = [s.name, s.presaleName, s.address, s.clientName, s.clientEmail, s.clientPhone, String(s.clientPhone || '').replace(/\D/g, ''), s.manager, s.saleNo && 'sale ' + s.saleNo, ...people.flatMap(c => [c.name, c.email, String(c.phone || '').replace(/\D/g, '')])].filter(Boolean).join(' ').toLowerCase();
     return `<a class="card-row" href="#card/${esc(s.auctionId)}" data-hay="${esc(hay)}" data-done="${hide ? 1 : ''}" ${hide ? 'hidden' : ''}>
       <div><b>${esc(s.name)}</b><div class="meta">${esc([s.clientName, s.manager && 'run by ' + s.manager].filter(Boolean).join(', ') || (s.type === 'consignment' ? 'Consignment' : 'No client name yet'))}</div></div>
-      <div><b>${esc(stepText(s))}</b><div class="meta">${n ? `${C.DATES[n[0]]} ${weekday(n[1])}` : done ? '' : 'No upcoming date'}</div></div>
+      <div><b>${esc(isClosed(s) && !done ? 'In ' + C.PHASES[C.phaseOf(s)] : stepText(s))}</b><div class="meta">${n ? `${C.DATES[n[0]]} ${weekday(n[1])}` : done ? '' : 'No upcoming date'}</div></div>
       <div class="chips">${done ? '' : `${contractChip(s)}${issues ? `<span class="chip bad">${issues} to follow up</span>` : ''}${deps.includes('waiting') ? '<span class="chip warn">Waiting on deposit</span>' : deps.some(d => d === 'open' || d === 'applied') ? '<span class="chip ok">Deposit received</span>' : ''}`}${hasCleanout(s) ? '<span class="chip warn">Cleanout</span>' : ''}${!done && open ? `<span class="chip plain">${open} open fee${open === 1 ? '' : 's'}</span>` : ''}</div></a>`;
   }
+  const isClosed = s => ['cleanout', 'payout'].includes(C.phaseOf(s)); // the auction is over, so it's under Cleanout or Payout now
+  const isActive = s => !isDone(s) && s.stage !== 'estimate' && !isClosed(s);
   const bySoonest = list => list.slice().sort((a, b) => (nextDate(a) || ['', '9999'])[1].localeCompare((nextDate(b) || ['', '9999'])[1]));
   const byOldest = list => list.slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   const inPhase = (sales, k) => sales.filter(s => s.stage !== 'lost' && C.phaseOf(s) === k);
@@ -778,7 +780,7 @@
     loading('Loading projects…');
     let data; try { data = await api('/overview'); } catch (e) { return fail(e); }
     const line = s => cardLine(s, data), all = data.Sales;
-    const active = bySoonest(all.filter(s => !isDone(s) && s.stage !== 'estimate')), ests = byOldest(inPhase(all, 'quotes')), fin = all.filter(s => s.stage === 'paid');
+    const active = bySoonest(all.filter(isActive)), closed = all.filter(s => !isDone(s) && isClosed(s)).sort((x, y) => String(C.closeDay(y)).localeCompare(String(C.closeDay(x)))), gone = all.filter(s => s.stage === 'lost'), ests = byOldest(inPhase(all, 'quotes')), fin = all.filter(s => s.stage === 'paid');
     setWaiting(all);
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><h1>Projects</h1><div class="sub">Everything about a project in one place, from the signed contract to the payout.</div></div>${NEW_BUTTONS}</div>
@@ -786,8 +788,10 @@
       ${overHtml(all)}
       <section class="panel" id="slack-new" hidden></section>
       <section class="panel" data-group><h2>Active projects</h2>${active.map(line).join('') || '<p class="empty">No active projects.</p>'}</section>
+      ${closed.length ? `<details class="panel fold" id="closed-list" data-group><summary>Closed auctions (${closed.length})</summary><div>${closed.map(line).join('')}</div></details>` : ''}
       <section class="panel" data-group hidden><h2>Quotes</h2>${ests.map(s => cardLine(s, data, true)).join('')}</section>
       <section class="panel" data-group data-finished hidden><h2>Finished</h2>${fin.map(line).join('')}</section>
+      <section class="panel" data-group hidden><h2>Deleted quotes</h2>${gone.map(line).join('')}</section>
       <p class="meta" id="card-none" hidden>Nothing matches that. Try the street name or the client’s last name.</p>
       ${ests.length ? `<p class="meta">${ests.length} open quote${ests.length === 1 ? ' is' : 's are'} under <a href="#quotes">Quotes</a>. A quote joins this list once the contract is signed.</p>` : ''}
       ${fin.length ? `<p class="meta" id="card-fin">${fin.length} finished project${fin.length === 1 ? '' : 's'} not shown. Search to find ${fin.length === 1 ? 'it' : 'them'}.</p>` : ''}</div>`;
@@ -905,7 +909,7 @@
     const soon = data.Sales.filter(s => !isDone(s) && s.stage !== 'estimate').flatMap(s => CARD_DATES.map(k => [cardDate(s, k), k, s])).filter(([d]) => C.isDay(d) && d >= t && d <= week).sort((a, b) => a[0].localeCompare(b[0]));
     const unsigned = inPhase(data.Sales, 'quotes').filter(s => (C.contractState(s) || {}).state === 'unsigned').length;
     const pay = inPhase(data.Sales, 'payout'), owed = pay.reduce((a, s) => a + (Number(s.estPayout) || 0), 0);
-    const count = k => inPhase(data.Sales, k).length, active = data.Sales.filter(s => !isDone(s) && s.stage !== 'estimate').length;
+    const count = k => inPhase(data.Sales, k).length, active = data.Sales.filter(isActive).length;
     const tile = (k, v, n) => `<a class="stat" href="#${k}"><div class="label">${TABS.find(t => t[0] === k)[1]}</div><div class="v">${v}</div><div class="n">${n}</div></a>`;
     const [pickNow, pickLate] = pickupsHtml(data);
     app.innerHTML = nav() + `<div class="wrap">${pickNow}
@@ -922,12 +926,16 @@
   function filterCards(q) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     let any = false;
+    const shut = document.getElementById('closed-list'); // opens itself while someone is searching
+    if (shut && words.length && shut.dataset.was === undefined) shut.dataset.was = shut.open ? 1 : '';
     app.querySelectorAll('[data-group]').forEach(g => {
       let n = 0;
       g.querySelectorAll('[data-hay]').forEach(r => { const hit = words.every(w => r.dataset.hay.includes(w)) && (words.length || !r.dataset.done); r.hidden = !hit; if (hit) n++; });
       if (words.length || g.querySelector('[data-hay]')) g.hidden = !n && !(g.dataset.keep !== undefined && !words.length);
       if (n) any = true;
     });
+    if (shut && words.length) shut.open = true;
+    else if (shut && shut.dataset.was !== undefined) { shut.open = !!shut.dataset.was; delete shut.dataset.was; }
     document.getElementById('card-none').hidden = any || !words.length;
     const f = document.getElementById('card-fin'); if (f) f.hidden = !!words.length;
   }
@@ -939,7 +947,7 @@
     if (noteDraft.id !== S.id) { noteDraft = { id: S.id, text: '', kind: '' }; sorting = usingDeposit = null; editingNote = null; cardOpen = {}; }
     const s = S.data.Sales[0], est = s.stage === 'estimate', lost = s.stage === 'lost', step = C.stepOf(s), job = !est && !lost && s.type !== 'consignment';
     app.innerHTML = nav() + `<div class="wrap">
-      <div><a href="#${tabOf(s)[0]}" class="meta">← ${tabOf(s)[1]}</a>
+      <div><a href="#${(cameFrom || tabOf(s))[0]}" class="meta">← ${(cameFrom || tabOf(s))[1]}</a>
         <div class="head"><div><h1>${esc(s.name)}</h1><div class="sub" id="card-sub">${cardSub(s)}</div></div>
         <div class="row">${est && s.type !== 'consignment' ? `<a class="btn" href="#visit/${esc(S.id)}">Site visit form</a>` : ''}${s.type === 'consignment' || est ? '' : '<button class="btn small" data-act="questionnaire">Questionnaire</button>'}${safeLink(s.slackLink) ? `<a class="btn small" href="${esc(s.slackLink)}" target="_blank" rel="noopener">Slack tab</a>` : ''}${safeLink(s.photosLink) ? `<a class="btn small" href="${esc(s.photosLink)}" target="_blank" rel="noopener">Site photos</a>` : ''}${est || lost ? '' : `<a class="btn small" href="#sale/${esc(S.id)}">Payout page</a>`}${s.type === 'consignment' && /^\d+$/.test(S.id) ? `<a class="btn small" href="#pickup/${esc(S.id)}">Pickup search</a>` : ''}</div></div>
         <div id="progress">${progressHtml(s)}</div></div>
@@ -1737,11 +1745,13 @@
   });
 
   // ---------- routing & events ----------
+  let cameFrom = null; // the list a project was opened from, so Back returns there
   function rerender() { route(true); }
   function route(keep) {
     if (!session) return renderLogin();
     const h = decodeURIComponent(location.hash.slice(1));
     const parts = h.split('/');
+    cameFrom = TABS.find(t => t[0] === parts[0]) || cameFrom;
     if (!keep && !['sale', 'statement', 'card', 'pickup', ...FORMS].includes(parts[0])) S = null;
     if (parts[0] === 'card' && parts[1]) return renderCard(parts[1]);
     if (parts[0] === 'pickup' && parts[1]) return renderPickup(parts[1]);
