@@ -54,7 +54,6 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
 #main .searchfilters > h1, #main .searchfilters > h1 a { font-size: 17px !important; }
 /* These bars sit in fixed-height boxes, so keep BidPath's own line height */
 #main legend, #main legend a, #main .legend_div, #main .legend_div a, #main .searchfilters > h1, #main .searchfilters > h1 a { line-height: normal !important; }
-#main .legend_div a { background-color: #567a7b !important; }
 
 /* Home page panels */
 #main .panel-title { background: #567a7b !important; }
