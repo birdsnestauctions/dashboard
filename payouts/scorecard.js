@@ -287,6 +287,8 @@
   // ---------- what the project manager writes down ----------
   // yesNo questions take a yes or no plus details. The rest are just text. Each answer keeps its own name and time.
   // A list in the fourth place means one tap picks an answer, and a second tap clears it. A choice's third part is what to do about it.
+  const ROOM = [['full', 'Full'], ['partial', 'Partial'], ['limited', 'Limited']];
+  const walkItem = ([k, t]) => [k, t, 'Why not, and who’s handling it?', [['done', 'Done'], ['no', 'Not done'], ['na', 'Doesn’t apply']]];
   const QUESTIONS = {
     profile: [
       ['propertyType', 'Property type', '', [['curated', 'Curated downsize', 'Most of it is worth selling. List the better pieces individually and group the smalls.'], ['highend', 'High-end property', 'Research the standout pieces and list them individually.'], ['cluttered', 'Cluttered, lots of sorting', 'Sweep for valuables, then box lot by room.'], ['average', 'Average estate, mixed values', 'Pull the standouts, group the rest sensibly and limit handling.'], ['other', 'Other']]],
@@ -312,7 +314,54 @@
       ['cleanoutScope', 'What’s included in the cleanout?', 'Which areas, and what stays'],
       ['cleanoutNeeds', 'What do we need for it?', 'Crew, dumpster, donation pickup…'],
     ],
+    // The site visit form. It also asks the profile questions, 'lighting' and 'driveway' from above, so those carry over and nobody answers twice.
+    value: [
+      ['valueLevel', 'Overall value', '', [['low', 'Mostly lower-end'], ['mixed', 'Mixed'], ['high', 'Mostly high-end']]],
+      ['highEnd', 'High-end items', 'One item, and where it is'], // one per line
+    ],
+    rooms: [
+      ...[['living', 'Living room'], ['dining', 'Dining room'], ['kitchen', 'Kitchen'], ['primary', 'Primary bedroom'], ['bed1', 'Bedroom 1'], ['bed2', 'Bedroom 2'], ['bath', 'Bathrooms'], ['office', 'Office'], ['garage', 'Garage'], ['basement', 'Basement'], ['attic', 'Attic'], ['outdoor', 'Outdoor area']].map(([k, t]) => ['room-' + k, t, '', ROOM]),
+      ...[1, 2, 3].map(n => ['room-other' + n, 'Other', 'Name the room or area', ROOM]),
+    ],
+    visit: [
+      ['visitDate', 'Date of visit', 'date'],
+      ['condition', 'Condition of home', 'Damage, stairs, anything to be careful of'],
+      ['crew', 'Team members for photo day', '', ['1', '2', '3', '4', '5', '6', '7', '8+'].map(n => [n, n])],
+      ['siteDays', 'Days on site', '', ['Half', '1', '2', '3', '4', '5+'].map(n => [n, n])],
+      ['talkPhotos', 'Photos', 'date'],
+      ['talkPickup', 'Pickup', 'date'],
+      ['visitNotes', 'Additional comments', 'Anything else from the visit'],
+    ],
+    // The end-of-day walkthroughs. EXAMPLES until the real lists arrive: swap the wording here and set WALKS' example to false.
+    // Give a changed item a new key, so an old answer never ends up under a different question.
+    walkphoto: [
+      ['wp-rooms', 'Every room photographed, plus closets, attic, garage and yard'],
+      ['wp-highend', 'High-end items photographed and accounted for'],
+      ['wp-lots', 'Everything tagged and numbered'],
+      ['wp-supplies', 'Our supplies and trash taken out'],
+      ['wp-lights', 'Lights, heat and water left the way we found them'],
+      ['wp-locked', 'Windows and doors locked'],
+    ].map(walkItem),
+    walkpickup: [
+      ['wu-lots', 'All paid lots picked up, and no-shows written down'],
+      ['wu-left', 'Unsold and left-behind items noted'],
+      ['wu-damage', 'Home and driveway checked for damage'],
+      ['wu-supplies', 'Signs, supplies and trash taken out'],
+      ['wu-lights', 'Lights, heat and water left the way we found them'],
+      ['wu-locked', 'Windows and doors locked'],
+    ].map(walkItem),
   };
+  const WALKS = {
+    walkphoto: { title: 'Photo day walkthrough', day: 'photo day', example: true },
+    walkpickup: { title: 'Pickup day walkthrough', day: 'pickup day', example: true },
+  };
+  // How far along a walkthrough is. It's finished once every item has an answer, and the last person to answer finished it.
+  function walkState(answers, group) {
+    const got = QUESTIONS[group].map(q => answerOf(answers, q[0])), left = got.filter(a => !a.answer).length;
+    const last = got.filter(a => a.answer && a.addedAt).sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)))[0] || {};
+    return { total: got.length, left, done: !left, started: left < got.length, notDone: got.filter(a => a.answer === 'no').length, by: last.addedBy || '', at: last.addedAt || '' };
+  }
+  const itemList = text => String(text || '').split('\n').map(x => x.trim()).filter(Boolean);
   const ASKED = Object.fromEntries(Object.values(QUESTIONS).flat().map(q => [q[0], q]));
   const answerOf = (answers, key) => (answers || []).find(a => a.key === key) || {};
   const choicesOf = q => Array.isArray(q[3]) ? q[3].map(x => x[0]) : q[3] ? ['yes', 'no'] : [];
@@ -374,5 +423,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, walkState, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });

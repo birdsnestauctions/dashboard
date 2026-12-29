@@ -37,8 +37,8 @@
       body: body ? JSON.stringify(body) : undefined,
     }).catch(() => { throw new Error('Can’t reach the portal server. It may be waking up; try again in a minute.'); });
     const json = await r.json().catch(() => ({}));
-    if (r.status === 401) { signOut(json.error || 'Please sign in again.'); throw new Error(json.error || 'Signed out'); }
-    if (!r.ok) throw new Error(json.error || `Request failed (${r.status})`);
+    if (r.status === 401) { signOut(json.error || 'Please sign in again.'); throw Object.assign(new Error(json.error || 'Signed out'), { status: 401 }); }
+    if (!r.ok) throw Object.assign(new Error(json.error || `Request failed (${r.status})`), { status: r.status });
     return json;
   }
   const save = (tab, rows) => api('/save', { tab, rows });
@@ -47,10 +47,11 @@
   function fail(e) { app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div></div>`; }
 
   const TABS = [['', 'Home'], ['quotes', 'Quotes'], ['cards', 'Projects'], ['cleanout', 'Cleanout'], ['payout', 'Payout']];
+  const FORMS = ['visit', 'walkphoto', 'walkpickup'];
   const tabOf = s => { const k = window.Scorecard.phaseOf(s); return TABS.find(t => t[0] === k) || TABS[2]; };
   function nav() {
     const at = decodeURIComponent(location.hash.slice(1)).split('/')[0];
-    const on = ['card', 'sale', 'statement'].includes(at) ? (S ? tabOf(S.data.Sales[0])[0] : '-') : at === 'refunds' || at === 'paid' ? 'payout' : at === 'prep' || at === 'live' ? 'cards' : at;
+    const on = ['card', 'sale', 'statement', ...FORMS].includes(at) ? (S ? tabOf(S.data.Sales[0])[0] : '-') : at === 'refunds' || at === 'paid' ? 'payout' : at === 'prep' || at === 'live' ? 'cards' : at;
     return `<nav class="top noprint"><div class="in"><a href="#"><img src="logo.webp" alt="Bird’s Nest Auctions home"></a>
       <div class="links">${TABS.map(([k, t]) => `<a href="#${k}"${on === k ? ' class="on"' : ''}>${t}</a>`).join('')}</div>
       <div class="who">${esc(me ? me.name : '')} <button class="btn small" data-act="signout">Sign out</button></div></div></nav>`;
@@ -219,6 +220,7 @@
     if (!S || S.id !== String(id)) { feeKind = 'sort'; waiving = null; }
     ['Notes', 'Deposits', 'Contacts', 'Answers'].forEach(t => { data[t] = data[t] || []; });
     S = { id: String(id), data, selected: S && S.id === String(id) ? S.selected : null };
+    unsent();
     recompute();
   }
   function baselineLots() {
@@ -859,10 +861,16 @@
         const d = dueInfo(s).days;
         add(d < 0 ? 0 : d <= 7 ? 2 : 6, s, `Finish the cleanout. The payout is ${d < 0 ? `${-d} day${d === -1 ? '' : 's'} late` : `due in ${d} day${d === 1 ? '' : 's'}`}`);
       }
+      // The walkthroughs. Ones from more than two weeks ago stop asking here, but still say so on the project.
+      if (s.type !== 'consignment' && ph !== 'quotes') [['walkphoto', C.dayOf(s.photoDate)], ['walkpickup', C.pickupDay(s)]].forEach(([k, day]) => {
+        const w = C.walkState((data.Answers || []).filter(mine), k), t = today(), name = C.WALKS[k].day, to = `#${k}/` + s.auctionId;
+        if (!C.isDay(day) || day > t || day < C.isoDay(new Date(Date.now() - 14 * DAY))) return;
+        if (!w.done) add(3, s, day === t ? `It’s ${name}. Do the walkthrough before you leave` : `The ${name} walkthrough ${w.started ? `has ${w.left} item${w.left === 1 ? '' : 's'} nobody checked` : 'was never done'}`, to);
+        else if (w.notDone) add(3, s, `${w.notDone} thing${w.notDone === 1 ? '' : 's'} marked not done on the ${name} walkthrough`, to);
+      });
       if (s.type !== 'consignment' && ph !== 'quotes' && ph !== 'payout') {
         const answers = (data.Answers || []).filter(mine), pd = C.dayOf(s.photoDate), t = today();
-        if (C.isDay(pd) && pd <= t && !C.anyAnswer(answers, 'house')) add(3, s, pd === t ? 'It’s photo day. Jot down anything the team should know' : 'Photo day is over, and there are no photo day notes');
-        else if (C.isDay(pd) && pd > t && pd <= C.isoDay(new Date(Date.now() + 7 * DAY)) && !C.anyAnswer(answers, 'planning')) add(4, s, `Photo day is ${weekday(pd)}, and there are no planning notes yet`);
+        if (C.isDay(pd) && pd > t && pd <= C.isoDay(new Date(Date.now() + 7 * DAY)) && !C.anyAnswer(answers, 'planning')) add(4, s, `Photo day is ${weekday(pd)}, and there are no planning notes yet`);
         else if (!C.isDay(pd) && /photo day/.test(C.stalled(s))) add(4, s, C.stalled(s));
         if (ph === 'prep' && !s.slackFile) add(5, s, 'No Slack channel linked yet. The deal in HubSpot is what creates it');
       }
@@ -915,7 +923,7 @@
     app.innerHTML = nav() + `<div class="wrap">
       <div><a href="#${tabOf(s)[0]}" class="meta">← ${tabOf(s)[1]}</a>
         <div class="head"><div><h1>${esc(s.name)}</h1><div class="sub" id="card-sub">${cardSub(s)}</div></div>
-        <div class="row">${s.type === 'consignment' || est ? '' : '<button class="btn small" data-act="questionnaire">Questionnaire</button>'}${safeLink(s.slackLink) ? `<a class="btn small" href="${esc(s.slackLink)}" target="_blank" rel="noopener">Slack tab</a>` : ''}${safeLink(s.photosLink) ? `<a class="btn small" href="${esc(s.photosLink)}" target="_blank" rel="noopener">Site photos</a>` : ''}${est || lost ? '' : `<a class="btn small" href="#sale/${esc(S.id)}">Payout page</a>`}</div></div>
+        <div class="row">${est && s.type !== 'consignment' ? `<a class="btn" href="#visit/${esc(S.id)}">Site visit form</a>` : ''}${s.type === 'consignment' || est ? '' : '<button class="btn small" data-act="questionnaire">Questionnaire</button>'}${safeLink(s.slackLink) ? `<a class="btn small" href="${esc(s.slackLink)}" target="_blank" rel="noopener">Slack tab</a>` : ''}${safeLink(s.photosLink) ? `<a class="btn small" href="${esc(s.photosLink)}" target="_blank" rel="noopener">Site photos</a>` : ''}${est || lost ? '' : `<a class="btn small" href="#sale/${esc(S.id)}">Payout page</a>`}</div></div>
         <div id="progress">${progressHtml(s)}</div></div>
       ${contractHtml(s)}
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
@@ -924,8 +932,8 @@
         ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
-      ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${profileHtml()}</section>` : ''}
-      ${job ? stage('planning', planTitle(), profileHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', `${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) : ''}
+      ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${visitHtml(true)}${profileHtml()}</section>` : ''}
+      ${job ? stage('planning', planTitle(), visitHtml() + profileHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', `${walkHtml('walkphoto')}${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) + stage('pickup', 'Pickup day', walkHtml('walkpickup'), C.isDay(C.pickupDay(s)) && C.pickupDay(s) <= today()) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
       ${stage('card-fees', feesTitle(s, est || lost), `${cardFeesHtml(s, est)}
         ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div data-fees-box>${feesHtml()}</div></div>`}
@@ -947,15 +955,18 @@
   const stage = (k, title, body, open) => `<details class="panel fold" id="${k}" data-fold="${k}" ${(cardOpen[k] === undefined ? open : cardOpen[k]) ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
   const askStamp = a => a.addedAt ? `${esc(a.addedBy)}, ${stampAt(a.addedAt)}` : '';
   // Saves each answer as soon as you leave the box, so nothing is lost on a phone in someone's driveway.
-  function askHtml(group) {
-    return `<div class="asks">${C.QUESTIONS[group].map(([k, q, hint, yn]) => { const a = C.answerOf(S.data.Answers, k);
-      return `<div class="ask" data-ask="${k}">${yn ? `<fieldset><legend>${q}</legend><div class="yn">${['yes', 'no'].map(v => `<label><input type="radio" name="ask-${k}" value="${v}" ${a.answer === v ? 'checked' : ''}><span>${v === 'yes' ? 'Yes' : 'No'}</span></label>`).join('')}</div></fieldset>` : `<b id="lab-${k}">${q}</b>`}
-        <textarea rows="2" ${yn ? `aria-label="${q} Details"` : `aria-labelledby="lab-${k}"`} placeholder="${hint}" ${yn && a.answer !== 'yes' && !a.note ? 'hidden' : ''}>${esc(a.note)}</textarea>
-        <div class="meta" data-ask-stamp>${askStamp(a)}</div></div>`; }).join('')}</div>`;
+  function askOne([k, q, hint, kind], label) {
+    const a = C.answerOf(S.data.Answers, k), name = label || q, stamp = `<div class="meta" data-ask-stamp>${askStamp(a)}</div>`;
+    if (hint === 'date') return `<div class="ask" data-ask="${k}"><b id="lab-${k}">${name}</b><div class="row" style="align-items:center"><input type="date" aria-labelledby="lab-${k}" value="${esc(a.note)}">${k === 'visitDate' ? '<button type="button" class="btn small" data-today>Today</button>' : ''}</div>${stamp}</div>`;
+    if (Array.isArray(kind)) return `<div class="ask" data-ask="${k}" role="group" aria-label="${name}"><b>${name}</b>${tapsHtml(kind, a)}${hint ? `<textarea rows="2" data-when="no" aria-label="${name} ${hint}" placeholder="${hint}" ${a.answer === 'no' || a.note ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}${stamp}</div>`;
+    return `<div class="ask" data-ask="${k}">${kind ? `<fieldset><legend>${name}</legend><div class="yn">${['yes', 'no'].map(v => `<label><input type="radio" name="ask-${k}" value="${v}" ${a.answer === v ? 'checked' : ''}><span>${v === 'yes' ? 'Yes' : 'No'}</span></label>`).join('')}</div></fieldset>` : `<b id="lab-${k}">${name}</b>`}
+        <textarea rows="2" ${kind ? `aria-label="${name} Details"` : `aria-labelledby="lab-${k}"`} placeholder="${hint}" ${kind && a.answer !== 'yes' && !a.note ? 'hidden' : ''}>${esc(a.note)}</textarea>${stamp}</div>`;
   }
+  const tapsHtml = (list, a) => `<div class="taps">${list.map(([v, label]) => `<button type="button" data-pick="${v}" aria-pressed="${a.answer === v}">${label}</button>`).join('')}</div>`;
+  const askHtml = group => `<div class="asks">${C.QUESTIONS[group].map(q => askOne(q)).join('')}</div>`;
   const strategy = () => { const t = C.QUESTIONS.profile[0][3].find(x => x[0] === C.answerOf(S.data.Answers, 'propertyType').answer); return t && t[2] ? `<b>Strategy:</b> ${t[2]}` : ''; };
   const profileHtml = () => `<div class="picks">${C.QUESTIONS.profile.map(([k, q, , list]) => { const a = C.answerOf(S.data.Answers, k);
-    return `<div data-ask="${k}" role="group" aria-label="${q}"><b>${q}</b><div class="taps">${list.map(([v, label]) => `<button type="button" data-pick="${v}" aria-pressed="${a.answer === v}">${label}</button>`).join('')}</div>${k === 'propertyType' ? `<p class="plan" aria-live="polite" id="strategy">${strategy()}</p><textarea rows="2" id="type-other" aria-label="Describe the property" placeholder="Describe the property in a few words" ${a.answer === 'other' ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}<div class="meta" data-ask-stamp>${askStamp(a)}</div></div>`; }).join('')}</div>`;
+    return `<div data-ask="${k}" role="group" aria-label="${q}"><b>${q}</b>${tapsHtml(list, a)}${k === 'propertyType' ? `<p class="plan" aria-live="polite" id="strategy">${strategy()}</p><textarea rows="2" id="type-other" data-when="other" aria-label="Describe the property" placeholder="Describe the property in a few words" ${a.answer === 'other' ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}<div class="meta" data-ask-stamp>${askStamp(a)}</div></div>`; }).join('')}</div>`;
   const planTitle = () => { const p = C.picked(S.data.Answers); return `Planning notes${p.length ? ` <span class="meta">${esc(p.map(x => x.length > 60 ? x.slice(0, 57).trim() + '…' : x).join(', '))}</span>` : ''}`; };
   function cleanStageHtml(s) {
     const over = C.phaseOf(s) === 'cleanout', fee = C.feeLines(S.result).filter(f => f.row && C.isCleanoutFee(f.row));
@@ -972,24 +983,106 @@
     return `${quote ? 'What we quoted' : 'Contract and fees'}${says ? ` <span class="meta">${says[0].toUpperCase() + says.slice(1)}</span>` : ''}`;
   }
   const openFees = () => { cardOpen['card-fees'] = true; const d = document.getElementById('card-fees'); d.open = true; d.scrollIntoView({ behavior: 'smooth' }); };
-  let answerTurn = Promise.resolve(); // one at a time, so a quick yes and the typing after it can't cross
-  async function saveAnswer(k, change) {
-    const at = S, old = C.answerOf(at.data.Answers, k), next = { answer: old.answer || '', note: old.note || '', ...change };
-    if (next.answer === (old.answer || '') && next.note.trim() === (old.note || '')) return;
-    const put = row => { at.data.Answers = [...at.data.Answers.filter(a => a.key !== k), ...(row.key ? [row] : [])]; };
-    put({ ...old, key: k, ...next }); // kept right away, so redrawing the page can't lose it
-    const box = () => S === at && document.querySelector(`[data-ask="${k}"] [data-ask-stamp]`);
-    if (box()) box().textContent = 'Saving…';
-    try {
-      const sent = answerTurn.then(() => api('/answer', { auctionId: at.id, key: k, ...next })); answerTurn = sent.catch(() => {});
-      const { answer } = await sent;
-      const cur = C.answerOf(at.data.Answers, k); // someone may have typed more while this was saving
-      put({ ...answer, answer: cur.answer, note: cur.note });
-      if (box()) box().textContent = `Saved. ${answer.addedBy}, ${stampAt(answer.addedAt)}`;
-    } catch (err) { put(old); if (box()) box().textContent = 'Not saved. Your words are still in the box.'; toast(err.message, true); }
+  // Every tap and every word is kept on this device first, then sent. So a dead spot in a basement, or the iPad closing the
+  // page while someone takes photos, loses nothing. What hasn't been sent goes out under the name of whoever wrote it.
+  const PENDING = 'bna_payout_unsent';
+  let pending = {}, sendTimer = 0, sending = false, sendTrouble = false;
+  try { pending = JSON.parse(localStorage.getItem(PENDING)) || {}; } catch (e) {}
+  const keepPending = () => { try { localStorage.setItem(PENDING, JSON.stringify(Object.fromEntries(Object.entries(pending).filter(([, p]) => !C.hasCode(p.note)).map(([k, { was, ...p }]) => [k, p])))); } catch (e) {} };
+  const myPending = () => Object.values(pending).filter(p => me && p.by === me.name);
+  const putAnswer = (id, k, row) => { if (S && S.id === id) S.data.Answers = [...S.data.Answers.filter(a => a.key !== k), ...(row ? [row] : [])]; };
+  const stampBox = (id, k, text) => { const b = S && S.id === id && document.querySelector(`[data-ask="${k}"] [data-ask-stamp]`); if (b) b.textContent = text; };
+  function unsent() { myPending().filter(p => p.auctionId === S.id).forEach(p => { p.was = p.was || C.answerOf(S.data.Answers, p.key); putAnswer(S.id, p.key, { ...p.was, key: p.key, answer: p.answer, note: p.note }); }); if (myPending().length) sendSoon(0); }
+  function saveLine() {
+    const el = document.getElementById('save-state'), n = myPending().length; if (!el) return;
+    el.textContent = !n ? 'Everything is saved' : sendTrouble ? 'No connection. Kept on this device, and it will send by itself' : 'Saving…'; el.className = 'save-state' + (n && sendTrouble ? ' warn' : '');
   }
+  function sendSoon(ms) { clearTimeout(sendTimer); sendTimer = setTimeout(sendAnswers, ms); }
+  function saveAnswer(k, change, wait) {
+    const old = C.answerOf(S.data.Answers, k), next = { answer: old.answer || '', note: old.note || '', ...change }, id = S.id + '|' + k;
+    if (next.answer === (old.answer || '') && next.note.trim() === (old.note || '').trim()) { if (pending[id] && !wait) sendSoon(0); return; }
+    pending[id] = { auctionId: S.id, key: k, ...next, by: me.name, was: (pending[id] || {}).was || old };
+    putAnswer(S.id, k, { ...old, key: k, ...next }); keepPending(); saveLine();
+    if (!wait) stampBox(S.id, k, 'Saving…');
+    sendSoon(wait || 0);
+  }
+  async function sendAnswers() {
+    const mine = myPending(); if (sending || !session || !mine.length) return;
+    const id = mine[0].auctionId, batch = mine.filter(p => p.auctionId === id).slice(0, 100), slot = p => id + '|' + p.key, still = p => pending[slot(p)] === p;
+    sending = true;
+    try {
+      const { saved, refused } = await api('/answer', { auctionId: id, answers: batch.map(({ key, answer, note }) => ({ key, answer, note })) });
+      sendTrouble = false;
+      batch.forEach(p => {
+        const row = saved.find(r => r.key === p.key), no = refused.find(r => r.key === p.key);
+        if (row && still(p)) { delete pending[slot(p)]; putAnswer(id, p.key, row); stampBox(id, p.key, `Saved. ${row.addedBy}, ${stampAt(row.addedAt)}`); }
+        else if (row) pending[slot(p)].was = row;
+        else if (no && still(p)) { delete pending[slot(p)]; putAnswer(id, p.key, p.was && p.was.key ? p.was : null); stampBox(id, p.key, 'Not saved. Your words are still in the box.'); toast(no.error, true); }
+      });
+    } catch (err) {
+      if (err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 429) {
+        batch.filter(still).forEach(p => { delete pending[slot(p)]; putAnswer(id, p.key, p.was && p.was.key ? p.was : null); stampBox(id, p.key, 'Not saved. Your words are still in the box.'); }); toast(err.message, true);
+      } else { sendTrouble = true; batch.forEach(p => stampBox(id, p.key, 'Not sent yet. It’s kept on this device.')); }
+    }
+    sending = false; keepPending(); saveLine();
+    if (myPending().length) sendSoon(sendTrouble ? 15000 : 0);
+    if (FORMS.includes(formOpen)) walkLine();
+  }
+  window.addEventListener('online', () => sendSoon(0));
+  document.addEventListener('visibilitychange', () => { if (myPending().length) sendSoon(0); });
+  app.addEventListener('input', e => {
+    const box = e.target.closest('[data-ask]');
+    if (box && (e.target.matches('textarea') || e.target.matches('[data-room-name]'))) saveAnswer(box.dataset.ask, { note: e.target.value }, 1500);
+  });
+
+  // ---------- filled in on site: the site visit form and the end-of-day walkthroughs ----------
+  const highEnd = () => C.itemList(C.answerOf(S.data.Answers, 'highEnd').note);
+  const itemsHtml = () => highEnd().map((x, i) => `<li><span>${esc(x)}</span><button type="button" class="btn small link" data-item-off="${i}" aria-label="Remove ${esc(x)}">Remove</button></li>`).join('');
+  let formOpen = '';
+  async function renderForm(kind, id) {
+    formOpen = '';
+    if (!S || S.id !== String(id)) { loading('Opening the form…'); try { await loadSale(id); } catch (e) { return fail(e); } }
+    formOpen = kind;
+    const s = S.data.Sales[0], Q = C.QUESTIONS, find = k => C.ASKED[k], A = S.data.Answers;
+    const part = (title, body, sub) => `<section class="panel"><h2>${title}</h2>${sub ? `<p class="meta">${sub}</p>` : ''}${body}</section>`, asks = list => `<div class="asks">${list.join('')}</div>`;
+    const room = ([k, t, hint, list]) => { const a = C.answerOf(A, k); return `<div class="room" data-ask="${k}" role="group" aria-label="${t}">${hint ? `<input type="text" data-room-name aria-label="${hint}" placeholder="${hint}" value="${esc(a.note)}">` : `<b>${t}</b>`}${tapsHtml(list, a)}</div>`; };
+    const visit = () => part('The property', `${asks([askOne(find('visitDate'))])}${profileHtml()}`)
+      + part('Value', asks([askOne(find('valueLevel')), `<div class="ask" data-ask="highEnd"><b id="lab-highEnd">High-end items</b><span class="meta">Name each one, so we know if it’s removed later.</span><ul class="items">${itemsHtml()}</ul>
+          <div class="row"><input type="text" id="item-new" aria-labelledby="lab-highEnd" placeholder="${find('highEnd')[2]}" maxlength="200"><button type="button" class="btn" data-item-add>Add</button></div><div class="meta" data-ask-stamp>${askStamp(C.answerOf(A, 'highEnd'))}</div></div>`]))
+      + part('Rooms', `<div class="rooms">${Q.rooms.map(room).join('')}</div>`, 'How much is in each one. Skip any the home doesn’t have.')
+      + part('Getting in and working there', asks([askOne(find('condition')), askOne(find('lighting'), 'Lighting concerns'), askOne(find('driveway'), 'Any driveway access or pickup problems?')]))
+      + part('Team and time', asks([askOne(find('crew')), askOne(find('siteDays'))]))
+      + part('Dates discussed', `<div class="pair">${askOne(find('talkPhotos'))}${askOne(find('talkPickup'))}</div>`, 'Just what you talked about. The real dates still come from Slack.')
+      + part('Additional comments', asks([askOne(find('visitNotes'), 'Comments')]));
+    const w = C.WALKS[kind], day = kind === 'walkphoto' ? C.dayOf(s.photoDate) : C.pickupDay(s);
+    const walk = () => `${w.example ? '<div class="warnbox"><b>Example list.</b> These items are placeholders until the real checklist goes in.</div>' : ''}${highEnd().length ? `<section class="panel"><h2>High-end items from the site visit</h2><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
+      <section class="panel">${askHtml(kind)}</section><div class="panel" id="walk-end" role="status"></div>`;
+    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="#card/${esc(S.id)}" class="meta">← Back to the project</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
+      <div class="save-state" id="save-state" role="status"></div>${w ? walk() : visit()}<div class="row"><a class="btn primary" href="#card/${esc(S.id)}">Done for now</a></div></div>`;
+    saveLine(); walkLine();
+    const y = String(store.get('bna_form_at') || '').split('|'); if (y[0] === location.hash) window.scrollTo(0, Number(y[1]) || 0);
+  }
+  // Coming back from the camera, even if the iPad closed the page, lands in the same spot.
+  window.addEventListener('scroll', () => { if (FORMS.includes(formOpen) && document.querySelector('.form-page')) store.set('bna_form_at', location.hash + '|' + Math.round(scrollY)); }, { passive: true });
+  const walkSays = w => w.done ? `Finished by ${esc(w.by || (me && me.name))}${w.at ? `, ${stampAt(w.at)}` : ''}${w.notDone ? `. ${w.notDone} marked not done` : ''}` : w.started ? `Not finished. ${w.left} of ${w.total} not checked` : 'Not started';
+  function walkLine() { const el = document.getElementById('walk-end'); if (el && S) el.innerHTML = `<b>${walkSays(C.walkState(S.data.Answers, formOpen))}</b>`; }
+  function walkHtml(k) {
+    const s = S.data.Sales[0], w = C.walkState(S.data.Answers, k), day = k === 'walkphoto' ? C.dayOf(s.photoDate) : C.pickupDay(s), late = C.isDay(day) && day < today() && !w.done;
+    const no = C.QUESTIONS[k].map(q => [q, C.answerOf(S.data.Answers, q[0])]).filter(([, a]) => a.answer === 'no');
+    return `<div class="on-site"><div><b>End-of-day walkthrough</b><div class="${late ? 'why' : 'meta'}">${walkSays(w)}</div>${no.map(([q, a]) => `<div class="meta">Not done: ${esc(q[1])}${a.note ? `. ${esc(a.note)}` : ''} (${esc(a.addedBy)})</div>`).join('')}</div><a class="btn ${w.done ? '' : 'primary'}" href="#${k}/${esc(S.id)}">${w.done ? 'See the walkthrough' : w.started ? 'Keep going' : 'Start the walkthrough'}</a></div>`;
+  }
+  function visitHtml(quote) {
+    const A = S.data.Answers, at = k => C.answerOf(A, k), says = k => { const q = C.ASKED[k], a = at(k); return Array.isArray(q[3]) ? (q[3].find(x => x[0] === a.answer) || [])[1] : q[2] === 'date' && C.isDay(a.note) ? weekday(a.note) : a.note; };
+    const rooms = ['full', 'partial', 'limited'].map(v => { const r = C.QUESTIONS.rooms.filter(q => at(q[0]).answer === v).map(q => at(q[0]).note || q[1]); return r.length ? `${v[0].toUpperCase() + v.slice(1)}: ${r.join(', ')}` : ''; }).filter(Boolean).join('. ');
+    const lines = [['Visited', says('visitDate')], ['Overall value', says('valueLevel')], ['High-end items', highEnd().join('; ')], ['Rooms', rooms], ['Condition', says('condition')], ['Team for photo day', says('crew')], ['Days on site', says('siteDays')], ['Dates discussed', [says('talkPhotos') && 'photos ' + says('talkPhotos'), says('talkPickup') && 'pickup ' + says('talkPickup')].filter(Boolean).join(', ')], ['Comments', says('visitNotes')]].filter(x => x[1]);
+    return `<div class="on-site"><div><b>Site visit</b>${lines.length ? `<dl class="facts">${lines.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : `<div class="meta">${quote ? 'Fill this in while you’re there. It carries over once the contract is signed.' : 'No site visit form for this one yet.'}</div>`}</div><a class="btn ${quote && !lines.length ? 'primary' : ''}" href="#visit/${esc(S.id)}">${lines.length ? 'Open the form' : 'Fill in the form'}</a></div>`;
+  }
+  function saveItems(list) { saveAnswer('highEnd', { note: list.join('\n') }); document.querySelector('[data-ask=highEnd] .items').innerHTML = itemsHtml(); }
+  function addItem() { const el = document.getElementById('item-new'), v = el.value.replace(/\s+/g, ' ').trim(); if (!v) return; el.value = ''; saveItems([...highEnd(), v]); }
+  app.addEventListener('keydown', e => { if (e.target.id === 'item-new' && e.key === 'Enter') { e.preventDefault(); addItem(); } });
   app.addEventListener('change', e => {
     if (e.target.id === 'cl-day') return saveSale({ cleanoutDate: e.target.value });
+    if (e.target.id === 'item-new') return addItem();
     const box = e.target.closest('[data-ask]'); if (!box) return;
     const k = box.dataset.ask;
     if (e.target.type !== 'radio') { saveAnswer(k, { note: e.target.value }); const line = document.querySelector('#planning > summary'); if (k === 'propertyType' && line) line.innerHTML = planTitle(); return; }
@@ -998,6 +1091,9 @@
     saveAnswer(k, { answer: e.target.value });
   });
   app.addEventListener('click', e => {
+    if (e.target.closest('[data-item-add]')) { addItem(); return document.getElementById('item-new').focus(); }
+    const off = e.target.closest('[data-item-off]'); if (off) return saveItems(highEnd().filter((x, i) => i !== Number(off.dataset.itemOff)));
+    if (e.target.closest('[data-today]')) { const d = e.target.parentElement.querySelector('input'); d.value = today(); return saveAnswer('visitDate', { note: d.value }); }
     const pick = e.target.closest('[data-pick]');
     if (pick) {
       const on = pick.getAttribute('aria-pressed') !== 'true';
@@ -1005,7 +1101,9 @@
       saveAnswer(pick.closest('[data-ask]').dataset.ask, { answer: on ? pick.dataset.pick : '' });
       const line = document.querySelector('#planning > summary'); if (line) line.innerHTML = planTitle();
       const how = document.getElementById('strategy'); if (how) how.innerHTML = strategy();
-      if (pick.closest('[data-ask]').dataset.ask === 'propertyType') { const d = document.getElementById('type-other'); d.hidden = !(on && pick.dataset.pick === 'other'); if (!d.hidden) d.focus(); }
+      const more = pick.closest('[data-ask]').querySelector('[data-when]');
+      if (more) { const wants = on && pick.dataset.pick === more.dataset.when; more.hidden = !wants && !(more.dataset.when === 'no' && more.value); if (wants) more.focus(); }
+      walkLine();
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
@@ -1445,8 +1543,9 @@
     if (!session) return renderLogin();
     const h = decodeURIComponent(location.hash.slice(1));
     const parts = h.split('/');
-    if (!keep && !['sale', 'statement', 'card'].includes(parts[0])) S = null;
+    if (!keep && !['sale', 'statement', 'card', ...FORMS].includes(parts[0])) S = null;
     if (parts[0] === 'card' && parts[1]) return renderCard(parts[1]);
+    if (FORMS.includes(parts[0]) && parts[1]) return renderForm(parts[0], parts[1]);
     if (['cards', 'prep', 'live'].includes(parts[0])) return renderCards();
     if (['quotes', 'cleanout'].includes(parts[0])) return renderPhase(parts[0]);
     if (parts[0] === 'sale' && parts[1]) return renderSale(parts[1]);
