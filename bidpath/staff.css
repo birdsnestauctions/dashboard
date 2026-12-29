@@ -57,11 +57,15 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
 /* These bars sit in fixed-height boxes, so keep BidPath's own line height */
 #main legend, #main legend a, #main .legend_div, #main .legend_div a, #main .searchfilters > h1, #main .searchfilters > h1 a { line-height: normal !important; }
 
+/* Collapsible bars. Color the bar itself, never the link inside: that hides the title. */
+#main .legend_div { background: #567a7b !important; }
+#main .legend_div > *:not(a) { background-color: transparent !important; }
+
 /* Home page panels */
 #main .panel-title { background: #567a7b !important; }
 
 /* Filter boxes: white instead of gray */
-#main .custom-group .group, #main .searchfilters .group, #main .searchfilters .label-input { background: #fff !important; }
+#main fieldset.newfs .group, #main fieldset.newfs .label-input, #main .custom-group .group, #main .searchfilters .group, #main .searchfilters .label-input { background: #fff !important; }
 
 /* "Viewing items 1-50" and page numbers */
 #main .caption-results, #main table.datagrid caption, #main table.datagrid caption *, #main span.left, #main span.right { font-size: 15px !important; }
