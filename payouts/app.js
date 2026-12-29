@@ -1087,15 +1087,15 @@
       <button class="btn primary" type="submit">${id ? 'Save' : 'Add note'}</button>${id ? '<button class="btn link" type="button" data-act="note-cancel">Cancel</button>' : ''}</div></form>`;
   }
   const kindChip = n => n.kind ? `<span class="chip ${n.resolvedAt ? 'ok' : n.kind === 'issue' ? 'bad' : 'warn'}">${esc(C.NOTE_KINDS[n.kind] || '')}${n.resolvedAt ? ', sorted' : ''}</span> ` : '';
-  // Newest first. The step is worked out when the note is written, so nobody has to pick one.
+  // Only the newest note shows until someone opens the rest, newest first. The step is worked out when the note is written, so nobody has to pick one.
   function noteListHtml() {
     const list = C.liveNotes(S.data.Notes).slice().sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
     if (!list.length) return '<p class="empty" style="margin-top:10px">No notes yet.</p>';
-    const shown = S.allNotes || list.length <= 5 ? list : list.slice(0, 4);
+    const more = list.length - 1, shown = S.allNotes ? list : list.slice(0, 1);
     return shown.map(n => `<div class="entry">${editingNote === n.id ? noteForm(n.id, n) : `<div class="entry-text">${esc(n.text)}</div>
         ${n.resolvedAt ? `<div class="entry-text meta">Sorted by ${esc(n.resolvedBy)}, ${stampAt(n.resolvedAt)}${n.outcome ? ': ' + esc(n.outcome) : ''} <button class="btn small link" data-note-reopen="${esc(n.id)}">Reopen</button></div>` : ''}
         <div class="meta">${kindChip(n)}${n.step ? esc(C.STEPS[n.step] || '') + '. ' : ''}${n.forPayout === 'yes' ? '<span class="chip warn">Commission note</span> ' : ''}${noteStamp(n)}
-        <button class="btn small link" data-note-edit="${esc(n.id)}">Edit</button><button class="btn small link" data-note-del="${esc(n.id)}">Remove</button></div>`}</div>`).join('') + (shown.length < list.length ? `<button class="btn small" data-act="all-notes">Show ${list.length - shown.length} older</button>` : '');
+        <button class="btn small link" data-note-edit="${esc(n.id)}">Edit</button><button class="btn small link" data-note-del="${esc(n.id)}">Remove</button></div>`}</div>`).join('') + (more ? `<button class="btn small" data-act="all-notes" aria-expanded="${!!S.allNotes}">${S.allNotes ? 'Hide older notes' : `Show ${more} older note${more === 1 ? '' : 's'}`}</button>` : '');
   }
   let sorting = null; // the problem whose "what happened" box is open
   function followUpHtml() {
@@ -1342,7 +1342,7 @@
     if (act === 'note-cancel') { editingNote = null; return rerender(); }
     if (act === 'sort-cancel') { sorting = null; return rerender(); }
     if (act === 'dep-cancel') { usingDeposit = null; return rerender(); }
-    if (act === 'all-notes') { S.allNotes = true; document.getElementById('note-list').innerHTML = noteListHtml(); return; }
+    if (act === 'all-notes') { S.allNotes = !S.allNotes; editingNote = null; const l = document.getElementById('note-list'); l.innerHTML = noteListHtml(); l.scrollTop = 0; l.querySelector('[data-act=all-notes]').focus({ preventScroll: true }); return; }
     if (act === 'all-msgs') { S.allMsgs = true; document.getElementById('message-list').innerHTML = messagesHtml(); return; }
     if (act === 'copy-emails') { const all = [S.data.Sales[0].clientEmail, ...C.ccList(S.data.Contacts)].filter(Boolean).join(', '); try { await navigator.clipboard.writeText(all); toast('Copied: ' + all); } catch (err) { toast(all, true); } return; }
     const so = t.closest('[data-note-sort]'); if (so) { sorting = so.dataset.noteSort; rerender(); document.getElementById('sort-how').focus(); return; }
