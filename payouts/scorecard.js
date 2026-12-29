@@ -301,6 +301,14 @@
       ['lighting', 'Lighting and setup', 'Dark rooms, where to set up, power…'],
       ['planNotes', 'Additional notes', 'Anything that doesn’t fit above'],
     ],
+    // The photo day plan. The form asks the first two; who's going is filled in once it's a project. 'crew' and 'siteDays' below belong to it too.
+    prep: [
+      ['dayType', 'What kind of photo day?', '', [['organize', 'Organize first'], ['shoot', 'Set up and shoot']]],
+      ['siteHours', 'Planned hours on site each day', 'number'],
+      ['siteManager', 'On-site manager', 'Who’s running the day'],
+      ['siteTeam', 'Scheduled team', 'Everyone else who’s going'],
+      ['marketing', 'Who’s doing the walkthrough video and B-roll?', 'Name'],
+    ],
     house: [
       ['basement', 'Is there a basement?', 'What are the exit options? Bulkhead or walkout, how many, and where each one comes out', 1],
       ['levels', 'Are there multiple levels?', 'Notes about stairs or tricky access', 1],
