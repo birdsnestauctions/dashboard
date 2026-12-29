@@ -923,19 +923,19 @@
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
       ${C.auctionOver(s) ? overHtml([s]) : ''}
       <div class="top-two"><section class="panel"><div id="glance">${glanceHtml(s)}</div>
-        ${inner('contacts', 'Add or change contacts', contactsHtml())}${inner('details', 'Edit project details', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
+        ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add or change contacts', contactsHtml())}${inner('details', 'Edit project details', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
-      <section class="panel" id="card-fees"><h2>${est || lost ? 'What we quoted' : 'Contract and fees'}</h2>${cardFeesHtml(s, est)}</section>
-      ${est || lost ? '' : box('fees', 'Add, charge or waive a fee', `<div data-fees-box>${feesHtml()}</div>`)}
       ${job ? stage('planning', 'Planning notes', askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', `<p class="meta" style="margin:0 0 4px">Fill in what matters and skip the rest. It saves on its own. Keep door, alarm and lockbox codes in Slack.</p>${askHtml('house')}`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house')) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
-      <section class="panel" id="messages"><h2>Emails, texts and calls</h2><div id="message-list">${messagesHtml()}</div></section>
-      ${lost ? '' : box('deposit', depositTitle(), `<div id="deposits">${depositHtml(s)}</div>`)}${est || lost ? '' : box('removed', 'Removed items', removedHtml())}
+      ${stage('card-fees', feesTitle(s, est || lost), `${cardFeesHtml(s, est)}
+        ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div data-fees-box>${feesHtml()}</div></div>`}
+        ${lost ? '' : `<div class="part" data-part="deposit"><h3>Deposit</h3><div id="deposits">${depositHtml(s)}</div></div>`}
+        ${est || lost ? '' : `<div class="part" data-part="removed"><h3>Removed items</h3>${removedHtml()}</div>`}`, est || lost || ['payout', 'paid'].includes(C.phaseOf(s)))}
     </div>`;
     const old = S.follow && S.follow.at && Date.now() - new Date(S.follow.at) > 300000;
     if (s.slackFile && s.stage !== 'paid' && (!S.follow || old)) followSlack();
-    if (!S.msgs) loadMessages();
+    if (cardOpen.messages && !S.msgs) loadMessages();
   }
   // One bar for the whole job. It turns red, and says why, when something is holding the project up.
   function progressHtml(s) {
@@ -957,16 +957,18 @@
   function cleanStageHtml(s) {
     const over = C.phaseOf(s) === 'cleanout', fee = C.feeLines(S.result).filter(f => f.row && C.isCleanoutFee(f.row));
     return `<div class="row" style="align-items:end"><label class="field" for="cl-day">Cleanout day<input type="date" id="cl-day" value="${esc(cleanoutDay(s))}"></label>
-        <span class="meta">${fee.length ? `Fee: ${fee.map(f => f.status === 'waived' ? 'waived' : money(f.amount)).join(', ')}.` : 'No cleanout fee entered yet. Add it under “Contract and fees” above.'}</span></div>
+        <span class="meta">${fee.length ? `Fee: ${fee.map(f => f.status === 'waived' ? 'waived' : money(f.amount)).join(', ')}.` : 'No cleanout fee entered yet. Add it under “Contract and fees” below.'}</span></div>
       ${askHtml('cleanout')}
       <div class="row" style="margin-top:12px;align-items:center">${s.cleanoutDoneAt ? `<span class="chip ok">Finished</span><span class="meta">Marked by ${esc(s.cleanoutDoneBy)}, ${stampAt(s.cleanoutDoneAt)}</span>${s.stage === 'paid' ? '' : '<button class="btn small link" data-act="cleanout-undo">Not finished after all</button>'}`
         : `<button class="btn ${over ? 'primary' : ''}" data-act="cleanout-done">Cleanout finished</button><span class="meta">${over ? 'Moves this project to payout. Add any extra cleanout costs as fees first.' : 'After the auction closes, the project waits here until this is marked.'}</span>`}
         ${s.cleanoutDoneAt ? '' : '<button class="btn small link" data-act="remove-cleanout">No cleanout after all</button>'}</div>`;
   }
-  function depositTitle() {
-    const st = S.result.payees.flatMap(p => p.deposits).map(d => d.status);
-    return `Deposit <span class="meta">${!st.length ? 'None recorded' : st.includes('waiting') ? 'Not received yet' : st.includes('open') ? 'Received, not applied yet' : 'Received'}</span>`;
+  // Closed until payout, so the line itself says when something in there is waiting.
+  function feesTitle(s, quote) {
+    const waiting = S.result.payees.flatMap(p => p.deposits).some(d => d.status === 'waiting'), says = [!quote && s.type !== 'consignment' && !s.feesConfirmedAt && 'agreed fees not entered yet', waiting && 'deposit not received yet'].filter(Boolean).join(', ');
+    return `${quote ? 'What we quoted' : 'Contract and fees'}${says ? ` <span class="meta">${says[0].toUpperCase() + says.slice(1)}</span>` : ''}`;
   }
+  const openFees = () => { cardOpen['card-fees'] = true; const d = document.getElementById('card-fees'); d.open = true; d.scrollIntoView({ behavior: 'smooth' }); };
   let answerTurn = Promise.resolve(); // one at a time, so a quick yes and the typing after it can't cross
   async function saveAnswer(k, change) {
     const at = S, old = C.answerOf(at.data.Answers, k), next = { answer: old.answer || '', note: old.note || '', ...change };
@@ -1070,12 +1072,11 @@
     const s = at.data.Sales[0], put = (id, html) => { const x = document.getElementById(id); if (x) x.innerHTML = html; };
     el.innerHTML = glanceHtml(s); put('card-sub', cardSub(s)); put('progress', progressHtml(s));
     if (!editingNote) put('note-list', noteListHtml());
-    if (r.row && (r.row.clientEmail || r.row.clientPhone)) loadMessages();
+    if (r.row && (r.row.clientEmail || r.row.clientPhone)) { at.msgs = null; if (cardOpen.messages) loadMessages(); }
     if (!app.contains(document.activeElement) || !document.activeElement.closest('#card-details')) put('details-box', detailsHtml(s));
     if (r.notes && r.notes.length) toast('Updated from Slack.');
   }
   const cardSub = s => esc([s.clientName, s.manager && 'run by ' + s.manager, s.saleNo && 'Sale ' + s.saleNo].filter(Boolean).join(' · '));
-  const box = (k, title, body) => `<details class="panel fold" data-fold="${k}" ${cardOpen[k] ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
 
   function notesHtml() {
     return noteForm('', { text: noteDraft.text, kind: noteDraft.kind }) + `<div id="note-list">${noteListHtml()}</div>`;
@@ -1297,7 +1298,7 @@
     try { await save('Sales', [{ auctionId: S.id, ...row }]); Object.assign(S.data.Sales[0], row); toast(msg || 'Saved.'); rerender(); return true; }
     catch (err) { toast(err.message, true); return false; }
   }
-  app.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.fold) cardOpen[e.target.dataset.fold] = e.target.open; }, true);
+  app.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.fold) { cardOpen[e.target.dataset.fold] = e.target.open; if (e.target.dataset.fold === 'messages' && e.target.open && S && !S.msgs) loadMessages(); } }, true);
   app.addEventListener('input', e => {
     if (e.target.id === 'card-q') filterCards(e.target.value);
     if (e.target.matches('[data-note-text]') && !e.target.closest('form').dataset.noteForm) noteDraft.text = e.target.value;
@@ -1316,7 +1317,7 @@
       const b = t.closest('button'); if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; return; }
       if (await saveSale({ stage: 'lost' }, 'Quote deleted. You can put it back from the Quotes page.')) location.hash = '#quotes'; return;
     }
-    if (act === 'go-agreed') { document.getElementById('card-fees').scrollIntoView({ behavior: 'smooth' }); return; }
+    if (act === 'go-agreed') { openFees(); return; }
     if (act === 'questionnaire') return questionnaireModal();
     if (act === 'all-todo') { allToDo = true; return route(); }
     if (act === 'link-add' || act === 'link-cancel') { addingLink = act === 'link-add'; document.getElementById('tool-list').innerHTML = toolsHtml(); if (addingLink) document.getElementById('lk-name').focus(); return; }
