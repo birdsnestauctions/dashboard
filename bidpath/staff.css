@@ -9,6 +9,8 @@
 body, #main, #content-wrapper { background: #f7faf9 !important; }
 #header { background: #16403d !important; }
 #header a { font-size: 16px !important; }
+#footer { background: #16403d !important; }
+#footer a { color: #d9ede7 !important; }
 #main { font-size: 16px; line-height: 1.5; color: #1d2f2d; }
 #content h1, #content .headlines h1 { color: #16403d !important; }
 
@@ -82,6 +84,11 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
   /* Invoices: stop the buyer's email being cut off, give the sale name room */
   .manage-invoices-index #main table.datagrid .user-info { width: auto !important; min-width: 230px; overflow: visible !important; }
   .manage-invoices-index #main table.datagrid td:nth-child(5) { min-width: 230px; }
+
+  /* Item photos: bigger in the edit pages and the inventory list.
+     BidPath only sends 100px files here, so much larger than this looks blurry. */
+  #main #lot-images-basic img { height: 200px !important; width: auto !important; max-width: none !important; margin: 0 10px 10px 0 !important; border-radius: 6px; }
+  .manage-inventory-items #main table.datagrid td img[src*="/images/lot/"] { height: 150px !important; width: auto !important; max-width: none !important; border-radius: 6px; }
 
   /* One invoice opened up: wider, and the smallest print on the site made readable */
   .manage-invoices-view #main .invoice-detail { width: 1180px !important; max-width: 100% !important; }
