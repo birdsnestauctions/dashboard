@@ -274,7 +274,7 @@
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><a href="#payout" class="meta">← Payout</a><h1>${esc(sale.name)}</h1>
         ${sale.presaleName && sale.presaleName !== sale.name ? `<div class="meta">${esc(sale.presaleName)}</div>` : ''}<div class="sub">${sub}</div></div>
-        <div class="row"><a class="btn" href="#card/${esc(S.id)}">Project page</a>${pre ? '' : `<button class="btn" data-act="sync">Refresh from BidPath</button>${closed && sale.stage !== 'paid' ? '<button class="btn" data-act="paid-outside">Paid outside the portal</button>' : ''}`}</div></div>
+        <div class="row"><a class="btn" href="#card/${esc(S.id)}">Project page</a>${closed ? `<a class="btn" href="#pickup/${esc(S.id)}">Pickup</a>` : ''}${pre ? '' : `<button class="btn" data-act="sync">Refresh from BidPath</button>${closed && sale.stage !== 'paid' ? '<button class="btn" data-act="paid-outside">Paid outside the portal</button>' : ''}`}</div></div>
       ${sale.stage === 'paid' && sale.paidOutside === 'yes' ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid outside the portal${sale.paidOutsideNote ? ': ' + esc(sale.paidOutsideNote) : ''}. Kept here for reference.</div>` : ''}
       <div id="paid-outside"></div>
       ${hasCleanout(sale) ? cleanoutHtml(sale) : ''}
@@ -870,7 +870,7 @@
       if (s.type !== 'consignment' && ph !== 'quotes') [['walkphoto', C.dayOf(s.photoDate)], ['walkpickup', C.pickupDay(s)]].forEach(([k, day]) => {
         const w = C.walkState((data.Answers || []).filter(mine), k), t = today(), name = C.WALKS[k].day, to = `#${k}/` + s.auctionId;
         if (!C.isDay(day) || day > t || day < C.isoDay(new Date(Date.now() - 14 * DAY))) return;
-        if (k === 'walkpickup' && day === t && /^\d+$/.test(s.auctionId)) add(2, s, 'It’s pickup day. Look up items, buyers and payments', '#pickup/' + s.auctionId);
+        if (k === 'walkpickup' && day === t && linked(s)) return; // the pickup button at the top of Home has both
         if (!w.done) add(3, s, day === t ? `It’s ${name}. Do the walkthrough before you leave` : `The ${name} walkthrough ${w.started ? `has ${w.left} item${w.left === 1 ? '' : 's'} nobody checked` : 'was never done'}`, to);
         else if (w.notDone) add(3, s, `${w.notDone} thing${w.notDone === 1 ? '' : 's'} marked not done on the ${name} walkthrough`, to);
       });
@@ -887,6 +887,16 @@
     return out.sort((a, b) => a.rank - b.rank);
   }
   let allToDo = false;
+  // Pickup day goes first on Home, whatever stage the project has moved on to. A smaller link stays for people with later appointments.
+  const PICKUP_AFTER = 5;
+  const linked = s => /^\d+$/.test(s.auctionId);
+  function pickupsHtml(data) {
+    const t = today(), from = C.isoDay(new Date(Date.now() - PICKUP_AFTER * DAY)), line = s => [s.name, s.type === 'consignment' ? 'Consignment' : s.clientName].filter(Boolean);
+    const all = data.Sales.filter(s => !['estimate', 'lost'].includes(s.stage) && C.isDay(C.pickupDay(s))).sort((a, b) => C.pickupDay(b).localeCompare(C.pickupDay(a)) || a.name.localeCompare(b.name));
+    const now = all.filter(s => C.pickupDay(s) === t), late = all.filter(s => linked(s) && C.pickupDay(s) < t && C.pickupDay(s) >= from);
+    return [now.length ? `<section class="pickups" id="pickups"><h2>Pickup today</h2>${now.map(s => `<a class="pickup-go" href="${linked(s) ? '#pickup/' : '#card/'}${esc(s.auctionId)}"><span><b>${esc(line(s)[0])}</b><span>${esc([line(s)[1], linked(s) ? '' : 'Not linked to BidPath yet, so there’s no item search'].filter(Boolean).join('. '))}</span></span><span class="go">${linked(s) ? 'Open pickup' : 'Open project'}</span></a>`).join('')}</section>` : '',
+      late.length ? `<div class="recent-pick"><span class="meta">Recent pickups</span>${late.map(s => `<a class="btn small" href="#pickup/${esc(s.auctionId)}">${esc(s.name)}, ${weekday(C.pickupDay(s))}</a>`).join('')}</div>` : ''];
+  }
   async function renderHome() {
     loading('Loading…');
     let data; try { data = await api('/overview'); } catch (e) { return fail(e); }
@@ -897,8 +907,10 @@
     const pay = inPhase(data.Sales, 'payout'), owed = pay.reduce((a, s) => a + (Number(s.estPayout) || 0), 0);
     const count = k => inPhase(data.Sales, k).length, active = data.Sales.filter(s => !isDone(s) && s.stage !== 'estimate').length;
     const tile = (k, v, n) => `<a class="stat" href="#${k}"><div class="label">${TABS.find(t => t[0] === k)[1]}</div><div class="v">${v}</div><div class="n">${n}</div></a>`;
-    app.innerHTML = nav() + `<div class="wrap">
+    const [pickNow, pickLate] = pickupsHtml(data);
+    app.innerHTML = nav() + `<div class="wrap">${pickNow}
       <div class="head"><div><h1>Home</h1><div class="script">${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div></div><div class="row"><a class="btn" href="#cards">Find a project</a><button class="btn primary" data-act="new-card">New project</button></div></div>
+      ${pickLate}
       <section class="stats phases">${tile('quotes', count('quotes'), unsigned ? `${unsigned} waiting on a signature` : 'None waiting')}${tile('cards', active, `Active, ${count('live')} live now`)}${tile('cleanout', count('cleanout'), 'After the auction closes')}${tile('payout', count('payout'), pay.length ? `About ${money(owed)} to pay out` : 'Nothing to pay out')}</section>
       ${overHtml(data.Sales)}
       <div class="two"><section class="panel" id="todo"><h2>Needs attention</h2>${shown.map(x => `<a class="todo" href="${esc(x.to)}"><b>${esc(x.s.name)}</b><span class="${x.rank < 2 ? 'late' : ''}">${esc(x.text)}</span></a>`).join('') || '<p class="empty">Nothing right now.</p>'}${todo.length > shown.length ? `<button class="btn small" data-act="all-todo" style="margin-top:10px">Show ${todo.length - shown.length} more</button>` : ''}</section>
@@ -1144,10 +1156,11 @@
       + part('Dates discussed', `<div class="pair">${askOne(find('talkPhotos'))}${askOne(find('talkPickup'))}</div>`, 'Just what you talked about. The real dates still come from Slack.')
       + part('Additional comments', asks([askOne(find('visitNotes'), 'Comments')]));
     const w = C.WALKS[kind], day = kind === 'walkphoto' ? C.dayOf(s.photoDate) : C.pickupDay(s);
+    const back = kind === 'walkpickup' && fromPickup === S.id;
     const walk = () => `${w.example ? '<div class="warnbox"><b>Example list.</b> These items are placeholders until the real checklist goes in.</div>' : ''}${highEnd().length ? `<section class="panel"><h2>High-end items from the site visit</h2><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
       <section class="panel">${askHtml(kind)}</section><div class="panel" id="walk-end" role="status"></div>`;
-    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="#card/${esc(S.id)}" class="meta">← Back to the project</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
-      <div class="save-state" id="save-state" role="status"></div>${w ? walk() : visit()}<div class="row">${w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
+    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="${back ? '#pickup/' : '#card/'}${esc(S.id)}" class="meta">← Back to ${back ? 'pickup' : 'the project'}</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
+      <div class="save-state" id="save-state" role="status"></div>${w ? walk() : visit()}<div class="row">${back ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Done</a>` : w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
     saveLine(); walkLine();
     const y = String(store.get('bna_form_at') || '').split('|'); if (y[0] === location.hash) window.scrollTo(0, Number(y[1]) || 0);
   }
@@ -1176,12 +1189,20 @@
     const s = S.data.Sales[0];
     if (!P || P.id !== S.id) P = { id: S.id, data: null, q: '', show: 'all', buyer: null, open: '' };
     const day = C.pickupDay(s);
-    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="#card/${esc(S.id)}" class="meta">← Back to the project</a><h1>Pickup search</h1><div class="sub">${esc([s.address || s.name, C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
+    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="#card/${esc(S.id)}" class="meta">← Back to the project</a><h1>Pickup</h1><div class="sub">${esc([s.address || s.name, C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
+      ${s.type === 'consignment' ? '' : pickupWalk()}
       <div class="look-bar"><input type="search" id="pk-q" aria-label="Lot number, item, room or buyer" placeholder="Lot number, item, room or buyer" value="${esc(P.q)}" autocomplete="off" enterkeyhint="search">
         <div class="taps" role="group" aria-label="Show">${[['all', 'Everything'], ['owed', 'Not paid'], ['unsold', 'Not sold']].map(([k, t]) => `<button type="button" data-pk-show="${k}" aria-pressed="${P.show === k}">${t}</button>`).join('')}</div></div>
       <div id="pk-list" aria-live="polite"><p class="sub">Getting the latest from BidPath…</p></div></div>`;
     if (P.data) drawPickup(); else loadPickup();
   }
+  // Short on purpose, so the search stays on the first screen of a phone.
+  let fromPickup = '';
+  function pickupWalk() {
+    const w = C.walkState(S.data.Answers, 'walkpickup');
+    return `<a class="walk-line" href="#walkpickup/${esc(S.id)}" data-from-pickup><span><b>End-of-day walkthrough</b><span class="meta">${walkSays(w)}</span></span><span class="btn small">${w.done ? 'See it' : w.started ? 'Keep going' : 'Start'}</span></a>`;
+  }
+  app.addEventListener('click', e => { const l = e.target.closest('a[href^="#walkpickup"]'); if (l) fromPickup = l.dataset.fromPickup === undefined ? '' : S.id; }, true);
   async function loadPickup() {
     const at = P, box = () => P === at && document.getElementById('pk-list');
     try { const d = await api('/pickup/' + at.id), was = at.buyer == null ? null : at.data.buyers[at.buyer]; if (was) { const i = d.buyers.findIndex(x => x.name === was.name && x.invoices.join() === was.invoices.join()); at.buyer = i < 0 ? null : i; } at.data = d; if (box()) drawPickup(); }
