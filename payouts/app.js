@@ -46,7 +46,7 @@
   function signOut(msg) { session = null; me = null; P = null; store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
   function loading(text) { app.innerHTML = nav() + `<div class="wrap"><p class="sub">${esc(text || 'Loading…')}</p></div>`; }
   function fail(e) { if (e.status === 401 && !session) return; // the sign-in form is already showing
-    app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div></div>`; }
+    app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div><p><button class="btn" data-act="reload">Try again</button></p></div>`; }
 
   const TABS = [['', 'Home'], ['quotes', 'Quotes'], ['cards', 'Projects'], ['cleanout', 'Cleanout'], ['payout', 'Payout']];
   // Example walkthrough items never show in the live tool, only in the practice copy. The real lists turn them on.
@@ -1742,6 +1742,7 @@
       t.disabled = true; try { await api('/overhead', { amount: box.value }); toast(box.value.trim() ? 'Overhead saved for every quote.' : 'Overhead is blank.'); loadEstimate(); } catch (err) { t.disabled = false; toast(err.message, true); box.focus(); }
       return;
     }
+    if (act === 'reload') return route(true);
     if (act === 'card-reopen') return saveSale({ stage: 'estimate' }, 'Quote is back.');
     if (act === 'edit-agreed') { cardOpen.agreed = true; return rerender(); }
     if (act === 'fees-checked') { const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED'); if (due.length === 1) { S.selected = due[0].key; jump = 'closeout'; } }
