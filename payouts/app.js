@@ -42,7 +42,7 @@
     return json;
   }
   const save = (tab, rows) => api('/save', { tab, rows });
-  function signOut(msg) { session = null; me = null; store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
+  function signOut(msg) { session = null; me = null; P = null; store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
   function loading(text) { app.innerHTML = nav() + `<div class="wrap"><p class="sub">${esc(text || 'Loading…')}</p></div>`; }
   function fail(e) { app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div></div>`; }
 
@@ -51,7 +51,7 @@
   const tabOf = s => { const k = window.Scorecard.phaseOf(s); return TABS.find(t => t[0] === k) || TABS[2]; };
   function nav() {
     const at = decodeURIComponent(location.hash.slice(1)).split('/')[0];
-    const on = ['card', 'sale', 'statement', ...FORMS].includes(at) ? (S ? tabOf(S.data.Sales[0])[0] : '-') : at === 'refunds' || at === 'paid' ? 'payout' : at === 'prep' || at === 'live' ? 'cards' : at;
+    const on = ['card', 'sale', 'statement', 'pickup', ...FORMS].includes(at) ? (S ? tabOf(S.data.Sales[0])[0] : '-') : at === 'refunds' || at === 'paid' ? 'payout' : at === 'prep' || at === 'live' ? 'cards' : at;
     return `<nav class="top noprint"><div class="in"><a href="#"><img src="logo.webp" alt="Bird’s Nest Auctions home"></a>
       <div class="links">${TABS.map(([k, t]) => `<a href="#${k}"${on === k ? ' class="on"' : ''}>${t}</a>`).join('')}</div>
       <div class="who">${esc(me ? me.name : '')} <button class="btn small" data-act="signout">Sign out</button></div></div></nav>`;
@@ -865,6 +865,7 @@
       if (s.type !== 'consignment' && ph !== 'quotes') [['walkphoto', C.dayOf(s.photoDate)], ['walkpickup', C.pickupDay(s)]].forEach(([k, day]) => {
         const w = C.walkState((data.Answers || []).filter(mine), k), t = today(), name = C.WALKS[k].day, to = `#${k}/` + s.auctionId;
         if (!C.isDay(day) || day > t || day < C.isoDay(new Date(Date.now() - 14 * DAY))) return;
+        if (k === 'walkpickup' && day === t && /^\d+$/.test(s.auctionId)) add(2, s, 'It’s pickup day. Look up items, buyers and payments', '#pickup/' + s.auctionId);
         if (!w.done) add(3, s, day === t ? `It’s ${name}. Do the walkthrough before you leave` : `The ${name} walkthrough ${w.started ? `has ${w.left} item${w.left === 1 ? '' : 's'} nobody checked` : 'was never done'}`, to);
         else if (w.notDone) add(3, s, `${w.notDone} thing${w.notDone === 1 ? '' : 's'} marked not done on the ${name} walkthrough`, to);
       });
@@ -923,7 +924,7 @@
     app.innerHTML = nav() + `<div class="wrap">
       <div><a href="#${tabOf(s)[0]}" class="meta">← ${tabOf(s)[1]}</a>
         <div class="head"><div><h1>${esc(s.name)}</h1><div class="sub" id="card-sub">${cardSub(s)}</div></div>
-        <div class="row">${est && s.type !== 'consignment' ? `<a class="btn" href="#visit/${esc(S.id)}">Site visit form</a>` : ''}${s.type === 'consignment' || est ? '' : '<button class="btn small" data-act="questionnaire">Questionnaire</button>'}${safeLink(s.slackLink) ? `<a class="btn small" href="${esc(s.slackLink)}" target="_blank" rel="noopener">Slack tab</a>` : ''}${safeLink(s.photosLink) ? `<a class="btn small" href="${esc(s.photosLink)}" target="_blank" rel="noopener">Site photos</a>` : ''}${est || lost ? '' : `<a class="btn small" href="#sale/${esc(S.id)}">Payout page</a>`}</div></div>
+        <div class="row">${est && s.type !== 'consignment' ? `<a class="btn" href="#visit/${esc(S.id)}">Site visit form</a>` : ''}${s.type === 'consignment' || est ? '' : '<button class="btn small" data-act="questionnaire">Questionnaire</button>'}${safeLink(s.slackLink) ? `<a class="btn small" href="${esc(s.slackLink)}" target="_blank" rel="noopener">Slack tab</a>` : ''}${safeLink(s.photosLink) ? `<a class="btn small" href="${esc(s.photosLink)}" target="_blank" rel="noopener">Site photos</a>` : ''}${est || lost ? '' : `<a class="btn small" href="#sale/${esc(S.id)}">Payout page</a>`}${s.type === 'consignment' && /^\d+$/.test(S.id) ? `<a class="btn small" href="#pickup/${esc(S.id)}">Pickup search</a>` : ''}</div></div>
         <div id="progress">${progressHtml(s)}</div></div>
       ${contractHtml(s)}
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
@@ -933,7 +934,7 @@
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
       ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${visitHtml(true)}${profileHtml()}</section>` : ''}
-      ${job ? stage('planning', planTitle(), visitHtml() + profileHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', `${walkHtml('walkphoto')}${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) + stage('pickup', 'Pickup day', walkHtml('walkpickup'), C.isDay(C.pickupDay(s)) && C.pickupDay(s) <= today()) : ''}
+      ${job ? stage('planning', planTitle(), visitHtml() + profileHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', `${walkHtml('walkphoto')}${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) + stage('pickup', 'Pickup day', lookupHtml(s) + walkHtml('walkpickup'), C.isDay(C.pickupDay(s)) && C.pickupDay(s) <= today()) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
       ${stage('card-fees', feesTitle(s, est || lost), `${cardFeesHtml(s, est)}
         ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div data-fees-box>${feesHtml()}</div></div>`}
@@ -1077,6 +1078,81 @@
     const lines = [['Visited', says('visitDate')], ['Overall value', says('valueLevel')], ['High-end items', highEnd().join('; ')], ['Rooms', rooms], ['Condition', says('condition')], ['Team for photo day', says('crew')], ['Days on site', says('siteDays')], ['Dates discussed', [says('talkPhotos') && 'photos ' + says('talkPhotos'), says('talkPickup') && 'pickup ' + says('talkPickup')].filter(Boolean).join(', ')], ['Comments', says('visitNotes')]].filter(x => x[1]);
     return `<div class="on-site"><div><b>Site visit</b>${lines.length ? `<dl class="facts">${lines.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : `<div class="meta">${quote ? 'Fill this in while you’re there. It carries over once the contract is signed.' : 'No site visit form for this one yet.'}</div>`}</div><a class="btn ${quote && !lines.length ? 'primary' : ''}" href="#visit/${esc(S.id)}">${lines.length ? 'Open the form' : 'Fill in the form'}</a></div>`;
   }
+  // ---------- pickup day search: view only, straight from BidPath, and nothing is kept on the device ----------
+  const lookupHtml = s => `<div class="on-site"><div><b>Items, buyers and payments</b><div class="meta">${/^\d+$/.test(S.id) ? 'Find an item by its photos, see who bought it, and check that it’s paid.' : 'Opens up once this project is linked to its BidPath auction.'}</div></div>${/^\d+$/.test(S.id) ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Pickup search</a>` : ''}</div>`;
+  let P = null; // { id, data, q, show, buyer, open }
+  const photo = u => /^(https:\/\/|data:image\/)/i.test(u || '') ? u : '';
+  const sized = (u, size) => u.replace(/(\/images\/lot\/\d+\/\d+)_[a-z]+(\.\w+)/i, `$1_${size}$2`); // BidPath keeps the same photo in several sizes
+  async function renderPickup(id) {
+    if (!S || S.id !== String(id)) { loading('Opening the pickup list…'); try { await loadSale(id); } catch (e) { return fail(e); } }
+    const s = S.data.Sales[0];
+    if (!P || P.id !== S.id) P = { id: S.id, data: null, q: '', show: 'all', buyer: null, open: '' };
+    const day = C.pickupDay(s);
+    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="#card/${esc(S.id)}" class="meta">← Back to the project</a><h1>Pickup search</h1><div class="sub">${esc([s.address || s.name, C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
+      <div class="look-bar"><input type="search" id="pk-q" aria-label="Lot number, item, room or buyer" placeholder="Lot number, item, room or buyer" value="${esc(P.q)}" autocomplete="off" enterkeyhint="search">
+        <div class="taps" role="group" aria-label="Show">${[['all', 'Everything'], ['owed', 'Not paid'], ['unsold', 'Not sold']].map(([k, t]) => `<button type="button" data-pk-show="${k}" aria-pressed="${P.show === k}">${t}</button>`).join('')}</div></div>
+      <div id="pk-list" aria-live="polite"><p class="sub">Getting the latest from BidPath…</p></div></div>`;
+    if (P.data) drawPickup(); else loadPickup();
+  }
+  async function loadPickup() {
+    const at = P, box = () => P === at && document.getElementById('pk-list');
+    try { const d = await api('/pickup/' + at.id), was = at.buyer == null ? null : at.data.buyers[at.buyer]; if (was) { const i = d.buyers.findIndex(x => x.name === was.name && x.invoices.join() === was.invoices.join()); at.buyer = i < 0 ? null : i; } at.data = d; if (box()) drawPickup(); }
+    catch (err) { if (box()) { if (at.data) { drawPickup(); toast(err.message, true); } else box().innerHTML = `<div class="badbox">${esc(err.message)}</div><div class="row" style="margin-top:12px"><button class="btn" data-pk="again">Try again</button></div>`; } }
+  }
+  const PAID = { yes: ['ok', 'Paid'], part: ['warn', 'Partly paid'], no: ['bad', 'Not paid'], canceled: ['bad', 'Invoice canceled'] };
+  const paidChip = p => PAID[p] ? `<span class="chip ${PAID[p][0]}">${PAID[p][1]}</span>` : '';
+  const lotState = l => !l.sold && l.paid !== 'yes' ? '<span class="chip plain">Not sold</span>' : l.paid ? paidChip(l.paid) : P.data.noInvoices ? '' : '<span class="chip warn">No invoice yet</span>';
+  function lotHtml(l) {
+    const d = P.data, b = l.buyer == null ? null : d.buyers[l.buyer], pics = l.photos.map(photo).filter(Boolean), open = P.open === l.lotNo;
+    return `<article class="lot ${open ? 'open' : ''}"><button type="button" class="lot-top" data-pk-lot="${esc(l.lotNo)}" aria-expanded="${open}">${pics[0] ? `<img src="${esc(sized(pics[0], 's'))}" data-full="${esc(pics[0])}" alt="" loading="lazy">` : '<span class="no-pic">No photo</span>'}
+        <span class="lot-text"><b>Lot ${esc(l.lotNo)}. ${esc(l.name)}</b><span class="meta">${esc([b ? b.name : '', l.room].filter(Boolean).join(', '))}</span><span class="chips">${lotState(l)}${/ship/i.test(l.handoff) ? '<span class="chip plain">Shipping</span>' : ''}${pics.length > 1 ? `<span class="chip plain">${pics.length} photos</span>` : ''}</span></span></button>
+      ${open ? `<div class="lot-more">${pics.length ? `<div class="pics">${pics.map((u, i) => `<button type="button" data-pk-pic="${i}" aria-label="Photo ${i + 1} of ${pics.length}, bigger"><img src="${esc(sized(u, 'l'))}" data-full="${esc(u)}" alt="Photo ${i + 1} of ${esc(l.name)}"></button>`).join('')}</div>` : ''}
+        <dl class="facts">${[['Bought by', b ? `<button type="button" class="btn small" data-pk-buyer="${l.buyer}">${esc(b.name)}, see all ${count(l.buyer)}</button>` : l.was ? `${esc(l.was)}, but that invoice was canceled` : ''], ['Price', l.price ? `${money(l.price)}${l.withPremium > l.price ? `, ${money(l.withPremium)} with buyer’s premium` : ''}` : ''], ['Payment', b ? payText(b) : ''], ['Room', esc(l.room)], ['Category', esc(l.category)], ['Getting it', esc(l.handoff)], ['Description', esc(l.about).replace(/\n/g, '<br>')]].filter(x => x[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></div>` : ''}</article>`;
+  }
+  const count = i => { const n = P.data.lots.filter(l => l.buyer === i).length; return `${n} item${n === 1 ? '' : 's'}`; };
+  const payText = b => b.paid === 'yes' ? `Paid in full, ${money(b.total)}` : `${b.paid === 'part' ? 'Partly paid' : 'Not paid'}. ${b.owed ? `${money(b.owed)} ${b.paid === 'part' ? `still owed of ${money(b.total)}` : 'owed'}` : 'BidPath shows no payment'}`;
+  function drawPickup() {
+    const box = document.getElementById('pk-list'), d = P.data, words = P.q.toLowerCase().split(/\s+/).filter(Boolean); if (!box) return;
+    const byNo = (a, b) => a.lotNo.localeCompare(b.lotNo, undefined, { numeric: true }), number = P.q.trim().replace(/^(lot|#)\s*#?/i, '').toLowerCase(), isNo = /^\d+[a-z]?$/.test(number);
+    const has = text => words.every(w => text.toLowerCase().includes(w));
+    let lots = d.lots.slice().sort(byNo), buyers = [], b = P.buyer == null ? null : d.buyers[P.buyer];
+    if (P.show === 'owed') lots = lots.filter(l => (l.sold || l.buyer != null) && l.paid !== 'yes' && !d.noInvoices);
+    if (P.show === 'unsold') lots = lots.filter(l => !l.sold && l.paid !== 'yes');
+    if (b) lots = lots.filter(l => l.buyer === P.buyer);
+    else if (isNo) { const hit = lots.filter(l => l.lotNo.toLowerCase() === number); lots = [...hit, ...lots.filter(l => !hit.includes(l) && l.lotNo.toLowerCase().startsWith(number))]; }
+    else if (words.length) lots = lots.filter(l => has([l.name, l.room, l.category, l.about, l.buyer == null ? l.was : d.buyers[l.buyer].name].join(' ')));
+    if (!b && !isNo && (words.length || P.show === 'owed')) buyers = d.buyers.map((x, i) => [x, i]).filter(([x]) => has(x.name) && (P.show !== 'owed' || x.paid !== 'yes')).sort((x, y) => x[0].name.localeCompare(y[0].name));
+    if (P.show === 'unsold') buyers = [];
+    const max = P.more ? 2000 : 60, warn = d.noInvoices === 'denied' ? 'Your BidPath login can’t see invoices, so buyers and payments are missing here. Ask Katie to turn that on for you in BidPath.' : d.noInvoices ? 'BidPath didn’t send the invoices, so buyers and payments are missing. Try Refresh.' : '';
+    box.innerHTML = `${warn ? `<div class="warnbox">${warn}</div>` : ''}
+      <div class="row look-line"><span class="meta">${lots.length} of ${d.lots.length} items. From BidPath at ${new Date(d.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span><button class="btn small" data-pk="refresh">Refresh</button></div>
+      ${b ? `<section class="panel buyer-on"><div><h2>${esc(b.name)}</h2><div class="pay-${b.paid}">${payText(b)}</div><div class="meta">${count(P.buyer)}${b.invoices.length ? `, invoice ${esc(b.invoices.join(', '))}` : ''}</div></div><button class="btn" data-pk="everyone">Show everyone</button></section>` : ''}
+      ${buyers.slice(0, 12).map(([x, i]) => `<button type="button" class="buyer" data-pk-buyer="${i}"><span><b>${esc(x.name)}</b><span class="meta">${count(i)}${x.owed ? `, ${money(x.owed)} owed` : ''}</span></span>${paidChip(x.paid)}</button>`).join('')}${buyers.length > 12 ? `<p class="meta">And ${buyers.length - 12} more buyers. Type more of the name.</p>` : ''}
+      ${lots.slice(0, max).map(lotHtml).join('')}${lots.length > max ? `<button class="btn" data-pk="more">Show all ${lots.length}</button>` : ''}${lots.length || buyers.length ? '' : '<p class="empty">Nothing matches that.</p>'}`;
+  }
+  // If BidPath doesn't have a photo in the size asked for, use the one it gave us.
+  app.addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.dataset.full && i.src !== i.dataset.full) { i.src = i.dataset.full; } }, true);
+  app.addEventListener('input', e => { if (e.target.id === 'pk-q') { P.q = e.target.value; P.buyer = null; P.open = ''; P.more = false; if (P.data) drawPickup(); } });
+  function bigPhoto(l, i) {
+    const pics = l.photos.map(photo).filter(Boolean), from = document.activeElement, bg = document.createElement('div'); bg.className = 'modal-bg photo-bg';
+    const close = () => { bg.remove(); document.removeEventListener('keydown', keys); if (from && from.isConnected) from.focus(); };
+    const draw = () => { bg.innerHTML = `<div class="photo-big" role="dialog" aria-modal="true" aria-label="Photos of lot ${esc(l.lotNo)}"><img src="${esc(sized(pics[i], 'xl'))}" alt="Photo ${i + 1} of ${esc(l.name)}"><div class="row"><button class="btn" data-step="-1" ${pics.length < 2 ? 'hidden' : ''}>Back</button><span>${i + 1} of ${pics.length}</span><button class="btn" data-step="1" ${pics.length < 2 ? 'hidden' : ''}>Next</button><button class="btn primary" data-close>Close</button></div></div>`; const img = bg.querySelector('img'); img.onerror = () => { img.onerror = null; img.src = pics[i]; }; };
+    const step = n => { i = (i + n + pics.length) % pics.length; draw(); bg.querySelector(`[data-step="${n}"]`).focus(); };
+    const keys = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1); };
+    bg.addEventListener('click', e => { const t = e.target.closest('[data-step]'); if (t) step(Number(t.dataset.step)); else if (e.target === bg || e.target.closest('[data-close]')) close(); });
+    draw(); document.body.appendChild(bg); document.addEventListener('keydown', keys); bg.querySelector('[data-close]').focus();
+    addEventListener('hashchange', close, { once: true });
+  }
+  app.addEventListener('click', e => {
+    const at = sel => e.target.closest(sel), show = at('[data-pk-show]'), lot = at('[data-pk-lot]'), who = at('[data-pk-buyer]'), pic = at('[data-pk-pic]'), act = at('[data-pk]')?.dataset.pk;
+    if (show) { P.show = show.dataset.pkShow; P.more = false; document.querySelectorAll('[data-pk-show]').forEach(x => x.setAttribute('aria-pressed', String(x === show))); if (P.data) drawPickup(); }
+    else if (pic) bigPhoto(P.data.lots.find(l => l.lotNo === P.open), Number(pic.dataset.pkPic));
+    else if (who) { P.buyer = Number(who.dataset.pkBuyer); P.open = ''; P.show = 'all'; document.querySelectorAll('[data-pk-show]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.pkShow === 'all'))); drawPickup(); window.scrollTo(0, 0); }
+    else if (lot) { const n = lot.dataset.pkLot; P.open = P.open === n ? '' : n; drawPickup(); document.querySelector(`[data-pk-lot="${CSS.escape(n)}"]`).focus({ preventScroll: true }); }
+    else if (act === 'everyone') { P.buyer = null; drawPickup(); }
+    else if (act === 'more') { P.more = true; drawPickup(); }
+    else if (act === 'refresh' || act === 'again') { e.target.disabled = true; e.target.textContent = 'Refreshing…'; loadPickup(); }
+  });
   function saveItems(list) { saveAnswer('highEnd', { note: list.join('\n') }); document.querySelector('[data-ask=highEnd] .items').innerHTML = itemsHtml(); }
   function addItem() { const el = document.getElementById('item-new'), v = el.value.replace(/\s+/g, ' ').trim(); if (!v) return; el.value = ''; saveItems([...highEnd(), v]); }
   app.addEventListener('keydown', e => { if (e.target.id === 'item-new' && e.key === 'Enter') { e.preventDefault(); addItem(); } });
@@ -1543,8 +1619,9 @@
     if (!session) return renderLogin();
     const h = decodeURIComponent(location.hash.slice(1));
     const parts = h.split('/');
-    if (!keep && !['sale', 'statement', 'card', ...FORMS].includes(parts[0])) S = null;
+    if (!keep && !['sale', 'statement', 'card', 'pickup', ...FORMS].includes(parts[0])) S = null;
     if (parts[0] === 'card' && parts[1]) return renderCard(parts[1]);
+    if (parts[0] === 'pickup' && parts[1]) return renderPickup(parts[1]);
     if (FORMS.includes(parts[0]) && parts[1]) return renderForm(parts[0], parts[1]);
     if (['cards', 'prep', 'live'].includes(parts[0])) return renderCards();
     if (['quotes', 'cleanout'].includes(parts[0])) return renderPhase(parts[0]);
