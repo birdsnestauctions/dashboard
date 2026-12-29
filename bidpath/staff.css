@@ -53,16 +53,24 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
 #main .searchfilters > h1, #main .searchfilters > h1 a { font-size: 17px !important; }
 
 /* Filter boxes: white instead of gray */
-#main .custom-group .group, #main .search-options .group { background: #fff !important; }
+#main .custom-group .group, #main .searchfilters .group, #main .searchfilters .label-input { background: #fff !important; }
 
 /* "Viewing items 1-50" and page numbers */
 #main .caption-results, #main table.datagrid caption, #main table.datagrid caption *, #main span.left, #main span.right { font-size: 15px !important; }
 
 /* ---------- Lots, Invoices, Users: extra room (computer screens) ---------- */
 @media (min-width: 1000px) {
+  /* Lots: tighter sides so every column and the checkboxes still fit, room for the name */
+  .manage-auctions-lots #main table.datagrid th, .manage-auctions-lots #main table.datagrid td { padding-left: 7px !important; padding-right: 7px !important; }
+  .manage-auctions-lots #main table.datagrid td img { max-width: 84px; height: auto; }
+  .manage-auctions-lots #main table.datagrid th:nth-child(4), .manage-auctions-lots #main table.datagrid td:nth-child(4) { width: 110px !important; min-width: 0 !important; }
+  .manage-auctions-lots #main table.datagrid td:nth-child(5) { min-width: 170px; font-weight: 600; }
+  .manage-auctions-lots #main .auction-bids, .manage-auctions-lots #main .auction-bids * { font-size: 16px !important; vertical-align: baseline !important; }
+
   /* Edit and delete icons: bigger, further apart */
-  .manage-auctions-lots #main table.datagrid td .editlink, .manage-invoices-index #main table.datagrid td .editlink, .manage-users-index #main table.datagrid td .editlink { margin-right: 14px !important; }
-  .manage-auctions-lots #main table.datagrid td .deletelink, .manage-invoices-index #main table.datagrid td .deletelink, .manage-users-index #main table.datagrid td .deletelink { margin-right: 14px !important; }
+  .manage-invoices-index #main table.datagrid td .editlink, .manage-users-index #main table.datagrid td .editlink { margin-right: 14px !important; }
+  .manage-auctions-lots #main table.datagrid td .deletelink { margin: 0 6px !important; }
+  .manage-invoices-index #main table.datagrid td .deletelink, .manage-users-index #main table.datagrid td .deletelink { margin-right: 14px !important; }
 
   /* Invoices: stop the buyer's email being cut off, give the sale name room */
   .manage-invoices-index #main table.datagrid .user-info { width: auto !important; min-width: 230px; overflow: visible !important; }
