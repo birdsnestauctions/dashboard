@@ -289,7 +289,7 @@
   // A list in the fourth place means one tap picks an answer, and a second tap clears it. A choice's third part is what to do about it.
   const QUESTIONS = {
     profile: [
-      ['propertyType', 'Property type', '', [['curated', 'Curated downsize', 'Most of it is worth selling. List the better pieces individually and group the smalls.'], ['highend', 'High-end property', 'Research the standout pieces and list them individually.'], ['cluttered', 'Cluttered, lots of sorting', 'Sweep for valuables, then box lot by room.'], ['average', 'Average estate, mixed values', 'Pull the standouts, group the rest sensibly and limit handling.']]],
+      ['propertyType', 'Property type', '', [['curated', 'Curated downsize', 'Most of it is worth selling. List the better pieces individually and group the smalls.'], ['highend', 'High-end property', 'Research the standout pieces and list them individually.'], ['cluttered', 'Cluttered, lots of sorting', 'Sweep for valuables, then box lot by room.'], ['average', 'Average estate, mixed values', 'Pull the standouts, group the rest sensibly and limit handling.'], ['other', 'Other']]],
       ['estateSize', 'Full or partial estate', '', [['full', 'Full estate'], ['partial', 'Partial estate']]],
       ['fullness', 'How full is the home?', '', [['light', 'Uncluttered or curated'], ['average', 'Average'], ['packed', 'Packed']]],
     ],
@@ -316,7 +316,7 @@
   const ASKED = Object.fromEntries(Object.values(QUESTIONS).flat().map(q => [q[0], q]));
   const answerOf = (answers, key) => (answers || []).find(a => a.key === key) || {};
   const choicesOf = q => Array.isArray(q[3]) ? q[3].map(x => x[0]) : q[3] ? ['yes', 'no'] : [];
-  const picked = answers => QUESTIONS.profile.map(q => (q[3].find(x => x[0] === answerOf(answers, q[0]).answer) || [])[1]).filter(Boolean);
+  const picked = answers => QUESTIONS.profile.map(q => { const a = answerOf(answers, q[0]); return a.answer === 'other' && a.note ? a.note : (q[3].find(x => x[0] === a.answer) || [])[1]; }).filter(Boolean);
   const anyAnswer = (answers, group) => QUESTIONS[group].some(q => { const a = answerOf(answers, q[0]); return a.answer || String(a.note || '').trim(); });
   // Codes belong in Slack, where fewer people can see them.
   const hasCode = text => String(text || '').split('\n').some(l => SECRET.test(l) && /\d{3,}|[#*]\s*\d/.test(l));
