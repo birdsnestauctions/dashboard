@@ -63,8 +63,8 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
   /* Lots: tighter sides so every column and the checkboxes still fit, room for the name */
   .manage-auctions-lots #main table.datagrid th, .manage-auctions-lots #main table.datagrid td { padding-left: 7px !important; padding-right: 7px !important; }
   .manage-auctions-lots #main table.datagrid td img { max-width: 84px; height: auto; }
-  .manage-auctions-lots #main table.datagrid .li-cat { max-width: 130px !important; overflow-wrap: anywhere; }
-  .manage-auctions-lots #main table.datagrid td:has(.editlink) { min-width: 150px !important; }
+  .manage-auctions-lots #main table.datagrid .li-cat { min-width: 112px !important; max-width: 130px !important; overflow-wrap: anywhere; }
+  .manage-auctions-lots #main table.datagrid td:has(.editlink) { min-width: 172px !important; }
   .manage-auctions-lots #main table.datagrid td:nth-child(5) { min-width: 170px; font-weight: 600; }
   .manage-auctions-lots #main .auction-bids, .manage-auctions-lots #main .auction-bids * { font-size: 16px !important; vertical-align: baseline !important; }
 
