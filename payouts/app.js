@@ -3,7 +3,8 @@
   'use strict';
   const M = window.PayoutMath;
   const qs = new URLSearchParams(location.search);
-  const API = qs.get('api') || 'https://bna-proxy.onrender.com/payouts/api';
+  // Another server can only be named while testing on this computer, so a link can never send someone's password elsewhere.
+  const API = (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && qs.get('api')) || 'https://bna-proxy.onrender.com/payouts/api';
   const REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJv0xlwrWt44kRfNifnhs712o';
   const WEBSITE = 'www.birdsnestauctions.com';
   const CONTACT = 'hello@birdsnestauctions.com';
@@ -47,6 +48,8 @@
   function fail(e) { app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div></div>`; }
 
   const TABS = [['', 'Home'], ['quotes', 'Quotes'], ['cards', 'Projects'], ['cleanout', 'Cleanout'], ['payout', 'Payout']];
+  // Example walkthrough items never show in the live tool, only in the practice copy. The real lists turn them on.
+  const walksOn = k => !window.Scorecard.WALKS[k].example || !!window.PRACTICE;
   const FORMS = ['visit', 'walkphoto', 'walkpickup'];
   const tabOf = s => { const k = window.Scorecard.phaseOf(s); return TABS.find(t => t[0] === k) || TABS[2]; };
   function nav() {
@@ -878,6 +881,7 @@
       }
       // The walkthroughs. Ones from more than two weeks ago stop asking here, but still say so on the project.
       if (s.type !== 'consignment' && ph !== 'quotes') [['walkphoto', C.dayOf(s.photoDate)], ['walkpickup', C.pickupDay(s)]].forEach(([k, day]) => {
+        if (!walksOn(k)) return;
         const w = C.walkState((data.Answers || []).filter(mine), k), t = today(), name = C.WALKS[k].day, to = `#${k}/` + s.auctionId;
         if (!C.isDay(day) || day > t || day < C.isoDay(new Date(Date.now() - 14 * DAY))) return;
         if (k === 'walkpickup' && day === t && linked(s)) return; // the pickup button at the top of Home has both
@@ -1181,6 +1185,7 @@
   const walkSays = w => w.done ? `Finished by ${esc(w.by || (me && me.name))}${w.at ? `, ${stampAt(w.at)}` : ''}${w.notDone ? `. ${w.notDone} marked not done` : ''}` : w.started ? `Not finished. ${w.left} of ${w.total} not checked` : 'Not started';
   function walkLine() { const el = document.getElementById('walk-end'); if (el && S) el.innerHTML = `<b>${walkSays(C.walkState(S.data.Answers, formOpen))}</b>`; }
   function walkHtml(k) {
+    if (!walksOn(k)) return '';
     const s = S.data.Sales[0], w = C.walkState(S.data.Answers, k), day = k === 'walkphoto' ? C.dayOf(s.photoDate) : C.pickupDay(s), late = C.isDay(day) && day < today() && !w.done;
     const no = C.QUESTIONS[k].map(q => [q, C.answerOf(S.data.Answers, q[0])]).filter(([, a]) => a.answer === 'no');
     return `<div class="on-site"><div><b>End-of-day walkthrough</b><div class="${late ? 'why' : 'meta'}">${walkSays(w)}</div>${no.map(([q, a]) => `<div class="meta">Not done: ${esc(q[1])}${a.note ? `. ${esc(a.note)}` : ''} (${esc(a.addedBy)})</div>`).join('')}</div><a class="btn ${w.done ? '' : 'primary'}" href="#${k}/${esc(S.id)}">${w.done ? 'See the walkthrough' : w.started ? 'Keep going' : 'Start the walkthrough'}</a></div>`;
@@ -1202,7 +1207,7 @@
     if (!P || P.id !== S.id) P = { id: S.id, data: null, q: '', show: 'all', buyer: null, open: '' };
     const day = C.pickupDay(s);
     app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="#card/${esc(S.id)}" class="meta">← Back to the project</a><h1>Pickup</h1><div class="sub">${esc([s.address || s.name, C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
-      ${s.type === 'consignment' ? '' : pickupWalk()}
+      ${s.type === 'consignment' || !walksOn('walkpickup') ? '' : pickupWalk()}
       <div class="look-bar"><input type="search" id="pk-q" aria-label="Lot number, item, room or buyer" placeholder="Lot number, item, room or buyer" value="${esc(P.q)}" autocomplete="off" enterkeyhint="search">
         <div class="taps" role="group" aria-label="Show">${[['all', 'Everything'], ['owed', 'Not paid'], ['unsold', 'Not sold']].map(([k, t]) => `<button type="button" data-pk-show="${k}" aria-pressed="${P.show === k}">${t}</button>`).join('')}</div></div>
       <div id="pk-list" aria-live="polite"><p class="sub">Getting the latest from BidPath…</p></div></div>`;
@@ -1750,7 +1755,7 @@
     if (!keep && !['sale', 'statement', 'card', 'pickup', ...FORMS].includes(parts[0])) S = null;
     if (parts[0] === 'card' && parts[1]) return renderCard(parts[1]);
     if (parts[0] === 'pickup' && parts[1]) return renderPickup(parts[1]);
-    if (FORMS.includes(parts[0]) && parts[1]) return renderForm(parts[0], parts[1]);
+    if (FORMS.includes(parts[0]) && parts[1] && (parts[0] === 'visit' || walksOn(parts[0]))) return renderForm(parts[0], parts[1]);
     if (TABS.some(t => t[0] === parts[0])) { if (!keep && !movedNow) moveClosed(); movedNow = false; }
     if (['cards', 'prep', 'live'].includes(parts[0])) return renderCards();
     if (['quotes', 'cleanout'].includes(parts[0])) return renderPhase(parts[0]);
@@ -1816,7 +1821,8 @@
       try {
         const [list, have] = await Promise.all([api('/auctions'), api('/overview')]);
         const known = new Set(have.Sales.map(x => String(x.auctionId)));
-        const free = list.filter(a => !known.has(String(a.id))).sort((a, b) => (a.status === 'CLOSED') - (b.status === 'CLOSED') || Number(b.id) - Number(a.id));
+        const fresh = new Set(have.Sales.filter(x => x.createdBy === 'Morning sync' && x.stage === 'open' && !x.clientName).map(x => String(x.auctionId))); // added by the morning refresh, so a project can take its place
+        const free = list.filter(a => !known.has(String(a.id)) || fresh.has(String(a.id))).sort((a, b) => (a.status === 'CLOSED') - (b.status === 'CLOSED') || Number(b.id) - Number(a.id));
         rowEl.innerHTML = `<label class="field" for="link-pick">BidPath auction<select id="link-pick"><option value="">Choose…</option>${free.map(a => `<option value="${esc(a.id)}">${esc(a.name)} · ${a.status === 'CLOSED' ? 'closed' : a.status === 'UPCOMING' ? 'upcoming' : 'live'}${a.closeDate ? ', closes ' + fmtShort(a.closeDate) : ''}</option>`).join('')}</select></label>
           <button class="btn primary" data-act="do-link">Link</button>`;
       } catch (err) { rowEl.innerHTML = `<span class="badbox">${esc(err.message)}</span>`; }
