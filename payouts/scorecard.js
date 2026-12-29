@@ -27,19 +27,28 @@
     return dayOf(sale.closePlan);
   }
 
+  // Consignment pickup is usually 2 business days after the close, so that shows until someone enters another day.
+  function pickupDay(sale) {
+    const set = dayOf(sale.pickupDate), close = closeDay(sale);
+    if (isDay(set) || sale.type !== 'consignment' || !isDay(close)) return set;
+    const d = new Date(close + 'T12:00:00');
+    for (let n = 0; n < 2;) { d.setDate(d.getDate() + 1); if (d.getDay() % 6) n++; }
+    return isoDay(d);
+  }
+
   // Where the project is now. Worked out from what's already known, so nobody has to move it along by hand.
   function stepOf(sale, today) {
     const t = today || isoDay(new Date());
     if (sale.stage === 'estimate' || sale.stage === 'lost') return 'estimate';
     if (sale.stage === 'paid') return 'payout';
-    if (sale.bidpathStatus === 'CLOSED') return isDay(dayOf(sale.pickupDate)) && dayOf(sale.pickupDate) >= t ? 'pickup' : cleanoutLeft(sale) ? 'cleanout' : 'payout';
+    if (sale.bidpathStatus === 'CLOSED') return isDay(pickupDay(sale)) && pickupDay(sale) >= t ? 'pickup' : cleanoutLeft(sale) ? 'cleanout' : 'payout';
     if (sale.bidpathStatus === 'IN_PROGRESS') return 'live';
     const photo = dayOf(sale.photoDate), photoEnd = dayOf(sale.photoEnd) || photo;
     if (!photo || photo > t) return 'planning';
     return photoEnd >= t ? 'photos' : 'catalog';
   }
 
-  // The tabs across the top. The auction being over is what moves a project on, even while pickup is still ahead:
+  // The stretches of a project. The auction being over is what moves a project on, even while pickup is still ahead:
   // to the cleanout when there is one, otherwise straight to payout.
   const PHASES = { quotes: 'Quotes', prep: 'Getting ready', live: 'Live', cleanout: 'Cleanout', payout: 'Payout', paid: 'Paid' };
   const cleanoutLeft = sale => sale.cleanout === 'yes' && !sale.cleanoutDoneAt;
@@ -50,15 +59,14 @@
     if (sale.bidpathStatus === 'IN_PROGRESS') return 'live';
     return !sale.bidpathStatus || sale.bidpathStatus === 'CLOSED' ? (cleanoutLeft(sale) ? 'cleanout' : 'payout') : 'prep';
   }
-  // When the check is due. Estate contracts say within 28 days after pickup, and a cleanout doesn't move that.
-  // With no pickup date it counts from the close instead. Consignments have no pickup, so they stay at 3 weeks after close.
+  // When the check is due: 28 days after pickup, for estates and consignments alike. A cleanout doesn't move that.
+  // An estate with no pickup date yet counts from the close instead.
   const PAY_DAYS = 28;
   function payoutDue(sale) {
-    const pick = dayOf(sale.pickupDate), close = closeDay(sale), cons = sale.type === 'consignment';
-    const from = !cons && isDay(pick) ? pick : close;
+    const pick = pickupDay(sale), from = isDay(pick) ? pick : closeDay(sale);
     if (!isDay(from)) return null;
-    const d = new Date(from + 'T12:00:00'); d.setDate(d.getDate() + (cons ? 21 : PAY_DAYS));
-    return { day: isoDay(d), why: cons ? '3 weeks after close' : from === pick && isDay(pick) ? `${PAY_DAYS} days after pickup` : `${PAY_DAYS} days after close, no pickup date yet` };
+    const d = new Date(from + 'T12:00:00'); d.setDate(d.getDate() + PAY_DAYS);
+    return { day: isoDay(d), why: isDay(pick) ? `${PAY_DAYS} days after pickup` : `${PAY_DAYS} days after close, no pickup date yet` };
   }
   // The close date has passed but the project hasn't moved to payout yet.
   function auctionOver(sale, today) {
@@ -283,16 +291,13 @@
       ['property', 'About the property', 'What should the team know before they get there?'],
       ['materials', 'Materials to bring', 'Tables, bins, tags, packing supplies…'],
       ['lighting', 'Lighting and setup', 'Dark rooms, where to set up, power…'],
+      ['planNotes', 'Additional notes', 'Anything that doesn’t fit above'],
     ],
     house: [
-      ['bulkhead', 'Is there a bulkhead?', 'How many, and where each one comes out', 1],
-      ['basement', 'Is there a basement exit?', 'Where it is, and where it comes out', 1],
-      ['stairs', 'Are there stairs to deal with?', 'Where, how many, steep or narrow', 1],
-      ['attic', 'Is there an attic?', 'How you get up there, and what’s in it', 1],
-      ['barriers', 'Anything in the way of moving things out?', 'Tight doors, low ceilings, heavy pieces', 1],
-      ['driveway', 'Any driveway access problems?', 'Steep, narrow, shared, soft ground, parking', 1],
-      ['monitor', 'Do we need team members watching the driveway?', 'How many, and when', 1],
-      ['catalogNotes', 'Anything to follow up on in the catalog?', '', 1],
+      ['basement', 'Is there a basement?', 'What are the exit options? Bulkhead or walkout, how many, and where each one comes out', 1],
+      ['levels', 'Are there multiple levels?', 'Notes about stairs or tricky access', 1],
+      ['driveway', 'Are there any driveway access problems?', 'Anything for the pickup notes? Do we need team members watching the driveway?', 1],
+      ['photoNotes', 'Additional notes', 'Anything that happened today that people need to know, or more about getting in and out'],
     ],
     cleanout: [
       ['cleanoutScope', 'What’s included in the cleanout?', 'Which areas, and what stays'],
@@ -301,27 +306,24 @@
   };
   const ASKED = Object.fromEntries(Object.values(QUESTIONS).flat().map(q => [q[0], q]));
   const answerOf = (answers, key) => (answers || []).find(a => a.key === key) || {};
-  const answered = a => !!(a.answer || String(a.note || '').trim());
-  const progress = (answers, group) => { const qs = QUESTIONS[group]; return { done: qs.filter(q => { const a = answerOf(answers, q[0]); return q[3] ? !!a.answer : answered(a); }).length, all: qs.length }; };
+  const anyAnswer = (answers, group) => QUESTIONS[group].some(q => { const a = answerOf(answers, q[0]); return a.answer || String(a.note || '').trim(); });
   // Codes belong in Slack, where fewer people can see them.
   const hasCode = text => String(text || '').split('\n').some(l => SECRET.test(l) && /\d{3,}|[#*]\s*\d/.test(l));
 
-  // Where a project stands, in the order things happen. to = the part of the page where it gets done.
-  function journey(sale, answers, today) {
-    if (sale.type === 'consignment' || sale.stage === 'estimate' || sale.stage === 'lost') return [];
-    const t = today || isoDay(new Date()), past = d => isDay(dayOf(d)) && dayOf(d) < t, plan = progress(answers, 'planning'), house = progress(answers, 'house');
-    const over = sale.bidpathStatus === 'CLOSED' || sale.stage === 'paid';
-    return [
-      { key: 'contract', text: 'Contract signed', done: true, to: 'card-fees' },
-      { key: 'slack', text: 'Slack channel linked', done: !!sale.slackFile, to: 'glance' },
-      { key: 'fees', text: 'Fees entered', done: !!sale.feesConfirmedAt, to: 'card-fees' },
-      { key: 'quest', text: 'Questionnaire in', done: false, to: 'questionnaire' }, // the page fills this in from Slack
-      { key: 'planning', text: 'Planning notes', done: plan.done > 0, to: 'planning' },
-      { key: 'house', text: 'Photo day notes', done: house.done === house.all, part: house.done ? `${house.done} of ${house.all}` : '', due: past(sale.photoDate) || dayOf(sale.photoDate) === t, to: 'house' },
-      { key: 'closed', text: 'Auction closed', done: over, to: 'glance' },
-      ...(sale.cleanout === 'yes' ? [{ key: 'cleanout', text: 'Cleanout done', done: !!sale.cleanoutDoneAt, to: 'cleanout' }] : []),
-      { key: 'paid', text: 'Client paid', done: sale.stage === 'paid', to: 'payout' },
-    ];
+  // Why a project isn't moving, in a few words, or '' when it's on track. This is what turns the progress bar red.
+  const FEES_DAYS = 3, PHOTO_DAYS = 7;
+  function stalled(sale, today) {
+    if (sale.stage === 'paid' || sale.stage === 'lost') return '';
+    const t = today || isoDay(new Date()), ago = d => Math.round((new Date(t + 'T12:00:00') - new Date(d + 'T12:00:00')) / DAY), plural = n => `${n} day${n === 1 ? '' : 's'}`;
+    const c = contractState(sale, t), made = new Date(sale.createdAt), signed = isDay(dayOf(sale.contractDate)) ? dayOf(sale.contractDate) : isNaN(made) ? t : isoDay(made);
+    if (sale.stage === 'estimate') return c && c.late ? `The contract hasn’t been signed after ${plural(c.days)}` : '';
+    if (auctionOver(sale, t)) return 'The auction is over, but this hasn’t moved on yet';
+    const ph = phaseOf(sale), due = payoutDue(sale), clean = dayOf(sale.cleanoutDate);
+    if ((ph === 'cleanout' || ph === 'payout') && due && due.day < t) return `The payout is ${plural(ago(due.day))} late`;
+    if (ph === 'cleanout' && isDay(clean) && clean < t) return 'The cleanout day has passed, but it isn’t marked finished';
+    if (c && c.state === 'review' && ago(signed) >= FEES_DAYS) return 'Nobody has entered the agreed fees yet';
+    if (ph === 'prep' && sale.type !== 'consignment' && !isDay(dayOf(sale.photoDate)) && ago(signed) >= PHOTO_DAYS) return 'There’s no photo day yet';
+    return '';
   }
 
   // ---------- fee check ----------
@@ -361,5 +363,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, ASKED, answerOf, answered, progress, hasCode, journey, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, ASKED, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
