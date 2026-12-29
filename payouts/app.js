@@ -45,7 +45,8 @@
   const save = (tab, rows) => api('/save', { tab, rows });
   function signOut(msg) { session = null; me = null; P = null; store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
   function loading(text) { app.innerHTML = nav() + `<div class="wrap"><p class="sub">${esc(text || 'Loading…')}</p></div>`; }
-  function fail(e) { app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div></div>`; }
+  function fail(e) { if (e.status === 401 && !session) return; // the sign-in form is already showing
+    app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div></div>`; }
 
   const TABS = [['', 'Home'], ['quotes', 'Quotes'], ['cards', 'Projects'], ['cleanout', 'Cleanout'], ['payout', 'Payout']];
   // Example walkthrough items never show in the live tool, only in the practice copy. The real lists turn them on.
