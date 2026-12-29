@@ -164,11 +164,13 @@
       e.preventDefault();
       const b = document.getElementById('ns-go'); b.disabled = true;
       try {
+        const day = document.getElementById('ns-photo').value, talk = day && bg.querySelector('input[name=ns-stage]:checked').value === 'estimate' && bg.querySelector('input[name=ns-type]:checked').value === 'estate';
         const r = await api('/create', { name: document.getElementById('ns-name').value.trim(), type: bg.querySelector('input[name=ns-type]:checked').value,
           clientName: document.getElementById('ns-client').value.trim(), clientEmail: document.getElementById('ns-email').value.trim(),
-          photoDate: document.getElementById('ns-photo').value, assettraxNo: document.getElementById('ns-at').value.trim(),
+          photoDate: talk ? '' : document.getElementById('ns-photo').value, assettraxNo: document.getElementById('ns-at').value.trim(),
           stage: bg.querySelector('input[name=ns-stage]:checked').value, address: document.getElementById('ns-name').value.trim(), clientPhone: document.getElementById('ns-phone').value.trim(),
           ...(document.getElementById('ns-clean').checked ? { cleanout: 'yes', cleanoutDate: document.getElementById('ns-cday').value } : {}) });
+        if (talk) await api('/answer', { auctionId: r.id, key: 'talkPhotos', note: day });
         bg.remove(); toast('Project started.'); location.hash = '#card/' + r.id;
       } catch (err) { b.disabled = false; toast(err.message, true); }
     });
@@ -285,17 +287,20 @@
         <div class="stat ${blocking ? 'bad' : ''}"><div class="label">Needs a decision</div><div class="v">${blocking}</div><div class="n">${blocking ? 'Resolve before close-out' : 'All clear'}</div></div>
       </section>
       <section class="panel"><h2>Needs a decision</h2>${flagsHtml()}</section>
+      <section class="panel"><h2>Removed items</h2>${removedHtml()}</section>
+      <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
       <section class="panel" id="fee-check">${feeCheckHtml()}</section>
       <section class="panel"><h2>Who gets paid</h2>${payeesHtml()}</section>
       ${S.selected ? `<section class="panel" id="closeout">${closeoutHtml(S.selected)}</section>` : ''}` : `<section class="stats">
         <div class="stat"><div class="label">Fees logged</div><div class="v">${money(r.feeTotal)}</div><div class="n">Deducted from the payout</div></div>
         ${pre ? '' : `<div class="stat"><div class="label">Current bids</div><div class="v">${money(r.soldTotal)}</div><div class="n">Not final until the auction closes</div></div>`}
-      </section>`}
+      </section>
       <section class="panel"><h2>Removed items</h2>${removedHtml()}</section>
-      <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
+      <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>`}
       ${closed ? `<section class="panel"><h2>Refunds on this sale</h2>${saleRefundsHtml()}</section>` : ''}
       ${pre ? '' : `<section class="panel"><h2>Lots</h2>${lotsHtml()}</section>`}
     </div>`;
+    land();
   }
 
   function linkHtml() {
@@ -650,7 +655,7 @@
     }).join('');
     const pending = S.result.flags.length;
     app.innerHTML = nav() + `<div class="wrap">
-      <div class="stmt-bar noprint"><a href="#sale/${esc(S.id)}" class="meta">← Back to the sale</a>
+      <div class="stmt-bar noprint"><a href="#sale/${esc(S.id)}" data-jump="closeout" class="meta">← Back to the sale</a>
         <div class="row"><a class="btn ${internal ? '' : 'primary'}" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}">Client copy</a>
         <a class="btn ${internal ? 'primary' : ''}" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}/internal">Internal view</a>
         <button class="btn primary" data-act="print">Print</button></div></div>
@@ -933,18 +938,86 @@
         ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
-      ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${visitHtml(true)}${profileHtml()}</section>` : ''}
+      ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${visitHtml(true)}${profileHtml()}</section>${estimateHtml()}` : ''}
       ${job ? stage('planning', planTitle(), visitHtml() + profileHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', `${walkHtml('walkphoto')}${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) + stage('pickup', 'Pickup day', lookupHtml(s) + walkHtml('walkpickup'), C.isDay(C.pickupDay(s)) && C.pickupDay(s) <= today()) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
       ${stage('card-fees', feesTitle(s, est || lost), `${cardFeesHtml(s, est)}
         ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div data-fees-box>${feesHtml()}</div></div>`}
         ${est || lost ? '' : `<div class="part" data-part="removed"><h3>Removed items</h3>${removedHtml()}</div>`}
-        ${lost ? '' : `<div class="part" data-part="deposit"><h3>Deposit</h3><div id="deposits">${depositHtml(s)}</div></div>`}`, est || lost || ['payout', 'paid'].includes(C.phaseOf(s)))}
+        ${lost ? '' : `<div class="part" data-part="deposit"><h3>Deposit</h3><div id="deposits">${depositHtml(s)}</div></div>`}${est && s.type !== 'consignment' ? '<div class="part row" style="align-items:center"><button class="btn primary" data-act="card-signed">Contract signed</button><span class="meta">Moves this to Projects, with everything carried over.</span></div>' : ''}`, est || lost || ['payout', 'paid'].includes(C.phaseOf(s)))}
     </div>`;
     const old = S.follow && S.follow.at && Date.now() - new Date(S.follow.at) > 300000;
     if (s.slackFile && s.stage !== 'paid' && (!S.follow || old)) followSlack();
     if (cardOpen.messages && !S.msgs) loadMessages();
+    if (document.getElementById('est-out')) loadEstimate();
+    land();
   }
+  function land() { if (!jump) return; const to = document.getElementById(jump); jump = ''; if (to) { if (to.tagName === 'DETAILS') to.open = true; to.scrollIntoView(); } }
+  let jump = ''; // where to land on the page that opens next, so nobody has to scroll back to where they were
+  app.addEventListener('click', e => { const j = e.target.closest('[data-jump]'); if (j) jump = j.dataset.jump; }, true);
+
+  // ---------- the estimate behind a quote ----------
+  const EST_KEYS = ['lots', 'bigPieces', 'vehicle', 'needsSort', 'wantsCleanout', 'haul', 'cleanHours', 'highEnd', 'propertyType'];
+  const estAsks = () => C.QUESTIONS.quote.filter(q => q[0] !== 'estimate');
+  function estimateHtml() {
+    const gap = q => { const a = ans(q[0]); return !a.answer && !String(a.note || '').trim() && !(q[0] === 'bigPieces' && highEnd().length) && !(['haul', 'cleanHours'].includes(q[0]) && !hasCleanout(S.data.Sales[0])); };
+    const ask = estAsks().filter(gap), have = estAsks().filter(q => !gap(q)), done = C.answerOf(S.data.Answers, 'estimate');
+    return `<section class="panel" id="estimate"><h2>Work out the quote</h2>${done.note ? `<p class="meta">${esc(done.note)}<br>${askStamp(done)}</p>` : ''}
+      ${ask.length ? `<p class="meta">${have.length ? 'Still missing from the site visit. Skip what you don’t know.' : 'A few questions, or fill in the site visit form and these fill themselves in.'}</p>${askList(ask)}` : ''}
+      <div id="est-out" aria-live="polite"></div>
+      ${have.length ? inner('est-have', 'Change what this is based on', askList(have)) : ''}</section>`;
+  }
+  let estTurn = 0;
+  async function loadEstimate() {
+    const at = S, turn = ++estTurn, box = () => S === at && turn === estTurn && document.getElementById('est-out'); if (!box()) return;
+    if (!at.est) box().innerHTML = '<p class="meta">Working it out…</p>';
+    try { const e = await api('/estimate/' + at.id); if (box()) { at.est = e; at.pick = 0; drawEstimate(); } } catch (err) { if (box()) box().innerHTML = `<div class="badbox">${esc(err.message)}</div>`; }
+  }
+  const whole = n => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
+  const sameFee = x => S.data.Fees.find(f => x.kind === 'sort' ? f.kind === 'sort' : x.key === 'cleanout' ? C.isCleanoutFee(f) : f.kind === 'other' && String(f.label).trim().toLowerCase() === x.label.toLowerCase());
+  function drawEstimate() {
+    const box = document.getElementById('est-out'), e = S.est; if (!box || !e) return;
+    if (e.state === 'off') { box.innerHTML = '<div class="warnbox">The past sales behind the estimate aren’t loaded yet, so it can’t suggest a price. You can still type the quote in below.</div>'; const hand = document.querySelector('[data-fold=by-hand]'); if (hand) hand.open = true; return; }
+    if (e.state === 'lots') { box.innerHTML = '<p class="empty">Add about how many lots, and a suggested quote shows up here.</p>'; return; }
+    const o = e.offers[S.pick] || e.offers[0], min = Number(o.min) || 0, had = Number(S.data.Sales[0].minFee) || 0, used = !!C.answerOf(S.data.Answers, 'estimate').note;
+    const extra = S.data.Fees.filter(f => f.agreed === 'yes' && ['other', 'sort'].includes(f.kind) && !o.fees.some(x => sameFee(x) === f));
+    const line = (id, on, name, why, amount, more) => `<li><label class="tick"><input type="checkbox" data-est-fee="${esc(id)}" ${on ? 'checked' : ''}> <span><b>${esc(name)}</b><span class="meta">${esc(why)}</span></span></label><span class="est-amt">${more || '$'}<input type="text" inputmode="numeric" data-est-amt="${esc(id)}" aria-label="${esc(name)} ${more ? 'days' : 'amount'}" value="${esc(amount)}"></span></li>`;
+    box.innerHTML = `<div class="verdict">${esc(e.verdict)}</div>
+      <div class="three">${['Slow sale', 'Expected', 'Strong sale'].map((t, i) => `<div class="${i === 1 ? 'mid' : ''}"><span class="label">${t}</span><b>${whole(o.hammer[i])}</b><span class="meta">Client ${o.client[i] < 0 ? 'owes' : 'gets'} ${whole(Math.abs(o.client[i]))}<br>${o.covers[i] ? 'Covers our costs' : 'Doesn’t cover our costs'}</span></div>`).join('')}</div>
+      <p class="meta">What the auction could bring in total, from about ${o.lots[1]} lots. Past guesses were often off by about a third, so use this to set the price, not to decide on its own.</p>
+      ${[...e.warnings].map(w => `<div class="warnbox" style="margin-bottom:8px">${esc(w)}</div>`).join('')}
+      ${e.assumed.length ? `<p class="meta">${e.assumed.map(x => esc(x) + '.').join(' ')}</p>` : ''}
+      ${e.offers.length > 1 ? `<div class="taps" role="group" aria-label="Which offer">${e.offers.map((x, i) => `<button type="button" data-est-offer="${i}" aria-pressed="${i === S.pick}">${esc(x.name)}</button>`).join('')}</div>` : ''}
+      <h3>Fees to put on the quote</h3><p class="meta">50% of the first $10,000 and 35% above it, plus what’s ticked here. Change or untick anything first.</p>
+      <ul class="items est-fees">${o.fees.map(x => { const f = sameFee(x), sort = x.kind === 'sort', now = f && Number(sort ? f.qty : f.amount), v = sort ? x.qty : x.amount;
+          return line(x.key, !used || !!f, x.label, now && now !== v ? `On the quote now. We’d suggest ${sort ? `${v} day${v === 1 ? '' : 's'}` : whole(v)}` : used && !f ? `${x.why}. Not on the quote` : x.why, now || v, sort ? 'Days ' : ''); }).join('')}
+        ${min || had ? line('min', !used || !!had, 'Minimum service fee', had && had !== min ? `On the quote now. ${min ? `We’d suggest ${whole(min)}` : 'Not usual with a cleanout'}` : 'Only charged if commission and sorting come to less', had || min) : ''}
+        ${extra.map(f => line('id:' + f.id, true, f.label || 'Sorting fee', 'Already on the quote. Untick to take it off', f.kind === 'sort' ? f.qty : f.amount, f.kind === 'sort' ? 'Days ' : '')).join('')}</ul>
+      <button class="btn primary" data-act="est-use" style="min-height:48px">Put these on the quote</button>
+      ${inner('est-like', `Similar past auctions, out of ${e.basis}`, `<ul class="items">${e.similar.map(p => `<li><span>${esc(p.town)}, ${esc(p.month)}<span class="meta" style="display:block">${esc(p.lots)} lots${p.notes ? '. ' + esc(p.notes) : ''}</span></span><b>${whole(p.hammer)}</b></li>`).join('')}</ul>`)}`;
+  }
+  async function useEstimate(btn) {
+    const e = S.est, o = e.offers[S.pick] || e.offers[0], at = S, val = id => Number(String(document.querySelector(`[data-est-amt="${CSS.escape(id)}"]`).value).replace(/[$,\s]/g, '')), on = id => document.querySelector(`[data-est-fee="${CSS.escape(id)}"]`).checked;
+    const ids = [...document.querySelectorAll('[data-est-fee]')].map(x => x.dataset.estFee), bad = ids.find(id => on(id) && !(val(id) > 0));
+    if (bad) { document.querySelector(`[data-est-amt="${CSS.escape(bad)}"]`).focus(); return toast('Enter an amount, or untick that fee.', true); }
+    const rows = [], gone = [], fresh = { status: 'open', waiveReason: '', decidedBy: '', decidedAt: '' };
+    o.fees.forEach((x, i) => { const old = sameFee(x), key = x.kind === 'sort' ? 'qty' : 'amount'; if (on(x.key)) rows.push({ ...(old ? { id: old.id } : { id: `${at.id}-${Date.now().toString(36)}e${i}`, payeeKey: 'CLIENT', kind: x.kind, label: x.label, addedBy: me.name, addedAt: nowIso() }), auctionId: at.id, agreed: 'yes', [key]: String(val(x.key)), ...(old && Number(old[key]) === val(x.key) ? {} : fresh) }); else if (old) gone.push(old.id); });
+    ids.filter(id => id.startsWith('id:')).forEach(id => { const f = at.data.Fees.find(x => x.id === id.slice(3)), key = f.kind === 'sort' ? 'qty' : 'amount'; if (!on(id)) gone.push(f.id); else if (Number(f[key]) !== val(id)) rows.push({ id: f.id, auctionId: at.id, [key]: String(val(id)), ...fresh }); });
+    const min = ids.includes('min') ? (on('min') ? String(val('min')) : '') : '';
+    btn.disabled = true; btn.textContent = 'Saving…';
+    try {
+      if (rows.length) await save('Fees', rows);
+      rows.forEach(r => { const old = at.data.Fees.find(x => x.id === r.id); old ? Object.assign(old, r) : at.data.Fees.push(r); });
+      for (const id of gone) { await api('/remove', { tab: 'Fees', row: { id } }); at.data.Fees = at.data.Fees.filter(x => x.id !== id); }
+      await save('Sales', [{ auctionId: at.id, minFee: min }]); at.data.Sales[0].minFee = min;
+      saveAnswer('estimate', { note: `Estimated ${whole(o.hammer[0])} to ${whole(o.hammer[2])}, expected ${whole(o.hammer[1])}, from about ${o.lots[1]} lots.` });
+      if (S === at) { cardOpen['card-fees'] = true; jump = 'card-fees'; toast('On the quote.'); rerender(); }
+    } catch (err) { btn.disabled = false; btn.textContent = 'Put these on the quote'; toast(err.message, true); }
+  }
+  app.addEventListener('click', e => {
+    const pick = e.target.closest('[data-est-offer]'), go = e.target.closest('[data-act=est-use]');
+    if (pick) { S.pick = Number(pick.dataset.estOffer); drawEstimate(); } else if (go) useEstimate(go);
+  });
   // One bar for the whole job. It turns red, and says why, when something is holding the project up.
   function progressHtml(s) {
     if (s.stage === 'lost') return '';
@@ -956,14 +1029,23 @@
   const stage = (k, title, body, open) => `<details class="panel fold" id="${k}" data-fold="${k}" ${(cardOpen[k] === undefined ? open : cardOpen[k]) ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
   const askStamp = a => a.addedAt ? `${esc(a.addedBy)}, ${stampAt(a.addedAt)}` : '';
   // Saves each answer as soon as you leave the box, so nothing is lost on a phone in someone's driveway.
+  // The cleanout and the lot count are also project details, so those win over an older answer.
+  function ans(k) {
+    const a = C.answerOf(S.data.Answers, k), s = S.data.Sales[0];
+    if (k === 'wantsCleanout') return { ...a, answer: hasCleanout(s) ? 'yes' : a.answer === 'no' ? 'no' : '' };
+    if (k === 'lots') return { ...a, note: s.stage === 'estimate' && s.estLots ? String(s.estLots) : a.note || String(s.estLots || '') };
+    return a;
+  }
   function askOne([k, q, hint, kind], label) {
-    const a = C.answerOf(S.data.Answers, k), name = label || q, stamp = `<div class="meta" data-ask-stamp>${askStamp(a)}</div>`;
+    const a = ans(k), name = label || q, stamp = `<div class="meta" data-ask-stamp>${askStamp(a)}</div>`;
     if (hint === 'date') return `<div class="ask" data-ask="${k}"><b id="lab-${k}">${name}</b><div class="row" style="align-items:center"><input type="date" aria-labelledby="lab-${k}" value="${esc(a.note)}">${k === 'visitDate' ? '<button type="button" class="btn small" data-today>Today</button>' : ''}</div>${stamp}</div>`;
+    if (hint === 'number' || hint === 'money') return `<div class="ask" data-ask="${k}" ${k === 'haul' || k === 'cleanHours' ? 'data-clean' : ''} ${(k === 'haul' || k === 'cleanHours') && !hasCleanout(S.data.Sales[0]) ? 'hidden' : ''}><b id="lab-${k}">${name}</b><div class="row" style="align-items:center">${hint === 'money' ? '$' : ''}<input type="text" inputmode="numeric" data-number aria-labelledby="lab-${k}" value="${esc(a.note)}" style="width:140px"></div>${stamp}</div>`;
     if (Array.isArray(kind)) return `<div class="ask" data-ask="${k}" role="group" aria-label="${name}"><b>${name}</b>${tapsHtml(kind, a)}${hint ? `<textarea rows="2" data-when="no" aria-label="${name} ${hint}" placeholder="${hint}" ${a.answer === 'no' || a.note ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}${stamp}</div>`;
     return `<div class="ask" data-ask="${k}">${kind ? `<fieldset><legend>${name}</legend><div class="yn">${['yes', 'no'].map(v => `<label><input type="radio" name="ask-${k}" value="${v}" ${a.answer === v ? 'checked' : ''}><span>${v === 'yes' ? 'Yes' : 'No'}</span></label>`).join('')}</div></fieldset>` : `<b id="lab-${k}">${name}</b>`}
         <textarea rows="2" ${kind ? `aria-label="${name} Details"` : `aria-labelledby="lab-${k}"`} placeholder="${hint}" ${kind && a.answer !== 'yes' && !a.note ? 'hidden' : ''}>${esc(a.note)}</textarea>${stamp}</div>`;
   }
   const tapsHtml = (list, a) => `<div class="taps">${list.map(([v, label]) => `<button type="button" data-pick="${v}" aria-pressed="${a.answer === v}">${label}</button>`).join('')}</div>`;
+  const askList = (list, label) => `<div class="asks">${list.map(q => askOne(q, label)).join('')}</div>`;
   const askHtml = group => `<div class="asks">${C.QUESTIONS[group].map(q => askOne(q)).join('')}</div>`;
   const strategy = () => { const t = C.QUESTIONS.profile[0][3].find(x => x[0] === C.answerOf(S.data.Answers, 'propertyType').answer); return t && t[2] ? `<b>Strategy:</b> ${t[2]}` : ''; };
   const profileHtml = () => `<div class="picks">${C.QUESTIONS.profile.map(([k, q, , list]) => { const a = C.answerOf(S.data.Answers, k);
@@ -974,8 +1056,9 @@
     return `<div class="row" style="align-items:end"><label class="field" for="cl-day">Cleanout day<input type="date" id="cl-day" value="${esc(cleanoutDay(s))}"></label>
         <span class="meta">${fee.length ? `Fee: ${fee.map(f => f.status === 'waived' ? 'waived' : money(f.amount)).join(', ')}.` : 'No cleanout fee entered yet. Add it under “Contract and fees” below.'}</span></div>
       ${askHtml('cleanout')}
+      ${s.stage === 'paid' ? '' : `<form id="extra-form" class="row" style="margin-top:12px"><label class="field" for="cl-extra">Extra cost to charge the client ($)<input type="number" id="cl-extra" min="0.01" step="0.01" required style="width:140px"></label><label class="field" for="cl-what" style="flex:1;min-width:160px">What for<input type="text" id="cl-what" placeholder="e.g. Second truck"></label><button class="btn" type="submit">Add to fees</button></form>`}
       <div class="row" style="margin-top:12px;align-items:center">${s.cleanoutDoneAt ? `<span class="chip ok">Finished</span><span class="meta">Marked by ${esc(s.cleanoutDoneBy)}, ${stampAt(s.cleanoutDoneAt)}</span>${s.stage === 'paid' ? '' : '<button class="btn small link" data-act="cleanout-undo">Not finished after all</button>'}`
-        : `<button class="btn ${over ? 'primary' : ''}" data-act="cleanout-done">Cleanout finished</button><span class="meta">${over ? 'Moves this project to payout. Add any extra cleanout costs as fees first.' : 'After the auction closes, the project waits here until this is marked.'}</span>`}
+        : `<button class="btn ${over ? 'primary' : ''}" data-act="cleanout-done">Cleanout finished</button><span class="meta">${over ? 'Moves this project to payout.' : 'After the auction closes, the project waits here until this is marked.'}</span>`}
         ${s.cleanoutDoneAt ? '' : '<button class="btn small link" data-act="remove-cleanout">No cleanout after all</button>'}</div>`;
   }
   // Closed until payout, so the line itself says when something in there is waiting.
@@ -1000,10 +1083,12 @@
   }
   function sendSoon(ms) { clearTimeout(sendTimer); sendTimer = setTimeout(sendAnswers, ms); }
   function saveAnswer(k, change, wait) {
-    const old = C.answerOf(S.data.Answers, k), next = { answer: old.answer || '', note: old.note || '', ...change }, id = S.id + '|' + k;
+    const old = ans(k), next = { answer: old.answer || '', note: old.note || '', ...change }, id = S.id + '|' + k;
     if (next.answer === (old.answer || '') && next.note.trim() === (old.note || '').trim()) { if (pending[id] && !wait) sendSoon(0); return; }
     pending[id] = { auctionId: S.id, key: k, ...next, by: me.name, was: (pending[id] || {}).was || old };
     putAnswer(S.id, k, { ...old, key: k, ...next }); keepPending(); saveLine();
+    if (k === 'wantsCleanout') { S.data.Sales[0].cleanout = next.answer === 'yes' ? 'yes' : ''; document.querySelectorAll('[data-clean]').forEach(x => { x.hidden = next.answer !== 'yes'; }); }
+    if (k === 'lots' && S.data.Sales[0].stage === 'estimate') S.data.Sales[0].estLots = next.note.replace(/[^\d]/g, '');
     if (!wait) stampBox(S.id, k, 'Saving…');
     sendSoon(wait || 0);
   }
@@ -1012,8 +1097,10 @@
     const id = mine[0].auctionId, batch = mine.filter(p => p.auctionId === id).slice(0, 100), slot = p => id + '|' + p.key, still = p => pending[slot(p)] === p;
     sending = true;
     try {
-      const { saved, refused } = await api('/answer', { auctionId: id, answers: batch.map(({ key, answer, note }) => ({ key, answer, note })) });
+      const { saved, refused, sale } = await api('/answer', { auctionId: id, answers: batch.map(({ key, answer, note }) => ({ key, answer, note })) });
       sendTrouble = false;
+      if (sale && S && S.id === id && !batch.some(p => !still(p) && ['lots', 'wantsCleanout'].includes(p.key))) Object.assign(S.data.Sales[0], sale);
+      if (S && S.id === id && saved.some(r => EST_KEYS.includes(r.key))) loadEstimate();
       batch.forEach(p => {
         const row = saved.find(r => r.key === p.key), no = refused.find(r => r.key === p.key);
         if (row && still(p)) { delete pending[slot(p)]; putAnswer(id, p.key, row); stampBox(id, p.key, `Saved. ${row.addedBy}, ${stampAt(row.addedAt)}`); }
@@ -1033,7 +1120,7 @@
   document.addEventListener('visibilitychange', () => { if (myPending().length) sendSoon(0); });
   app.addEventListener('input', e => {
     const box = e.target.closest('[data-ask]');
-    if (box && (e.target.matches('textarea') || e.target.matches('[data-room-name]'))) saveAnswer(box.dataset.ask, { note: e.target.value }, 1500);
+    if (box && (e.target.matches('textarea') || e.target.matches('[data-room-name],[data-number]'))) saveAnswer(box.dataset.ask, { note: e.target.value }, 1500);
   });
 
   // ---------- filled in on site: the site visit form and the end-of-day walkthroughs ----------
@@ -1048,10 +1135,11 @@
     const part = (title, body, sub) => `<section class="panel"><h2>${title}</h2>${sub ? `<p class="meta">${sub}</p>` : ''}${body}</section>`, asks = list => `<div class="asks">${list.join('')}</div>`;
     const room = ([k, t, hint, list]) => { const a = C.answerOf(A, k); return `<div class="room" data-ask="${k}" role="group" aria-label="${t}">${hint ? `<input type="text" data-room-name aria-label="${hint}" placeholder="${hint}" value="${esc(a.note)}">` : `<b>${t}</b>`}${tapsHtml(list, a)}</div>`; };
     const visit = () => part('The property', `${asks([askOne(find('visitDate'))])}${profileHtml()}`)
-      + part('Value', asks([askOne(find('valueLevel')), `<div class="ask" data-ask="highEnd"><b id="lab-highEnd">High-end items</b><span class="meta">Name each one, so we know if it’s removed later.</span><ul class="items">${itemsHtml()}</ul>
-          <div class="row"><input type="text" id="item-new" aria-labelledby="lab-highEnd" placeholder="${find('highEnd')[2]}" maxlength="200"><button type="button" class="btn" data-item-add>Add</button></div><div class="meta" data-ask-stamp>${askStamp(C.answerOf(A, 'highEnd'))}</div></div>`]))
-      + part('Rooms', `<div class="rooms">${Q.rooms.map(room).join('')}</div>`, 'How much is in each one. Skip any the home doesn’t have.')
-      + part('Getting in and working there', asks([askOne(find('condition')), askOne(find('lighting'), 'Lighting concerns'), askOne(find('driveway'), 'Any driveway access or pickup problems?')]))
+      + part('Value', asks([askOne(find('valueLevel')), askOne(find('bigPieces')), `<div class="ask" data-ask="highEnd"><b id="lab-highEnd">High-end items</b><span class="meta">Name each one, so we know if it’s removed later.</span><ul class="items">${itemsHtml()}</ul>
+          <div class="row"><input type="text" id="item-new" aria-labelledby="lab-highEnd" placeholder="${find('highEnd')[2]}" maxlength="200"><button type="button" class="btn" data-item-add>Add</button></div><div class="meta" data-ask-stamp>${askStamp(C.answerOf(A, 'highEnd'))}</div></div>`, askOne(find('vehicle'))]))
+      + part('Rooms', `<div class="rooms">${Q.rooms.map(room).join('')}</div>${asks([askOne(find('lots'))])}`, 'How much is in each one. Skip any the home doesn’t have.')
+      + part('Getting in and working there', asks([askOne(find('needsSort')), askOne(find('condition')), askOne(find('lighting'), 'Lighting concerns'), askOne(find('driveway'), 'Any driveway access or pickup problems?')]))
+      + part('Cleanout', `${asks([askOne(find('wantsCleanout'))])}<div data-clean ${hasCleanout(s) ? '' : 'hidden'}>${asks([askOne(find('cleanoutScope'))])}</div>${asks([askOne(find('haul')), askOne(find('cleanHours'))])}`)
       + part('Team and time', asks([askOne(find('crew')), askOne(find('siteDays'))]))
       + part('Dates discussed', `<div class="pair">${askOne(find('talkPhotos'))}${askOne(find('talkPickup'))}</div>`, 'Just what you talked about. The real dates still come from Slack.')
       + part('Additional comments', asks([askOne(find('visitNotes'), 'Comments')]));
@@ -1059,7 +1147,7 @@
     const walk = () => `${w.example ? '<div class="warnbox"><b>Example list.</b> These items are placeholders until the real checklist goes in.</div>' : ''}${highEnd().length ? `<section class="panel"><h2>High-end items from the site visit</h2><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
       <section class="panel">${askHtml(kind)}</section><div class="panel" id="walk-end" role="status"></div>`;
     app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="#card/${esc(S.id)}" class="meta">← Back to the project</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
-      <div class="save-state" id="save-state" role="status"></div>${w ? walk() : visit()}<div class="row"><a class="btn primary" href="#card/${esc(S.id)}">Done for now</a></div></div>`;
+      <div class="save-state" id="save-state" role="status"></div>${w ? walk() : visit()}<div class="row">${w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
     saveLine(); walkLine();
     const y = String(store.get('bna_form_at') || '').split('|'); if (y[0] === location.hash) window.scrollTo(0, Number(y[1]) || 0);
   }
@@ -1075,7 +1163,7 @@
   function visitHtml(quote) {
     const A = S.data.Answers, at = k => C.answerOf(A, k), says = k => { const q = C.ASKED[k], a = at(k); return Array.isArray(q[3]) ? (q[3].find(x => x[0] === a.answer) || [])[1] : q[2] === 'date' && C.isDay(a.note) ? weekday(a.note) : a.note; };
     const rooms = ['full', 'partial', 'limited'].map(v => { const r = C.QUESTIONS.rooms.filter(q => at(q[0]).answer === v).map(q => at(q[0]).note || q[1]); return r.length ? `${v[0].toUpperCase() + v.slice(1)}: ${r.join(', ')}` : ''; }).filter(Boolean).join('. ');
-    const lines = [['Visited', says('visitDate')], ['Overall value', says('valueLevel')], ['High-end items', highEnd().join('; ')], ['Rooms', rooms], ['Condition', says('condition')], ['Team for photo day', says('crew')], ['Days on site', says('siteDays')], ['Dates discussed', [says('talkPhotos') && 'photos ' + says('talkPhotos'), says('talkPickup') && 'pickup ' + says('talkPickup')].filter(Boolean).join(', ')], ['Comments', says('visitNotes')]].filter(x => x[1]);
+    const lines = [['Visited', says('visitDate')], ['Overall value', says('valueLevel')], ['High-end items', highEnd().join('; ')], ['Rooms', rooms], ['Lots', ans('lots').note && 'About ' + ans('lots').note], ['Pieces over $200', says('bigPieces')], ['Car or boat', at('vehicle').answer === 'yes' ? at('vehicle').note || 'Yes' : ''], ['Sorting', at('needsSort').answer === 'yes' ? 'Needed. ' + (at('needsSort').note || '') : at('needsSort').answer === 'no' ? 'Not needed' : ''], ['Cleanout', ans('wantsCleanout').answer === 'yes' ? ['Yes', at('wantsCleanout').note, at('haul').note && '$' + at('haul').note.replace(/^\$/, '') + ' hauling', at('cleanHours').note && at('cleanHours').note + ' crew hours'].filter(Boolean).join(', ') : ''], ['Condition', says('condition')], ['Team for photo day', says('crew')], ['Days on site', says('siteDays')], ['Dates discussed', [says('talkPhotos') && 'photos ' + says('talkPhotos'), says('talkPickup') && 'pickup ' + says('talkPickup')].filter(Boolean).join(', ')], ['Comments', says('visitNotes')]].filter(x => x[1]);
     return `<div class="on-site"><div><b>Site visit</b>${lines.length ? `<dl class="facts">${lines.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : `<div class="meta">${quote ? 'Fill this in while you’re there. It carries over once the contract is signed.' : 'No site visit form for this one yet.'}</div>`}</div><a class="btn ${quote && !lines.length ? 'primary' : ''}" href="#visit/${esc(S.id)}">${lines.length ? 'Open the form' : 'Fill in the form'}</a></div>`;
   }
   // ---------- pickup day search: view only, straight from BidPath, and nothing is kept on the device ----------
@@ -1166,7 +1254,7 @@
     if (more) { more.hidden = !yes && !(more.value || ''); }
     saveAnswer(k, { answer: e.target.value });
   });
-  app.addEventListener('click', e => {
+  app.addEventListener('click', async e => {
     if (e.target.closest('[data-item-add]')) { addItem(); return document.getElementById('item-new').focus(); }
     const off = e.target.closest('[data-item-off]'); if (off) return saveItems(highEnd().filter((x, i) => i !== Number(off.dataset.itemOff)));
     if (e.target.closest('[data-today]')) { const d = e.target.parentElement.querySelector('input'); d.value = today(); return saveAnswer('visitDate', { note: d.value }); }
@@ -1183,7 +1271,12 @@
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'cleanout-done') return saveSale({ cleanoutDoneBy: me.name, cleanoutDoneAt: nowIso() }, C.phaseOf(S.data.Sales[0]) === 'cleanout' ? 'Cleanout finished. This project is in payout now.' : 'Cleanout marked finished.');
+    if (act === 'cleanout-done') {
+      const on = C.phaseOf(S.data.Sales[0]) === 'cleanout' && location.hash.startsWith('#card'), id = S.id, el = document.getElementById('cl-extra');
+      if (el && el.value) { toast('Add the extra cost first, or clear that box.', true); return el.focus(); }
+      const saved = await saveSale({ cleanoutDoneBy: me.name, cleanoutDoneAt: nowIso() }, on ? 'Cleanout finished. This project is in payout now.' : 'Cleanout marked finished.');
+      if (saved && on) location.hash = '#sale/' + id; return;
+    }
     if (act === 'cleanout-undo') return saveSale({ cleanoutDoneBy: '', cleanoutDoneAt: '' }, 'Marked as not finished.');
   });
   function contractHtml(s) {
@@ -1230,7 +1323,8 @@
           ${C.ccList(S.data.Contacts).length ? '<button class="btn small link" style="padding-left:0" data-act="copy-emails">Copy all emails</button>' : ''}</div>
         <div class="dates">${show.map(k => { const d = cardDate(s, k), n = next && next[0] === k;
           const end = k === 'photoDate' && C.isDay(C.dayOf(s.photoEnd)) && C.dayOf(s.photoEnd) !== d ? ' to ' + weekday(C.dayOf(s.photoEnd)) : '';
-          return `<div class="${n ? 'next' : ''}"><span class="label">${C.DATES[k]}</span><b>${C.isDay(d) ? weekday(d) + end : '<span class="meta">Not set</span>'}</b>${n ? '<span class="meta">Next up</span>' : ''}${k === 'pickupDate' && d && !C.dayOf(s.pickupDate) ? '<span class="meta"> Usual day</span>' : ''}</div>`; }).join('')}</div></div>
+          const said = { photoDate: 'talkPhotos', pickupDate: 'talkPickup' }[k], talk = !C.isDay(d) && said ? C.answerOf(S.data.Answers, said).note : '';
+          return `<div class="${n ? 'next' : ''}"><span class="label">${C.DATES[k]}</span><b>${C.isDay(d) ? weekday(d) + end : C.isDay(talk) ? `${weekday(talk)}</b><span class="meta">Discussed, not set</span><b>` : '<span class="meta">Not set</span>'}</b>${n ? '<span class="meta">Next up</span>' : ''}${k === 'pickupDate' && d && !C.dayOf(s.pickupDate) ? '<span class="meta"> Usual day</span>' : ''}</div>`; }).join('')}</div></div>
         ${slackDay && realDay && slackDay !== realDay ? `<div class="warnbox" style="margin-top:12px">BidPath says this auction closes ${weekday(realDay)}, but this page has ${weekday(slackDay)}. The date shown is BidPath’s, so check which is right.</div>` : ''}
         ${s.type !== 'consignment' && s.estLots ? `<p class="meta" style="margin:10px 0 0">About ${esc(s.estLots)} stickers estimated.</p>` : ''}
         ${slackHtml(s)}`;
@@ -1356,13 +1450,14 @@
   // Agreed fees and fees added since, side by side. Used on the scorecard and in the payout fee check.
   function feeSplitHtml() {
     const lines = C.feeLines(S.result), agreed = lines.filter(f => (f.row || {}).agreed === 'yes'), added = lines.filter(f => (f.row || {}).agreed !== 'yes');
-    const cons = S.data.Sales[0].type === 'consignment';
+    const cons = S.data.Sales[0].type === 'consignment', quote = ['estimate', 'lost'].includes(S.data.Sales[0].stage), min = Number(S.data.Sales[0].minFee);
     const li = f => {
       const rows = f.kind === 'removal' ? S.data.Fees.filter(x => (f.ids || []).includes(x.id)) : [f.row || {}];
       const who = f.auto ? 'Added automatically' : [...new Set(rows.map(x => `${x.addedBy}, ${stampAt(x.addedAt)}`))].map(esc).join('; ');
       return `<div class="fee-line"><div><b>${esc(f.label)}</b>${cons ? ` <span class="meta">${esc(f.payee.name)}</span>` : ''}${f.detail ? `<div class="meta">${esc(f.detail)}</div>` : ''}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}${f.status === 'waived' ? `<div class="meta">Waived by ${esc(f.row.decidedBy)}: ${esc(f.waiveReason)}</div>` : ''}<div class="meta">${who}</div></div>
-        <div class="r"><b>${f.status === 'waived' ? `<s>${money(f.waivedAmount)}</s>` : money(f.amount)}</b><div>${f.auto || !(f.amount || f.waivedAmount) ? '' : `<span class="chip ${f.status === 'open' ? 'warn' : f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'open' ? 'Not charged yet' : f.status === 'charged' ? 'Charged' : 'Waived'}</span>`}</div></div></div>`;
+        <div class="r"><b>${f.status === 'waived' ? `<s>${money(f.waivedAmount)}</s>` : money(f.amount)}</b><div>${quote || f.auto || !(f.amount || f.waivedAmount) ? '' : `<span class="chip ${f.status === 'open' ? 'warn' : f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'open' ? 'Not charged yet' : f.status === 'charged' ? 'Charged' : 'Waived'}</span>`}</div></div></div>`;
     };
+    if (quote && !cons) return `<div>${[...agreed, ...added].map(li).join('') || (min ? '' : '<p class="empty">No fees on the quote yet.</p>')}${min ? `<div class="fee-line"><div><b>Minimum service fee</b><div class="meta">Only charged if commission and sorting come to less</div></div><div class="r"><b>${money(min)}</b></div></div>` : ''}</div>`;
     return `<div class="two"><div><h3>Agreed in the contract</h3>${agreed.map(li).join('') || `<p class="empty">${S.data.Sales[0].feesConfirmedAt ? 'No fees were agreed.' : 'Nothing entered yet.'}</p>`}</div>
       <div><h3>Added along the way</h3>${added.map(li).join('') || '<p class="empty">Nothing added.</p>'}</div></div>`;
   }
@@ -1372,13 +1467,13 @@
     if (s.type === 'consignment') return feeSplitHtml();
     const c = agreedClean(), so = agreedSort(), done = !!s.feesConfirmedAt && !cardOpen.agreed;
     const form = done ? `<p class="meta" style="margin:0 0 10px">Agreed fees entered by <b>${esc(s.feesConfirmedBy)}</b>, ${stampAt(s.feesConfirmedAt)}.${Number(s.minFee) ? ` The contract has a ${money(s.minFee)} minimum service fee.` : ''} <button class="btn small link" data-act="edit-agreed">Change</button></p>`
-      : `<form id="agreed-form" class="agreed"><h3>${est ? 'What did we quote?' : 'What did the client agree to?'}</h3><p class="meta" style="margin:0 0 8px">${est ? 'These carry over if the client signs.' : 'Enter these from the signed contract. Leave a box empty if it doesn’t apply.'}</p>
+      : `<form id="agreed-form" class="agreed"><h3>${est ? 'What did we quote?' : 'What did the client agree to?'}</h3><p class="meta" style="margin:0 0 8px">${est ? 'These carry over if the client signs. Anything else can be added after that.' : 'Enter these from the signed contract. Leave a box empty if it doesn’t apply.'}</p>
         <div class="row"><label class="field" for="ag-clean">Cleanout ($)<input type="number" id="ag-clean" min="0" step="0.01" placeholder="None" value="${esc(c ? c.amount : '')}" style="width:130px"></label>
         <label class="field" for="ag-sort">Sort days ($800 each)<input type="number" id="ag-sort" min="0" step="1" placeholder="None" value="${esc(so ? so.qty : '')}" style="width:150px"></label>
         <label class="field" for="ag-min">Minimum service fee ($)<input type="number" id="ag-min" min="0" step="0.01" placeholder="None" value="${esc(s.minFee)}" style="width:160px"></label>
         <button class="btn primary" type="submit">${est ? 'Save the quote' : 'These match the contract'}</button></div>
-        <p class="meta" style="margin:8px 0 0">For anything else in the contract, use “Add, charge or waive a fee” below and tick “Agreed in the contract.”</p></form>`;
-    return form + feeSplitHtml();
+        ${est ? '' : '<p class="meta" style="margin:8px 0 0">For anything else in the contract, use “Add, charge or waive a fee” below and tick “Agreed in the contract.”</p>'}</form>`;
+    return est ? feeSplitHtml() + inner('by-hand', 'Type the quote in by hand', form) : form + feeSplitHtml();
   }
   const EDIT = [['name', 'Project name', 'text'], ['clientName', 'Client name', 'text'], ['clientPhone', 'Client phone', 'tel'], ['clientEmail', 'Client email', 'email'], ['address', 'Address', 'text'], ['manager', 'Project manager', 'text'],
     ['photoDate', 'Photo day', 'date'], ['photoEnd', 'Last photo day, if more than one', 'date'], ['previewDue', 'Catalog due to client', 'date'],
@@ -1387,7 +1482,7 @@
   function detailsHtml(s) {
     const slack = (S.follow || {}).from || [];
     return `<form id="card-details" style="display:grid;gap:12px">${slack.length ? '<p class="meta" style="margin:0">Grayed-out boxes come from the Auction tab in Slack. Change them there and they update here.</p>' : ''}
-      <div class="grid">${EDIT.filter(([k]) => k !== 'cleanoutDate' || hasCleanout(s)).map(f => editInput(f, s[f[0]], slack.includes(f[0]))).join('')}</div>
+      <div class="grid">${EDIT.filter(([k]) => (k !== 'cleanoutDate' || hasCleanout(s)) && !(s.stage === 'estimate' && s.type !== 'consignment' && ['photoDate', 'photoEnd', 'previewDue', 'closePlan', 'pickupDate', 'contractDate', 'estLots'].includes(k) && !s[k]) && !(k === 'estLots' && s.stage === 'estimate')).map(f => editInput(f, s[f[0]], slack.includes(f[0]))).join('')}</div>
       <div class="row"><button class="btn primary" type="submit">Save details</button>${hasCleanout(s) ? '' : '<button class="btn" type="button" data-act="add-cleanout">Add a cleanout</button>'}</div></form>`;
   }
 
@@ -1499,6 +1594,7 @@
     if (act === 'card-slack') return slackModal(false);
     if (act === 'slack-again') { followSlack(); document.getElementById('glance').innerHTML = glanceHtml(S.data.Sales[0]); return; }
     const st = t.closest('[data-slack-start]'); if (st) return slackModal(true, st.dataset.slackStart);
+    if (act === 'card-signed') { cardOpen['card-fees'] = true; jump = 'card-fees'; }
     if (act === 'card-signed') return saveSale({ stage: 'prep', contractDate: today() }, 'Moved to active. Check the agreed fees next.');
     if (act === 'quote-delete') {
       const b = t.closest('button'); if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; return; }
@@ -1526,6 +1622,7 @@
     }
     if (act === 'card-reopen') return saveSale({ stage: 'estimate' }, 'Quote is back.');
     if (act === 'edit-agreed') { cardOpen.agreed = true; return rerender(); }
+    if (act === 'fees-checked') { const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED'); if (due.length === 1) { S.selected = due[0].key; jump = 'closeout'; } }
     if (act === 'fees-checked') return saveSale({ feesCheckedBy: me.name, feesCheckedAt: nowIso(), feesCheckedStamp: C.feeStamp(S.result) }, 'Fee check recorded.');
     if (act === 'note-cancel') { editingNote = null; return rerender(); }
     if (act === 'sort-cancel') { sorting = null; return rerender(); }
@@ -1590,6 +1687,11 @@
       if (row.name === '') return toast('The project needs a name.', true);
       if (!Object.keys(row).length) return toast('Nothing changed.');
       cardOpen.details = false; await saveSale(row);
+    } else if (f.id === 'extra-form') {
+      e.preventDefault(); const what = document.getElementById('cl-what').value.trim();
+      const row = { id: `${S.id}-${Date.now().toString(36)}x`, auctionId: S.id, payeeKey: 'CLIENT', kind: 'other', label: what ? `Extra cleanout: ${what}` : 'Extra cleanout cost', amount: document.getElementById('cl-extra').value, status: 'open', addedBy: me.name, addedAt: nowIso() };
+      f.querySelector('[type=submit]').disabled = true;
+      try { await save('Fees', [row]); S.data.Fees.push(row); toast('Added to fees.'); rerender(); } catch (err) { toast(err.message, true); rerender(); }
     } else if (f.id === 'agreed-form') {
       e.preventDefault();
       const s = S.data.Sales[0], num = id => Number(document.getElementById(id).value) || 0, fresh = { status: 'open', waiveReason: '', decidedBy: '', decidedAt: '' };
@@ -1607,7 +1709,7 @@
         if (rows.length) await save('Fees', rows);
         rows.forEach(r => { const old = S.data.Fees.find(x => x.id === r.id); old ? Object.assign(old, r) : S.data.Fees.push(r); });
         for (const id of gone) { await api('/remove', { tab: 'Fees', row: { id } }); S.data.Fees = S.data.Fees.filter(x => x.id !== id); }
-        cardOpen.agreed = false;
+        cardOpen.agreed = false; if (s.stage === 'prep' && !s.feesConfirmedAt) jump = 'planning'; // on to the next step
         await saveSale({ minFee: num('ag-min') ? String(num('ag-min')) : '', ...(cleanout > 0 ? { cleanout: 'yes' } : {}), ...(s.stage === 'estimate' ? {} : { feesConfirmedBy: me.name, feesConfirmedAt: nowIso() }) }, s.stage === 'estimate' ? 'Quote saved.' : 'Agreed fees saved.');
       } catch (err) { toast(err.message, true); rerender(); }
     }

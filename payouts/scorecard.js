@@ -315,6 +315,17 @@
       ['cleanoutNeeds', 'What do we need for it?', 'Crew, dumpster, donation pickup…'],
     ],
     // The site visit form. It also asks the profile questions, 'lighting' and 'driveway' from above, so those carry over and nobody answers twice.
+    // What the estimate needs. Asked on the form or on the quote, whichever comes first, and shown in both.
+    quote: [
+      ['lots', 'About how many lots?', 'number'],
+      ['bigPieces', 'How many pieces might bring $200 or more?', '', [['1', 'Hardly any'], ['3', '2 to 4'], ['7', '5 to 9'], ['15', '10 or more']]],
+      ['vehicle', 'Is there a car, truck or boat to sell?', 'What it is, and about what it could bring, like $4,000', 1],
+      ['needsSort', 'Does it need sorting before photos?', 'Which rooms', 1],
+      ['wantsCleanout', 'Do they want a cleanout?', 'Anything they said about it', 1],
+      ['haul', 'Hauling and dump cost', 'money'],
+      ['cleanHours', 'Crew hours for the cleanout, everyone added together', 'number'],
+      ['estimate', 'Estimate behind the quote', ''], // filled in by the tool when someone puts an estimate on the quote
+    ],
     value: [
       ['valueLevel', 'Overall value', '', [['low', 'Mostly lower-end'], ['mixed', 'Mixed'], ['high', 'Mostly high-end']]],
       ['highEnd', 'High-end items', 'One item, and where it is'], // one per line
