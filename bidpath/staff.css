@@ -53,6 +53,9 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
 #main legend, #main legend a, #main .searchfilters > h1, #main .searchfilters > h1 a { color: #fff !important; }
 #main .searchfilters > h1, #main .searchfilters > h1 a { font-size: 17px !important; }
 
+/* Home page panels */
+#main .panel-title { background: #567a7b !important; }
+
 /* Filter boxes: white instead of gray */
 #main .custom-group .group, #main .searchfilters .group, #main .searchfilters .label-input { background: #fff !important; }
 
