@@ -883,6 +883,12 @@
       if (s.type !== 'consignment' && ph !== 'quotes') [['walkphoto', C.dayOf(s.photoDate)], ['walkpickup', C.pickupDay(s)]].forEach(([k, day]) => {
         if (!walksOn(k)) return;
         const w = C.walkState((data.Answers || []).filter(mine), k), t = today(), name = C.WALKS[k].day, to = `#${k}/` + s.auctionId;
+        if (k === 'walkphoto') { // mandatory, so once it's begun it asks until it's signed off
+          const last = photoLast(s); if (!C.isDay(day) || day > t || (last < C.isoDay(new Date(Date.now() - 14 * DAY)) && (w.done || !w.started))) return;
+          if (!w.done) add(last < t ? 0.5 : 3, s, last >= t ? 'It’s photo day. Finish the checklist before anyone leaves' : `The photo day checklist ${w.ready ? 'was never signed off' : w.started ? `isn’t finished. ${w.left} left to do` : 'was never done'}`, to);
+          else if (w.notDone) add(3, s, `${w.notDone} thing${w.notDone === 1 ? '' : 's'} marked not done on the photo day checklist`, to);
+          return;
+        }
         if (!C.isDay(day) || day > t || day < C.isoDay(new Date(Date.now() - 14 * DAY))) return;
         if (k === 'walkpickup' && day === t && linked(s)) return; // the pickup button at the top of Home has both
         if (!w.done) add(3, s, day === t ? `It’s ${name}. Do the walkthrough before you leave` : `The ${name} walkthrough ${w.started ? `has ${w.left} item${w.left === 1 ? '' : 's'} nobody checked` : 'was never done'}`, to);
@@ -1068,7 +1074,7 @@
     const a = ans(k), name = label || q, stamp = `<div class="meta" data-ask-stamp>${askStamp(a)}</div>`;
     if (hint === 'date') return `<div class="ask" data-ask="${k}"><b id="lab-${k}">${name}</b><div class="row" style="align-items:center"><input type="date" aria-labelledby="lab-${k}" value="${esc(a.note)}">${k === 'visitDate' ? '<button type="button" class="btn small" data-today>Today</button>' : ''}</div>${stamp}</div>`;
     if (hint === 'number' || hint === 'money') return `<div class="ask" data-ask="${k}" ${k === 'haul' || k === 'cleanHours' ? 'data-clean' : ''} ${(k === 'haul' || k === 'cleanHours') && !hasCleanout(S.data.Sales[0]) ? 'hidden' : ''}><b id="lab-${k}">${name}</b><div class="row" style="align-items:center">${hint === 'money' ? '$' : ''}<input type="text" inputmode="numeric" data-number aria-labelledby="lab-${k}" value="${esc(a.note)}" style="width:140px"></div>${stamp}</div>`;
-    if (Array.isArray(kind)) return `<div class="ask" data-ask="${k}" role="group" aria-label="${name}"><b>${name}</b>${help ? `<span class="meta">${help}</span>` : ''}${k === 'wu2-remaining' && /^\d+$/.test(S.id) ? `<a class="btn small" style="justify-self:start" href="#pickup/${esc(S.id)}">Look up items</a>` : ''}${tapsHtml(kind, a)}${hint ? `<textarea rows="2" data-when="no" aria-label="${name} ${hint}" placeholder="${hint}" ${a.answer === 'no' || a.note ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}${stamp}</div>`;
+    if (Array.isArray(kind)) return `<div class="ask" data-ask="${k}" role="group" aria-label="${name}"><b>${name}</b>${help ? `<span class="meta">${help}</span>` : ''}${k === 'wu2-remaining' && /^\d+$/.test(S.id) ? `<a class="btn small" style="justify-self:start" href="#pickup/${esc(S.id)}">Look up items</a>` : ''}${tapsHtml(kind, a)}${hint ? `<textarea rows="2" data-when="${k === 'pd-punch' ? 'done' : 'no'}" aria-label="${name} ${hint}" placeholder="${hint}" ${a.answer === (k === 'pd-punch' ? 'done' : 'no') || (a.note && k !== 'pd-punch') ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}${stamp}</div>`;
     return `<div class="ask" data-ask="${k}">${kind ? `<fieldset><legend>${name}</legend><div class="yn">${['yes', 'no'].map(v => `<label><input type="radio" name="ask-${k}" value="${v}" ${a.answer === v ? 'checked' : ''}><span>${v === 'yes' ? 'Yes' : 'No'}</span></label>`).join('')}</div></fieldset>` : `<b id="lab-${k}">${name}</b>`}
         <textarea rows="2" ${kind ? `aria-label="${name} Details"` : `aria-labelledby="lab-${k}"`} placeholder="${hint}" ${kind && a.answer !== 'yes' && !a.note ? 'hidden' : ''}>${esc(a.note)}</textarea>${stamp}</div>`;
   }
@@ -1148,7 +1154,9 @@
   document.addEventListener('visibilitychange', () => { if (myPending().length) sendSoon(0); });
   app.addEventListener('input', e => {
     const box = e.target.closest('[data-ask]');
+    if (box && e.target.matches('select') && e.target.value === '+') { box.innerHTML = `<input type="text" data-room-name aria-label="${e.target.getAttribute('aria-label')}" placeholder="Photographer">`; saveAnswer(box.dataset.ask, { note: '' }, 1500); box.firstChild.focus(); return walkLine(); }
     if (box && (e.target.matches('textarea') || e.target.matches('[data-room-name],[data-number]'))) saveAnswer(box.dataset.ask, { note: e.target.value }, 1500);
+    if (box && formOpen === 'walkphoto') walkLine();
   });
 
   // ---------- filled in on site: the site visit form and the end-of-day walkthroughs ----------
@@ -1165,7 +1173,7 @@
     const visit = () => part('The property', `${asks([askOne(find('visitDate'))])}${profileHtml()}`)
       + part('Value', asks([askOne(find('valueLevel')), askOne(find('bigPieces')), `<div class="ask" data-ask="highEnd"><b id="lab-highEnd">High-end items</b><span class="meta">Name each one, so we know if it’s removed later.</span><ul class="items">${itemsHtml()}</ul>
           <div class="row"><input type="text" id="item-new" aria-labelledby="lab-highEnd" placeholder="${find('highEnd')[2]}" maxlength="200"><button type="button" class="btn" data-item-add>Add</button></div><div class="meta" data-ask-stamp>${askStamp(C.answerOf(A, 'highEnd'))}</div></div>`, askOne(find('vehicle'))]))
-      + part('Rooms', `<div class="rooms">${Q.rooms.map(room).join('')}</div>${asks([askOne(find('lots'))])}`, 'How much is in each one. Skip any the home doesn’t have.')
+      + part('Rooms', `<div class="rooms">${Q.rooms.filter(q => !/^room-other[4-8]/.test(q[0]) || C.answerOf(A, q[0]).note).map(room).join('')}</div>${asks([askOne(find('lots'))])}`, 'How much is in each one. Packed means it needs heavy sorting. Skip any the home doesn’t have.')
       + part('Getting in and working there', asks([askOne(find('needsSort')), askOne(find('condition')), askOne(find('lighting'), 'Lighting concerns'), askOne(find('driveway'), 'Any driveway access or pickup problems?')]))
       + part('Cleanout', `${asks([askOne(find('wantsCleanout'))])}<div data-clean ${hasCleanout(s) ? '' : 'hidden'}>${asks([askOne(find('cleanoutScope'))])}</div>${asks([askOne(find('haul')), askOne(find('cleanHours'))])}`)
       + part('Team and time', asks(planAsks()))
@@ -1175,26 +1183,60 @@
     const back = kind === 'walkpickup' && fromPickup === S.id;
     const walk = () => `${w.example ? '<div class="warnbox"><b>Example list.</b> These items are placeholders until the real checklist goes in.</div>' : ''}${highEnd().length ? `<section class="panel"><h2>High-end items from the site visit</h2><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
       <section class="panel">${w.lead ? `<h2>${w.lead}</h2>` : ''}${askHtml(kind)}</section><div class="panel" id="walk-end" role="status"></div>`;
-    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="${back ? '#pickup/' : '#card/'}${esc(S.id)}" class="meta">← Back to ${back ? 'pickup' : 'the project'}</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
-      <div class="save-state" id="save-state" role="status"></div>${w ? walk() : visit()}<div class="row">${back ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Done</a>` : w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
+    const photo = () => part('During the day', askHtml('walkphoto'))
+      + `<section class="panel"><h2>1:30 PM: Final walkthrough, room by room</h2><p><b>A room is not finished simply because the photography is finished.</b> It’s finished when all eligible lots have been photographed, the space has been returned to an orderly condition, and the final walkthrough has been completed. Walk each one with its photographer before they’re dismissed.</p>
+        <details class="inner" ${Q.photorooms.some(q => C.answerOf(A, q[0]).answer === 'done') ? '' : 'open'}><summary>What to check in every room</summary><div>${C.ROOM_DONE.map(([t, list]) => `<h3>${t}</h3><ul class="checks">${list.map(x => `<li>${x}</li>`).join('')}</ul>`).join('')}</div></details>
+        ${highEnd().length ? `<h3>High-end items to account for</h3><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<div id="pd-rooms">${photoRoomsHtml()}</div></section>`
+      + part('Before you leave', askHtml('photoleave')) + part('Exceptions and follow-up', asks([askOne(find('pd-notes'), 'Anything else')]), 'Everything marked not done is listed at the bottom with its reason. Add anything else here.')
+      + '<div class="panel" id="walk-end" role="status"></div>';
+    app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="${back ? '#pickup/' : '#card/'}${esc(S.id)}" class="meta">← Back to ${back ? 'pickup' : 'the project'}</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : '', kind === 'walkphoto' && s.manager ? 'Project manager: ' + s.manager : ''].filter(Boolean).join(', '))}</div></div>
+      <div class="save-state" id="save-state" role="status"></div>${kind === 'walkphoto' ? photo() : w ? walk() : visit()}<div class="row">${back ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Done</a>` : w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
     saveLine(); walkLine();
     const y = String(store.get('bna_form_at') || '').split('|'); if (y[0] === location.hash) window.scrollTo(0, Number(y[1]) || 0);
   }
   // Coming back from the camera, even if the iPad closed the page, lands in the same spot.
   window.addEventListener('scroll', () => { if (FORMS.includes(formOpen) && document.querySelector('.form-page')) store.set('bna_form_at', location.hash + '|' + Math.round(scrollY)); }, { passive: true });
-  const walkSays = w => w.done ? `Finished by ${esc(w.by || (me && me.name))}${w.at ? `, ${stampAt(w.at)}` : ''}${w.notDone ? `. ${w.notDone} marked not done` : ''}` : w.started ? `Not finished. ${w.left} of ${w.total} not checked` : 'Not started';
-  function walkLine() { const el = document.getElementById('walk-end'); if (el && S) el.innerHTML = `<b>${walkSays(C.walkState(S.data.Answers, formOpen))}</b>`; }
+  const photoLast = s => { const a = C.dayOf(s.photoDate), b = C.dayOf(s.photoEnd); return C.isDay(b) && b > a ? b : a; };
+  const walkSays = w => w.done ? `Finished by ${esc(w.by || (me && me.name))}${w.at ? `, ${stampAt(w.at)}` : ''}${w.notDone ? `. ${w.notDone} marked not done` : ''}` : w.ready ? 'Everything is checked. It still needs a sign-off' : w.started ? `Not finished. ${w.left} of ${w.total} ${w.open ? 'left to do' : 'not checked'}` : 'Not started';
+  function walkLine() { const el = document.getElementById('walk-end'); if (el && S) { const w = C.walkState(S.data.Answers, formOpen); el.innerHTML = `<b>${walkSays(w)}</b>${formOpen === 'walkphoto' ? signHtml(w) : ''}`; } }
+  // The end of the photo day checklist: what's still open, what wasn't done, and one sign-off that only works when nothing is open.
+  const signHtml = w => `${w.missed.length ? `<ul class="checks">${w.missed.map(x => `<li>Not done: ${esc(x.name)}${x.a.note ? `. ${esc(x.a.note)}` : ''}</li>`).join('')}</ul>` : ''}${w.left ? `<div class="open-list">${w.open.slice(0, 6).map(x => `<button type="button" class="btn small" data-go-ask="${x.key}">${esc(x.name.replace(/^[\d:]+ [AP]M: /, '').slice(0, 44))}${x.name.length > 58 ? '…' : ''}: ${x.open}</button>`).join('')}${w.left > 6 ? `<span class="meta">and ${w.left - 6} more</span>` : ''}</div>` : ''}
+    ${w.done ? '' : `<div class="row" style="align-items:center;margin-top:12px" data-ask="pd-sign"><button type="button" class="btn primary" data-sign ${w.left ? 'aria-disabled="true"' : ''}>Sign off on photo day</button><span class="meta" data-ask-stamp>${w.left ? 'Opens up when everything above has an answer.' : 'Puts your name and the time on it.'}</span></div>`}`;
+  function photoRoomsHtml() {
+    const A = S.data.Answers, at = k => C.answerOf(A, k), rooms = C.photoRooms(A), on = rooms.map(r => r.key);
+    const team = [...new Set([at('siteManager').note, ...String(at('siteTeam').note || '').split(/[,;\n]| and /), ...C.QUESTIONS.rooms.map(q => at('pw-' + q[0]).note)].map(x => String(x || '').trim()).filter(x => x && x.length < 40))];
+    const who = r => { const n = String(at('pw-' + r.key).note || '').trim(), label = `Photographer, ${esc(r.name)}`; return team.length ? `<select data-room-name aria-label="${label}"><option value="">Photographer</option>${team.map(t => `<option ${t === n ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="+">Someone else</option></select>` : `<input type="text" data-room-name aria-label="${label}" placeholder="Photographer" value="${esc(n)}">`; };
+    const add = C.QUESTIONS.rooms.filter(q => !q[2] && !on.includes(q[0]));
+    return `<div class="rooms">${rooms.map(r => { const k = 'pd-' + r.key, q = C.ASKED[k], a = at(k); return `<div class="room pd"><div><b>${esc(r.name)}</b>${r.about ? `<div class="meta">${esc(r.about)}</div>` : ''}</div><div class="who" data-ask="pw-${r.key}">${who(r)}</div>
+      <div class="fin" data-ask="${k}" role="group" aria-label="${esc(r.name)}">${tapsHtml(q[3], a)}<textarea rows="2" data-when="no" aria-label="${esc(r.name)}: ${q[2]}" placeholder="${q[2]}" ${a.answer === 'no' || a.note ? '' : 'hidden'}>${esc(a.note)}</textarea><div class="meta" data-ask-stamp>${askStamp(a)}</div></div></div>`; }).join('')}</div>
+      <div class="add-room"><b>Missing a room?</b>${add.length ? `<div class="taps">${add.map(q => `<button type="button" data-room-add="${q[0]}">${q[1]}</button>`).join('')}</div>` : ''}<div class="row"><input type="text" id="room-new" maxlength="60" aria-label="Name another room or area" placeholder="Bedroom 3, shed, barn…"><button type="button" class="btn" data-room-add="">Add</button></div></div>`;
+  }
+  function addRoom(key) {
+    if (!key) {
+      const box = document.getElementById('room-new'), name = box.value.trim(); if (!name) return box.focus();
+      const free = C.QUESTIONS.rooms.find(q => q[2] && !C.photoRooms(S.data.Answers).some(r => r.key === q[0])); if (!free) return toast('That’s as many extra rooms as the list holds. Put the rest under exceptions.', true);
+      key = free[0]; saveAnswer(key, { note: name });
+    }
+    saveAnswer('pw-' + key, { answer: 'on' });
+    document.getElementById('pd-rooms').innerHTML = photoRoomsHtml(); walkLine();
+  }
+  app.addEventListener('click', e => {
+    const add = e.target.closest('[data-room-add]'); if (add) return addRoom(add.dataset.roomAdd);
+    const go = e.target.closest('[data-go-ask]'), sign = e.target.closest('[data-sign]'), jump = k => { const b = document.querySelector(`[data-ask="${k}"]`); if (b) (b.closest('.room') || b).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+    if (go) return jump(go.dataset.goAsk);
+    if (sign) { const w = C.walkState(S.data.Answers, 'walkphoto'); if (w.left) return jump(w.open[0].key); saveAnswer('pd-sign', { answer: 'done' }); walkLine(); }
+  });
   function walkHtml(k) {
     if (!walksOn(k)) return '';
-    const s = S.data.Sales[0], w = C.walkState(S.data.Answers, k), day = k === 'walkphoto' ? C.dayOf(s.photoDate) : C.pickupDay(s), late = C.isDay(day) && day < today() && !w.done;
-    const no = C.QUESTIONS[k].map(q => [q, C.answerOf(S.data.Answers, q[0])]).filter(([, a]) => a.answer === 'no');
-    return `<div class="on-site"><div><b>End-of-day walkthrough</b><div class="${late ? 'why' : 'meta'}">${walkSays(w)}</div>${no.map(([q, a]) => `<div class="meta">Not done: ${esc(q[1])}${a.note ? `. ${esc(a.note)}` : ''} (${esc(a.addedBy)})</div>`).join('')}</div><a class="btn ${w.done ? '' : 'primary'}" href="#${k}/${esc(S.id)}">${w.done ? 'See the walkthrough' : w.started ? 'Keep going' : 'Start the walkthrough'}</a></div>`;
+    const s = S.data.Sales[0], w = C.walkState(S.data.Answers, k), day = k === 'walkphoto' ? photoLast(s) : C.pickupDay(s), late = C.isDay(day) && day < today() && !w.done;
+    const word = k === 'walkphoto' ? 'checklist' : 'walkthrough', extra = k === 'walkphoto' && C.answerOf(S.data.Answers, 'pd-notes');
+    return `<div class="on-site"><div><b>${k === 'walkphoto' ? 'Photo day checklist' : 'End-of-day walkthrough'}</b><div class="${late ? 'why' : 'meta'}">${walkSays(w)}</div>${w.missed.map(({ name, a }) => `<div class="meta">Not done: ${esc(name)}${a.note ? `. ${esc(a.note)}` : ''} (${esc(a.addedBy)})</div>`).join('')}${extra && extra.note ? `<div class="meta">Follow-up: ${esc(extra.note)} (${esc(extra.addedBy)})</div>` : ''}</div><a class="btn ${w.done ? '' : 'primary'}" href="#${k}/${esc(S.id)}">${w.done ? 'See the ' + word : w.started ? 'Keep going' : 'Start the ' + word}</a></div>`;
   }
   const planAsks = who => ['dayType', 'crew', 'siteDays', 'siteHours', ...(who ? ['siteManager', 'siteTeam', 'marketing'] : [])].map(k => askOne(C.ASKED[k]));
   const planHtml = () => `<div class="part"><h3>Photo day plan</h3><div class="asks">${planAsks(true).join('')}</div></div>`;
   function visitHtml(quote) {
     const A = S.data.Answers, at = k => C.answerOf(A, k), says = k => { const q = C.ASKED[k], a = at(k); return Array.isArray(q[3]) ? (q[3].find(x => x[0] === a.answer) || [])[1] : q[2] === 'date' && C.isDay(a.note) ? weekday(a.note) : a.note; };
-    const rooms = ['full', 'partial', 'limited'].map(v => { const r = C.QUESTIONS.rooms.filter(q => at(q[0]).answer === v).map(q => /^room-other/.test(q[0]) ? at(q[0]).note || q[1] : q[1]); return r.length ? `${v[0].toUpperCase() + v.slice(1)}: ${r.join(', ')}` : ''; }).filter(Boolean).join('. ');
+    const rooms = C.ASKED['room-living'][3].map(([v, word]) => { const r = C.QUESTIONS.rooms.filter(q => at(q[0]).answer === v).map(q => /^room-other/.test(q[0]) ? at(q[0]).note || q[1] : q[1]); return r.length ? `${word}: ${r.join(', ')}` : ''; }).filter(Boolean).join('. ');
     const lines = [['Visited', says('visitDate')], ['Overall value', says('valueLevel')], ['High-end items', highEnd().join('; ')], ['Rooms', rooms], ['Room notes', C.QUESTIONS.rooms.filter(q => !/^room-other/.test(q[0]) && String(at(q[0]).note || '').trim()).map(q => `${q[1]}: ${at(q[0]).note.trim()}`).join('; ')], ['Lots', ans('lots').note && 'About ' + ans('lots').note], ['Pieces over $200', says('bigPieces')], ['Car or boat', at('vehicle').answer === 'yes' ? at('vehicle').note || 'Yes' : ''], ['Sorting', at('needsSort').answer === 'yes' ? 'Needed. ' + (at('needsSort').note || '') : at('needsSort').answer === 'no' ? 'Not needed' : ''], ['Cleanout', ans('wantsCleanout').answer === 'yes' ? ['Yes', at('wantsCleanout').note, at('haul').note && '$' + at('haul').note.replace(/^\$/, '') + ' hauling', at('cleanHours').note && at('cleanHours').note + ' crew hours'].filter(Boolean).join(', ') : ''], ['Condition', says('condition')], ...(quote ? [['Photo day', says('dayType')], ['Team for photo day', says('crew')], ['Days on site', says('siteDays')], ['Hours each day', says('siteHours')]] : []), ['Dates discussed', [says('talkPhotos') && 'photos ' + says('talkPhotos'), says('talkPickup') && 'pickup ' + says('talkPickup')].filter(Boolean).join(', ')], ['Comments', says('visitNotes')]].filter(x => x[1]);
     return `<div class="on-site"><div><b>Site visit</b>${lines.length ? `<dl class="facts">${lines.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : `<div class="meta">${quote ? 'Fill this in while you’re there. It carries over once the contract is signed.' : 'No site visit form for this one yet.'}</div>`}</div><a class="btn ${quote && !lines.length ? 'primary' : ''}" href="#visit/${esc(S.id)}">${lines.length ? 'Open the form' : 'Fill in the form'}</a></div>`;
   }

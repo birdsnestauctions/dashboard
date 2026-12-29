@@ -287,7 +287,9 @@
   // ---------- what the project manager writes down ----------
   // yesNo questions take a yes or no plus details. The rest are just text. Each answer keeps its own name and time.
   // A list in the fourth place means one tap picks an answer, and a second tap clears it. A choice's third part is what to do about it.
-  const ROOM = [['full', 'Full'], ['partial', 'Partial'], ['limited', 'Limited']];
+  const ROOM = [['sparse', 'Sparse'], ['moderate', 'Moderate'], ['full', 'Full'], ['packed', 'Packed']]; // Jamie's scale
+  const OTHERS = [1, 2, 3, 4, 5, 6, 7, 8].map(n => 'other' + n); // rooms people name themselves
+  const ROOMS = [['living', 'Living room'], ['dining', 'Dining room'], ['kitchen', 'Kitchen'], ['primary', 'Primary bedroom'], ['bed1', 'Bedroom 1'], ['bed2', 'Bedroom 2'], ['bath', 'Bathrooms'], ['office', 'Office'], ['garage', 'Garage'], ['basement', 'Basement'], ['attic', 'Attic'], ['outdoor', 'Outdoor area'], ...OTHERS.map(k => [k, 'Other'])];
   const walkItem = ([k, t, help]) => [k, t, 'Why not, and who’s handling it?', [['done', 'Done'], ['no', 'Not done'], ['na', 'Doesn’t apply']], help || ''];
   const QUESTIONS = {
     profile: [
@@ -339,8 +341,7 @@
       ['highEnd', 'High-end items', 'One item, and where it is'], // one per line
     ],
     rooms: [
-      ...[['living', 'Living room'], ['dining', 'Dining room'], ['kitchen', 'Kitchen'], ['primary', 'Primary bedroom'], ['bed1', 'Bedroom 1'], ['bed2', 'Bedroom 2'], ['bath', 'Bathrooms'], ['office', 'Office'], ['garage', 'Garage'], ['basement', 'Basement'], ['attic', 'Attic'], ['outdoor', 'Outdoor area']].map(([k, t]) => ['room-' + k, t, '', ROOM]),
-      ...[1, 2, 3].map(n => ['room-other' + n, 'Other', 'Name the room or area', ROOM]),
+      ...ROOMS.map(([k, t]) => ['room-' + k, t, t === 'Other' ? 'Name the room or area' : '', ROOM]),
     ],
     visit: [
       ['visitDate', 'Date of visit', 'date'],
@@ -351,16 +352,34 @@
       ['talkPickup', 'Pickup', 'date'],
       ['visitNotes', 'Additional comments', 'Anything else from the visit'],
     ],
-    // The end-of-day walkthroughs. Photo day is an EXAMPLE until the real list arrives: swap the wording here and set WALKS' example to false.
+    // The photo day checklist is Jamie's timed steps and Katie's checkout list (12/29/2026) in one, in the order the day runs:
+    // steps during the day, one sign-off per room, then what's left before leaving. walkState counts all of it.
     // Give a changed item a new key, so an old answer never ends up under a different question.
     walkphoto: [
-      ['wp-rooms', 'Every room photographed, plus closets, attic, garage and yard'],
-      ['wp-highend', 'High-end items photographed and accounted for'],
-      ['wp-lots', 'Everything tagged and numbered'],
-      ['wp-supplies', 'Our supplies and trash taken out'],
-      ['wp-lights', 'Lights, heat and water left the way we found them'],
-      ['wp-locked', 'Windows and doors locked'],
+      ['pd-plan', '9:00 AM: Pre-walkthrough', 'Confirm the plan still works, and assign rooms and areas to each team member. Put their names on the rooms below.'],
+      ['pd-sort', '9:45 AM: Sort check-in', 'Reassess. Was anything uncovered that means a shift in strategy?'],
+      ['pd-progress', '12:00 PM: Progress check', 'Where are we at? Do we need another day, or a small re-check day tomorrow?'],
     ].map(walkItem),
+    photoleave: [
+      walkItem(['pd-broll', '2:30 PM: B-roll and photos']),
+      ['pd-punch', '2:30 PM: Punch list, if day 2 is needed', 'What’s on the day 2 punch list?', [['done', 'Day 2 is needed'], ['na', 'No day 2']]],
+      walkItem(['pd-client', '3:15 PM: Check in with the client on next steps']),
+      ...[
+        ['pd-supplies', 'Tape measures, sticker rolls, photography equipment and other company supplies have been collected'],
+        ['pd-belongings', 'Employee coffee cups, water bottles, food containers and personal belongings have been removed'],
+        ['pd-stations', 'Photography stations and work surfaces have been cleared'],
+        ['pd-open', 'Any unphotographed items, unresolved questions or necessary return visits have been documented and assigned'],
+        ['pd-lights', 'Lights, thermostats and other property settings have been returned to their agreed-upon state'],
+        ['pd-secure', 'Windows, exterior doors, garages and outbuildings have been secured as instructed'],
+        ['pd-keys', 'Keys and lockboxes have been handled according to the property instructions'],
+      ].map(walkItem),
+    ],
+    // 'pd-' says whether the room is finished. 'pw-' is who photographed it, and its answer is 'on' for a room added on the day.
+    photorooms: ROOMS.flatMap(([k, t]) => [['pd-room-' + k, t, 'What’s left, and who’s handling it?', [['done', 'Finished'], ['no', 'Not finished'], ['na', 'Doesn’t apply']]], ['pw-room-' + k, t + ' photographer', 'Photographer', [['on', 'On the list']]]]),
+    photoend: [
+      ['pd-notes', 'Exceptions and follow-up', 'Anything that could not be completed, and who is responsible'],
+      ['pd-sign', 'Signed off', '', [['done', 'Signed off']]],
+    ],
     walkpickup: [ // Katie's list, 12/29/2026, in Katie's words
       ['wu2-area', 'Pickup area is clean'],
       ['wu2-transfer', 'Transfer/shipping items are accounted for'],
@@ -377,14 +396,39 @@
     ].map(walkItem),
   };
   const WALKS = {
-    walkphoto: { title: 'Photo day walkthrough', day: 'photo day', example: true },
+    walkphoto: { title: 'Photo day checklist', day: 'photo day', example: false },
     walkpickup: { title: 'Final walkthrough before leaving pickup', lead: 'Before leaving site, confirm:', day: 'pickup day', example: false },
   };
+  // What "finished" means for a room, in Katie's words. Shown next to the rooms, not ticked one by one.
+  const ROOM_DONE = [
+    ['Room-by-room walkthrough', ['Every room and assigned area has been physically checked, ideally with the photographer responsible for that space.', 'All items identified for auction have been photographed.', 'Inventory stickers have been applied to all applicable lots.', 'Closets, cabinets, garages, basements, sheds and outdoor areas have been checked, as applicable.', 'Any items intentionally excluded from the auction or requiring follow-up have been noted.']],
+    ['Organization and presentation', ['Rooms have been returned to an orderly condition.', 'Walkways, doorways and stairs are clear and accessible.', 'Items on the floor have been minimized wherever possible.', 'Items moved during photography have been returned to an appropriate location.', 'Grill covers, furniture covers, lids and other protective coverings have been replaced.', 'No trash, discarded packaging or unnecessary debris has been left behind.']],
+    ['Lot integrity', ['Grouped lots, box lots and picker/take-all lots have been double-checked.', 'Empty containers have been removed from lots or specifically noted for the catalog description.', 'Pieces, accessories and components belonging to a lot are together.', 'Lot stickers are visible, secure and correctly associated with their items.']],
+  ];
+  // The rooms to sign off: the ones on the site visit form plus any added on the day. With no site visit, every usual room.
+  function photoRooms(answers) {
+    const says = k => { const a = answerOf(answers, k); return a.answer || String(a.note || '').trim(); }, visited = ROOMS.some(([k]) => says('room-' + k));
+    return ROOMS.filter(([k, t]) => says('room-' + k) || says('pd-room-' + k) || says('pw-room-' + k) || (!visited && t !== 'Other')).map(([k, t]) => {
+      const v = answerOf(answers, 'room-' + k), own = t === 'Other', full = (ROOM.find(x => x[0] === v.answer) || [])[1] || '';
+      return { key: 'room-' + k, name: own ? String(v.note || '').trim() || 'Other' : t, about: [full, own ? '' : String(v.note || '').trim()].filter(Boolean).join('. ') };
+    });
+  }
+  // The photo day checklist is mandatory: something not done needs a reason, a room needs its photographer, and a person signs off at the end.
+  function photoState(answers) {
+    const at = k => answerOf(answers, k), noted = a => String(a.note || '').trim(), row = (key, name, open) => ({ key, name, open, a: at(key) });
+    const why = (k, needs) => { const a = at(k); return !a.answer ? 'not checked' : a.answer === needs && !noted(a) ? (needs === 'no' ? 'needs a reason' : 'needs the punch list') : ''; };
+    const all = [...QUESTIONS.walkphoto.map(q => row(q[0], q[1], why(q[0], 'no'))),
+      ...photoRooms(answers).map(r => row('pd-' + r.key, r.name, why('pd-' + r.key, 'no') || (at('pd-' + r.key).answer !== 'na' && !noted(at('pw-' + r.key)) ? 'needs a photographer' : ''))),
+      ...QUESTIONS.photoleave.map(q => row(q[0], q[1], why(q[0], q[0] === 'pd-punch' ? 'done' : 'no')))];
+    const open = all.filter(x => x.open), sign = at('pd-sign'), signed = sign.answer === 'done', missed = all.filter(x => x.a.answer === 'no');
+    return { total: all.length, left: open.length, open, missed, done: !open.length && signed, ready: !open.length && !signed, started: all.some(x => x.a.answer), notDone: missed.length, by: signed ? sign.addedBy || '' : '', at: signed ? sign.addedAt || '' : '' };
+  }
   // How far along a walkthrough is. It's finished once every item has an answer, and the last person to answer finished it.
   function walkState(answers, group) {
+    if (group === 'walkphoto') return photoState(answers);
     const got = QUESTIONS[group].map(q => answerOf(answers, q[0])), left = got.filter(a => !a.answer).length;
     const last = got.filter(a => a.answer && a.addedAt).sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)))[0] || {};
-    return { total: got.length, left, done: !left, started: left < got.length, notDone: got.filter(a => a.answer === 'no').length, by: last.addedBy || '', at: last.addedAt || '' };
+    return { total: got.length, left, done: !left, started: left < got.length, notDone: got.filter(a => a.answer === 'no').length, missed: QUESTIONS[group].map((q, i) => ({ name: q[1], a: got[i] })).filter(x => x.a.answer === 'no'), by: last.addedBy || '', at: last.addedAt || '' };
   }
   const itemList = text => String(text || '').split('\n').map(x => x.trim()).filter(Boolean);
   const ASKED = Object.fromEntries(Object.values(QUESTIONS).flat().map(q => [q[0], q]));
@@ -448,5 +492,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, walkState, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, walkState, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
