@@ -288,7 +288,7 @@
   // yesNo questions take a yes or no plus details. The rest are just text. Each answer keeps its own name and time.
   // A list in the fourth place means one tap picks an answer, and a second tap clears it. A choice's third part is what to do about it.
   const ROOM = [['full', 'Full'], ['partial', 'Partial'], ['limited', 'Limited']];
-  const walkItem = ([k, t]) => [k, t, 'Why not, and who’s handling it?', [['done', 'Done'], ['no', 'Not done'], ['na', 'Doesn’t apply']]];
+  const walkItem = ([k, t, help]) => [k, t, 'Why not, and who’s handling it?', [['done', 'Done'], ['no', 'Not done'], ['na', 'Doesn’t apply']], help || ''];
   const QUESTIONS = {
     profile: [
       ['propertyType', 'Property type', '', [['curated', 'Curated downsize', 'Most of it is worth selling. List the better pieces individually and group the smalls.'], ['highend', 'High-end property', 'Research the standout pieces and list them individually.'], ['cluttered', 'Cluttered, lots of sorting', 'Sweep for valuables, then box lot by room.'], ['average', 'Average estate, mixed values', 'Pull the standouts, group the rest sensibly and limit handling.'], ['other', 'Other']]],
@@ -343,7 +343,7 @@
       ['talkPickup', 'Pickup', 'date'],
       ['visitNotes', 'Additional comments', 'Anything else from the visit'],
     ],
-    // The end-of-day walkthroughs. EXAMPLES until the real lists arrive: swap the wording here and set WALKS' example to false.
+    // The end-of-day walkthroughs. Photo day is an EXAMPLE until the real list arrives: swap the wording here and set WALKS' example to false.
     // Give a changed item a new key, so an old answer never ends up under a different question.
     walkphoto: [
       ['wp-rooms', 'Every room photographed, plus closets, attic, garage and yard'],
@@ -353,18 +353,24 @@
       ['wp-lights', 'Lights, heat and water left the way we found them'],
       ['wp-locked', 'Windows and doors locked'],
     ].map(walkItem),
-    walkpickup: [
-      ['wu-lots', 'All paid lots picked up, and no-shows written down'],
-      ['wu-left', 'Unsold and left-behind items noted'],
-      ['wu-damage', 'Home and driveway checked for damage'],
-      ['wu-supplies', 'Signs, supplies and trash taken out'],
-      ['wu-lights', 'Lights, heat and water left the way we found them'],
-      ['wu-locked', 'Windows and doors locked'],
+    walkpickup: [ // Katie's list, 12/29/2026, in Katie's words
+      ['wu2-area', 'Pickup area is clean'],
+      ['wu2-transfer', 'Transfer/shipping items are accounted for'],
+      ['wu2-remaining', 'Remaining items are documented', 'This is a good opportunity to look up inventory that is left behind but seems like it should have sold or been picked up. We can correct mispicks this way without involving an extra trip to the property or waiting for the customer to report a problem.'],
+      ['wu2-invoices', 'Notes are completed on unresolved invoices'],
+      ['wu2-supplies', 'Team has removed supplies'],
+      ['wu2-client', 'Client-specific instructions were completed'],
+      ['wu2-incidents', 'Any incidents/issues are reported to leadership'],
+      ['wu2-stickers', 'Remove stickers from cabinets/closets and remove room location notes from walls and doors'],
+      ['wu2-trash', 'Pick up and dispose of team trash', 'This can be brought to the office dumpster if needed.'],
+      ['wu2-tidy', 'Ensure all rooms are tidy', 'Pick up paper, bags and other debris and either gather in a trash bag or collect in one area of each room.'],
+      ['wu2-vacuum', 'Vacuum floors if needed'],
+      ['wu2-lights', 'Turn off lights and lock doors if required by client'],
     ].map(walkItem),
   };
   const WALKS = {
     walkphoto: { title: 'Photo day walkthrough', day: 'photo day', example: true },
-    walkpickup: { title: 'Pickup day walkthrough', day: 'pickup day', example: true },
+    walkpickup: { title: 'Final walkthrough before leaving pickup', lead: 'Before leaving site, confirm:', day: 'pickup day', example: false },
   };
   // How far along a walkthrough is. It's finished once every item has an answer, and the last person to answer finished it.
   function walkState(answers, group) {
