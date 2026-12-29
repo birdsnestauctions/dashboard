@@ -4,6 +4,7 @@
    Undo: clear that box and save. Styling only: hides nothing, changes no data.
    Changes here go live for every staff login once merged to main. */
 
+@media screen {   /* printed pages keep BidPath's own look */
 /* ---------- Every staff page: colors and readable type ---------- */
 body, #main, #content-wrapper { background: #f7faf9 !important; }
 #header { background: #16403d !important; }
@@ -76,4 +77,15 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
   /* Invoices: stop the buyer's email being cut off, give the sale name room */
   .manage-invoices-index #main table.datagrid .user-info { width: auto !important; min-width: 230px; overflow: visible !important; }
   .manage-invoices-index #main table.datagrid td:nth-child(5) { min-width: 230px; }
+
+  /* One invoice opened up: wider, and the smallest print on the site made readable */
+  .manage-invoices-view #main .invoice-detail { width: 1180px !important; max-width: 100% !important; }
+  .manage-invoices-view #main .invoice-detail td, .manage-invoices-view #main .invoice-detail th,
+  .manage-invoices-view #main .invoice-detail td a, .manage-invoices-view #main .invoice-detail td span,
+  .manage-invoices-view #main .invoice-detail td div, .manage-invoices-view #main .invoice-detail td label { font-size: 16px !important; line-height: 1.5 !important; }
+  .manage-invoices-view #main .invoice-datagrid { width: 100% !important; }
+  .manage-invoices-view #main .invoice-datagrid th { background: #d9ede7 !important; color: #16403d !important; padding: 10px 8px !important; }
+  .manage-invoices-view #main .invoice-datagrid > tbody > tr > td { padding: 9px 8px !important; }
+  .manage-invoices-view #main .invoice-datagrid td, .manage-invoices-view #main .invoice-datagrid th { border-color: #c3dad4 !important; }
+}
 }
