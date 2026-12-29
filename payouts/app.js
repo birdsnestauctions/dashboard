@@ -114,7 +114,7 @@
     const rows = sales.map(s => {
       const payees = data.Payees.filter(p => String(p.auctionId) === String(s.auctionId));
       const d = dueInfo(s), est = Number(s.estPayout) || 0;
-      total += est; checks += Number(s.checks) || 0; open += Number(s.openCount) || 0; owed += Number(s.owedByBuyers) || 0;
+      total += est; checks += Number(s.checks) || 0; open += Number(s.openCount) || 0; owed += Math.max(0, Number(s.owedByBuyers) || 0);
       if (d.days < 0) { late += est; lateN++; } else if (d.days <= 7) { soon += est; soonN++; }
       const st = stageOf(s, payees);
       const owedCell = s.invoiceAccess === 'no' ? '<span class="meta">No invoice access</span>'
@@ -140,7 +140,7 @@
         <thead><tr><th>Sale</th><th>Closed</th><th class="r">Sold for</th><th class="r">Owed by buyers</th><th class="r">Est. payout</th><th class="r">Checks</th><th>Mail by</th><th>Stage</th></tr></thead>
         <tbody>${rows.map(r => r.html).join('') || '<tr><td colspan="8" class="empty" style="padding:16px">No closed sales waiting on a payout.</td></tr>'}</tbody>
       </table></div></section>
-      <p class="meta">Estimates update each time a sale is opened, and every morning once the portal’s daily refresh is set up.</p></div>`;
+      <p class="meta">Estimates update each time a sale is opened, and every morning.</p></div>`;
   }
 
   function newProjectModal() {
@@ -285,7 +285,7 @@
       ${closed ? `<section class="stats">
         <div class="stat lead"><div class="label">Estimated payout</div><div class="v">${money(r.payoutTotal)}</div><div class="n">${r.checks} check${r.checks === 1 ? '' : 's'}${blocking ? ' · not final yet' : ''}</div></div>
         <div class="stat"><div class="label">Sold for</div><div class="v">${money(r.soldTotal)}</div><div class="n">After refunds</div></div>
-        <div class="stat ${Number(sale.owedByBuyers) > 0 ? 'bad' : ''}"><div class="label">Still owed by buyers</div><div class="v">${sale.invoiceAccess === 'no' ? '—' : money(sale.owedByBuyers)}</div><div class="n">Unpaid invoices</div></div>
+        <div class="stat ${Number(sale.owedByBuyers) > 0 ? 'bad' : ''}"><div class="label">Still owed by buyers</div><div class="v">${sale.invoiceAccess === 'no' ? '—' : money(Math.max(0, Number(sale.owedByBuyers) || 0))}</div><div class="n">Unpaid invoices</div></div>
         <div class="stat ${blocking ? 'bad' : ''}"><div class="label">Needs a decision</div><div class="v">${blocking}</div><div class="n">${blocking ? 'Resolve before close-out' : 'All clear'}</div></div>
       </section>
       <section class="panel"><h2>Needs a decision</h2>${flagsHtml()}</section>
@@ -1064,11 +1064,11 @@
     if (k === 'lots') return { ...a, note: s.stage === 'estimate' && s.estLots ? String(s.estLots) : a.note || String(s.estLots || '') };
     return a;
   }
-  function askOne([k, q, hint, kind], label) {
+  function askOne([k, q, hint, kind, help], label) {
     const a = ans(k), name = label || q, stamp = `<div class="meta" data-ask-stamp>${askStamp(a)}</div>`;
     if (hint === 'date') return `<div class="ask" data-ask="${k}"><b id="lab-${k}">${name}</b><div class="row" style="align-items:center"><input type="date" aria-labelledby="lab-${k}" value="${esc(a.note)}">${k === 'visitDate' ? '<button type="button" class="btn small" data-today>Today</button>' : ''}</div>${stamp}</div>`;
     if (hint === 'number' || hint === 'money') return `<div class="ask" data-ask="${k}" ${k === 'haul' || k === 'cleanHours' ? 'data-clean' : ''} ${(k === 'haul' || k === 'cleanHours') && !hasCleanout(S.data.Sales[0]) ? 'hidden' : ''}><b id="lab-${k}">${name}</b><div class="row" style="align-items:center">${hint === 'money' ? '$' : ''}<input type="text" inputmode="numeric" data-number aria-labelledby="lab-${k}" value="${esc(a.note)}" style="width:140px"></div>${stamp}</div>`;
-    if (Array.isArray(kind)) return `<div class="ask" data-ask="${k}" role="group" aria-label="${name}"><b>${name}</b>${tapsHtml(kind, a)}${hint ? `<textarea rows="2" data-when="no" aria-label="${name} ${hint}" placeholder="${hint}" ${a.answer === 'no' || a.note ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}${stamp}</div>`;
+    if (Array.isArray(kind)) return `<div class="ask" data-ask="${k}" role="group" aria-label="${name}"><b>${name}</b>${help ? `<span class="meta">${help}</span>` : ''}${k === 'wu2-remaining' && /^\d+$/.test(S.id) ? `<a class="btn small" style="justify-self:start" href="#pickup/${esc(S.id)}">Look up items</a>` : ''}${tapsHtml(kind, a)}${hint ? `<textarea rows="2" data-when="no" aria-label="${name} ${hint}" placeholder="${hint}" ${a.answer === 'no' || a.note ? '' : 'hidden'}>${esc(a.note)}</textarea>` : ''}${stamp}</div>`;
     return `<div class="ask" data-ask="${k}">${kind ? `<fieldset><legend>${name}</legend><div class="yn">${['yes', 'no'].map(v => `<label><input type="radio" name="ask-${k}" value="${v}" ${a.answer === v ? 'checked' : ''}><span>${v === 'yes' ? 'Yes' : 'No'}</span></label>`).join('')}</div></fieldset>` : `<b id="lab-${k}">${name}</b>`}
         <textarea rows="2" ${kind ? `aria-label="${name} Details"` : `aria-labelledby="lab-${k}"`} placeholder="${hint}" ${kind && a.answer !== 'yes' && !a.note ? 'hidden' : ''}>${esc(a.note)}</textarea>${stamp}</div>`;
   }
@@ -1174,7 +1174,7 @@
     const w = C.WALKS[kind], day = kind === 'walkphoto' ? C.dayOf(s.photoDate) : C.pickupDay(s);
     const back = kind === 'walkpickup' && fromPickup === S.id;
     const walk = () => `${w.example ? '<div class="warnbox"><b>Example list.</b> These items are placeholders until the real checklist goes in.</div>' : ''}${highEnd().length ? `<section class="panel"><h2>High-end items from the site visit</h2><ul class="items">${highEnd().map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
-      <section class="panel">${askHtml(kind)}</section><div class="panel" id="walk-end" role="status"></div>`;
+      <section class="panel">${w.lead ? `<h2>${w.lead}</h2>` : ''}${askHtml(kind)}</section><div class="panel" id="walk-end" role="status"></div>`;
     app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="${back ? '#pickup/' : '#card/'}${esc(S.id)}" class="meta">← Back to ${back ? 'pickup' : 'the project'}</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : ''].filter(Boolean).join(', '))}</div></div>
       <div class="save-state" id="save-state" role="status"></div>${w ? walk() : visit()}<div class="row">${back ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Done</a>` : w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
     saveLine(); walkLine();
