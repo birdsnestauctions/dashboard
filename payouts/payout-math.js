@@ -333,13 +333,6 @@
     return (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
-  function dueDates(closeDate) {
-    const c = new Date(closeDate);
-    if (isNaN(c)) return null;
-    const day = 86400000;
-    return { target: new Date(c.getTime() + 21 * day), contract: new Date(c.getTime() + 30 * day) };
-  }
-
   // "Refund lot 1017 $100. ..." -> { lotNo: '1017', amount: 100 }
   function parseRefundNotes(text) {
     const out = [];
@@ -367,5 +360,5 @@
   }
 
   return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
-    money, dueDates, parseRefundNotes, suggestReason, r2, truthy };
+    money, parseRefundNotes, suggestReason, r2, truthy };
 });

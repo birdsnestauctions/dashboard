@@ -77,15 +77,12 @@
   }
 
   // ---------- shared: sale state ----------
-  function dueInfo(closeDate) {
-    const d = M.dueDates(closeDate);
-    if (!d) return { chip: '<span class="chip plain">No close date</span>', days: 9999 };
-    const days = Math.round((d.target - new Date(new Date().toDateString())) / DAY);
-    let chip;
-    if (days < 0) chip = `<span class="chip bad">${-days} day${days === -1 ? '' : 's'} past 3 weeks</span>`;
-    else if (days <= 7) chip = `<span class="chip warn">${days === 0 ? 'Due today' : `In ${days} day${days === 1 ? '' : 's'}`}</span>`;
-    else chip = `<span class="chip ok">In ${days} days</span>`;
-    return { chip, days, target: d.target, contract: d.contract };
+  function dueInfo(sale) {
+    const d = window.Scorecard.payoutDue(sale);
+    if (!d) return { chip: '<span class="chip plain">No close date</span>', days: 9999, why: '' };
+    const target = new Date(d.day + 'T12:00:00'), days = Math.round((target - new Date(new Date().setHours(12, 0, 0, 0))) / DAY);
+    const chip = days < 0 ? `<span class="chip bad">${-days} day${days === -1 ? '' : 's'} late</span>` : days <= 7 ? `<span class="chip warn">${days === 0 ? 'Due today' : `In ${days} day${days === 1 ? '' : 's'}`}</span>` : `<span class="chip ok">In ${days} days</span>`;
+    return { chip, days, target, why: d.why };
   }
   function stageOf(sale, payees) {
     if (sale.stage === 'paid') return { n: 4, text: 'Paid' };
@@ -112,7 +109,7 @@
     let total = 0, late = 0, lateN = 0, soon = 0, soonN = 0, owed = 0, open = 0, checks = 0;
     const rows = sales.map(s => {
       const payees = data.Payees.filter(p => String(p.auctionId) === String(s.auctionId));
-      const d = dueInfo(s.closeDate), est = Number(s.estPayout) || 0;
+      const d = dueInfo(s), est = Number(s.estPayout) || 0;
       total += est; checks += Number(s.checks) || 0; open += Number(s.openCount) || 0; owed += Number(s.owedByBuyers) || 0;
       if (d.days < 0) { late += est; lateN++; } else if (d.days <= 7) { soon += est; soonN++; }
       const st = stageOf(s, payees);
@@ -122,16 +119,16 @@
         <td><b>${esc(s.name)}</b>${s.needsSetup === 'yes' ? ' <span class="chip warn">Needs setup</span>' : ''}${cleanoutChip(s)}<div class="meta">${s.type === 'consignment' ? 'Consignment' : 'Estate sale'}${s.clientName ? ' · ' + esc(s.clientName) : ''}${s.saleNo ? ' · Sale ' + esc(s.saleNo) : ''}</div></td>
         <td>${fmtShort(s.closeDate)}</td><td class="r">${money(s.soldTotal)}</td><td class="r">${owedCell}</td>
         <td class="r"><b>${money(est)}</b></td><td class="r">${esc(s.checks || 0)}</td>
-        <td style="white-space:nowrap">${d.target ? fmtShort(d.target) : '—'}<br>${d.chip}<div class="meta">Contract: ${d.contract ? fmtShort(d.contract) : '—'}</div></td>
+        <td style="white-space:nowrap">${d.target ? fmtShort(d.target) : '—'}<br>${d.chip}<div class="meta">${esc(d.why)}</div></td>
         <td><div style="font-weight:500">${esc(st.text)}</div><div class="steps">${[1, 2, 3].map(i => `<i class="${i < st.n ? 'on' : ''}"></i>`).join('')}</div></td></tr>` };
     }).sort((a, b) => a.days - b.days);
     app.innerHTML = nav() + `<div class="wrap">
-      <div class="head"><div><h1>Payout</h1><div class="sub">Mail checks within 3 weeks of close; the contract allows 30 days.</div></div>
+      <div class="head"><div><h1>Payout</h1><div class="sub">Estate checks are due 28 days after pickup.</div></div>
         <div class="row"><a class="btn" href="#refunds">Refunds</a><button class="btn" data-act="add-sale">Add from BidPath</button></div></div>
       ${overHtml(data.Sales)}
       <section class="stats">
         <div class="stat lead"><div class="label">Set aside for payouts</div><div class="v">${money(total)}</div><div class="n">${sales.length} closed sale${sales.length === 1 ? '' : 's'}, ${checks} checks · estimate</div></div>
-        <div class="stat ${late ? 'bad' : ''}"><div class="label">Past 3 weeks</div><div class="v">${money(late)}</div><div class="n">${lateN} sale${lateN === 1 ? '' : 's'}</div></div>
+        <div class="stat ${late ? 'bad' : ''}"><div class="label">Past due</div><div class="v">${money(late)}</div><div class="n">${lateN} sale${lateN === 1 ? '' : 's'}</div></div>
         <div class="stat"><div class="label">Due in 7 days</div><div class="v">${money(soon)}</div><div class="n">${soonN} sale${soonN === 1 ? '' : 's'}</div></div>
         <div class="stat ${owed ? 'bad' : ''}"><div class="label">Still owed by buyers</div><div class="v">${money(owed)}</div><div class="n">Collect before paying out</div></div>
         <div class="stat"><div class="label">Open decisions</div><div class="v">${open}</div><div class="n">Refunds, tags and rates</div></div>
@@ -265,11 +262,11 @@
       S.autoSynced = true;
       try { await api('/sync', { auctionId: S.id }); S = null; await loadSale(id); S.autoSynced = true; sale = S.data.Sales[0]; } catch (e) { toast(e.message, true); }
     }
-    const r = S.result, d = dueInfo(sale.closeDate), pre = isPresale(sale), closed = isClosedSale(sale);
+    const r = S.result, d = dueInfo(sale), pre = isPresale(sale), closed = isClosedSale(sale);
     const blocking = r.flags.length;
     const sub = pre ? `Not in BidPath yet${sale.photoDate ? ' · photo day ' + fmtDate(sale.photoDate + 'T12:00:00') : ''}`
       : !closed ? `Sale ${esc(sale.saleNo)} · ${sale.bidpathStatus === 'UPCOMING' ? 'upcoming' : 'live'} in BidPath · closes ${fmtDate(sale.closeDate)}`
-      : `Sale ${esc(sale.saleNo)} · closed ${fmtDate(sale.closeDate)} · mail by ${d.target ? fmtDate(d.target) : '—'} ${d.chip} · contract deadline ${d.contract ? fmtDate(d.contract) : '—'}`;
+      : `Sale ${esc(sale.saleNo)} · closed ${fmtDate(sale.closeDate)} · mail by ${d.target ? fmtDate(d.target) : '—'} ${d.chip}${d.why ? ` · ${d.why}` : ''}`;
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><a href="#payout" class="meta">← Payout</a><h1>${esc(sale.name)}</h1>
         ${sale.presaleName && sale.presaleName !== sale.name ? `<div class="meta">${esc(sale.presaleName)}</div>` : ''}<div class="sub">${sub}</div></div>
@@ -576,11 +573,13 @@
     const blocking = S.result.flags.length;
     const printed = truthy(row.printed), checked = !!(row.checkNo && row.mailedOn), emailed = truthy(row.emailed);
     const feeState = C.feeCheck(S.data.Sales[0], S.result);
-    const ready = printed && checked && emailed && !blocking && feeState === 'ok' && p.payout > 0;
+    const cleaning = C.cleanoutLeft(S.data.Sales[0]);
+    const ready = printed && checked && emailed && !blocking && !cleaning && feeState === 'ok' && p.payout > 0;
     const mail = emailText(p, row);
     return `<div class="closeout"><div class="head"><div><h2 style="margin:0">Close out: ${esc(p.name)}</h2><div class="sub">${money(p.payout)} · ${p.soldCount} lots${p.email ? ' · ' + esc(p.email) : ''}</div></div>
       <button class="btn small" data-select="">Close</button></div>
       ${blocking ? `<div class="badbox">${blocking} decision${blocking === 1 ? '' : 's'} still open on this sale. You can print a draft, but you can’t mark it paid until they’re resolved.</div>` : ''}
+      ${cleaning && !row.paidAt ? '<div class="badbox">The payout has to wait until the cleanout is finished. <button class="btn small" data-act="cleanout-done">Cleanout finished</button></div>' : ''}
       ${feeState !== 'ok' && !row.paidAt ? `<div class="badbox">${feeState === 'changed' ? 'A fee changed after the fee check, so it needs another look.' : 'The fee check hasn’t been done yet.'} <button class="btn small" data-act="go-check">Go to the fee check</button></div>` : ''}
       ${row.paidAt ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid ${fmtDate(row.paidAt)} by ${esc(row.paidBy)}, check #${esc(row.checkNo)}.</div>` : ''}
       <div class="step ${printed ? 'done' : ''}"><div class="num">${printed ? '✓' : '1'}</div><div><h3>Print the client statement</h3>
@@ -598,7 +597,7 @@
         <div class="row" style="margin-top:8px"><button class="btn" data-missive ${p.email ? '' : 'disabled'}>Create draft in Missive</button><button class="btn" data-copy-mail>Copy email</button>
         <button class="btn ${emailed ? 'primary' : ''}" data-payee-toggle="emailed">${emailed ? 'Sent ✓' : 'Mark as sent'}</button></div></div></div>
       <div class="step"><div class="num">4</div><div><h3>Mark paid</h3>
-        <p class="meta">${ready ? 'Everything is done. This records the payment and locks it in.' : 'Available once the statement is printed, the check is recorded, the email is sent, the fee check is done, and nothing on the sale needs a decision.'}</p>
+        <p class="meta">${ready ? 'Everything is done. This records the payment and locks it in.' : 'Available once the statement is printed, the check is recorded, the email is sent, the fee check and any cleanout are done, and nothing on the sale needs a decision.'}</p>
         <button class="btn primary" data-payee-paid ${ready && !row.paidAt ? '' : 'disabled'}>Mark paid</button></div></div></div>`;
   }
   async function savePayee(fields) {
@@ -856,16 +855,16 @@
     data.Sales.filter(s => !isDone(s)).forEach(s => {
       const mine = x => String(x.auctionId) === String(s.auctionId), c = C.contractState(s), ph = C.phaseOf(s);
       if (ph === 'payout') {
-        const d = dueInfo(s.closeDate).days, n = Number(s.openCount) || 0;
-        if (d < 0) add(0, s, `The payout is ${-d} day${d === -1 ? '' : 's'} past 3 weeks`, '#sale/' + s.auctionId);
+        const d = dueInfo(s).days, n = Number(s.openCount) || 0;
+        if (d < 0) add(0, s, `The payout is ${-d} day${d === -1 ? '' : 's'} late`, '#sale/' + s.auctionId);
         else if (d <= 7) add(2, s, d ? `The payout is due in ${d} day${d === 1 ? '' : 's'}` : 'The payout is due today', '#sale/' + s.auctionId);
         if (n) add(3, s, `${n} payout decision${n === 1 ? '' : 's'} to make`, '#sale/' + s.auctionId);
       }
       const n = C.openItems((data.Notes || []).filter(mine)).length;
       if (n) add(1, s, `${n} problem${n === 1 ? '' : 's'} or request${n === 1 ? '' : 's'} to follow up`);
       if (ph === 'cleanout') {
-        const d = dueInfo(s.closeDate).days;
-        add(d < 0 ? 0 : d <= 7 ? 2 : 6, s, `Finish the cleanout. The payout is ${d < 0 ? `${-d} day${d === -1 ? '' : 's'} past 3 weeks` : `due in ${d} day${d === 1 ? '' : 's'}`}`);
+        const d = dueInfo(s).days;
+        add(d < 0 ? 0 : d <= 7 ? 2 : 6, s, `Finish the cleanout. The payout is ${d < 0 ? `${-d} day${d === -1 ? '' : 's'} late` : `due in ${d} day${d === 1 ? '' : 's'}`}`);
       }
       if (s.type !== 'consignment' && ph !== 'quotes' && ph !== 'payout') {
         const answers = (data.Answers || []).filter(mine), house = C.progress(answers, 'house'), pd = C.dayOf(s.photoDate), t = today();

@@ -50,6 +50,16 @@
     if (sale.bidpathStatus === 'IN_PROGRESS') return 'live';
     return !sale.bidpathStatus || sale.bidpathStatus === 'CLOSED' ? (cleanoutLeft(sale) ? 'cleanout' : 'payout') : 'prep';
   }
+  // When the check is due. Estate contracts say within 28 days after pickup, and a cleanout doesn't move that.
+  // With no pickup date it counts from the close instead. Consignments have no pickup, so they stay at 3 weeks after close.
+  const PAY_DAYS = 28;
+  function payoutDue(sale) {
+    const pick = dayOf(sale.pickupDate), close = closeDay(sale), cons = sale.type === 'consignment';
+    const from = !cons && isDay(pick) ? pick : close;
+    if (!isDay(from)) return null;
+    const d = new Date(from + 'T12:00:00'); d.setDate(d.getDate() + (cons ? 21 : PAY_DAYS));
+    return { day: isoDay(d), why: cons ? '3 weeks after close' : from === pick && isDay(pick) ? `${PAY_DAYS} days after pickup` : `${PAY_DAYS} days after close, no pickup date yet` };
+  }
   // The close date has passed but the project hasn't moved to payout yet.
   function auctionOver(sale, today) {
     const d = closeDay(sale);
@@ -341,7 +351,7 @@
     const out = [], rows = feeLines(result);
     if (!sale.feesConfirmedAt && sale.type !== 'consignment') out.push('Nobody has entered the agreed fees from the contract yet, so there is nothing to check the payout against.');
     if (sale.cleanout === 'yes' && !rows.some(f => f.row && isCleanoutFee(f.row))) out.push('This job has a cleanout, but no cleanout fee is logged.');
-    if (cleanoutLeft(sale)) out.push('The cleanout isn’t marked finished yet, so its final cost may still change.');
+    if (cleanoutLeft(sale)) out.push('The cleanout isn’t marked finished yet, so the payout has to wait and its final cost may still change.');
     result.payees.flatMap(p => p.deposits || []).filter(d => d.status === 'waiting').forEach(d => out.push(`A ${money(d.amount)} deposit was asked for but never marked received.`));
     const min = Number(sale.minFee) || 0;
     // The contract compares gross auction proceeds to the minimum service fee, and the client owes the difference.
@@ -351,5 +361,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, ASKED, answerOf, answered, progress, hasCode, journey, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, ASKED, answerOf, answered, progress, hasCode, journey, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
