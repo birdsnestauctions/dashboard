@@ -923,15 +923,15 @@
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
       ${C.auctionOver(s) ? overHtml([s]) : ''}
       <div class="top-two"><section class="panel"><div id="glance">${glanceHtml(s)}</div>
-        ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add or change contacts', contactsHtml())}${inner('details', 'Edit project details', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
+        ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
       ${job ? stage('planning', 'Planning notes', askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning')) + stage('house', 'Photo day', `<p class="meta" style="margin:0 0 4px">Fill in what matters and skip the rest. It saves on its own. Keep door, alarm and lockbox codes in Slack.</p>${askHtml('house')}`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house')) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
       ${stage('card-fees', feesTitle(s, est || lost), `${cardFeesHtml(s, est)}
         ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div data-fees-box>${feesHtml()}</div></div>`}
-        ${lost ? '' : `<div class="part" data-part="deposit"><h3>Deposit</h3><div id="deposits">${depositHtml(s)}</div></div>`}
-        ${est || lost ? '' : `<div class="part" data-part="removed"><h3>Removed items</h3>${removedHtml()}</div>`}`, est || lost || ['payout', 'paid'].includes(C.phaseOf(s)))}
+        ${est || lost ? '' : `<div class="part" data-part="removed"><h3>Removed items</h3>${removedHtml()}</div>`}
+        ${lost ? '' : `<div class="part" data-part="deposit"><h3>Deposit</h3><div id="deposits">${depositHtml(s)}</div></div>`}`, est || lost || ['payout', 'paid'].includes(C.phaseOf(s)))}
     </div>`;
     const old = S.follow && S.follow.at && Date.now() - new Date(S.follow.at) > 300000;
     if (s.slackFile && s.stage !== 'paid' && (!S.follow || old)) followSlack();
