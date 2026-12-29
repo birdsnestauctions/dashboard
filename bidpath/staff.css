@@ -90,6 +90,8 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
   #main #lot-images-basic img { height: 200px !important; width: auto !important; max-width: none !important; margin: 0 10px 10px 0 !important; border-radius: 6px; }
   .manage-inventory-items #main table.datagrid td img[src*="/images/lot/"] { height: 150px !important; width: auto !important; max-width: none !important; border-radius: 6px; }
 
+  .manage-inventory-items #main table.datagrid td:nth-child(3) { min-width: 112px !important; max-width: 130px !important; overflow-wrap: anywhere; }
+
   /* One invoice opened up: wider, and the smallest print on the site made readable */
   .manage-invoices-view #main .invoice-detail { width: 1180px !important; max-width: 100% !important; }
   .manage-invoices-view #main .invoice-detail td, .manage-invoices-view #main .invoice-detail th,
