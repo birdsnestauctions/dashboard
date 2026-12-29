@@ -827,15 +827,13 @@
     const total = r.auctions.reduce((t, a) => t + (a.bids || 0), 0);
     el.innerHTML = `<div class="head" style="margin-bottom:6px"><h2 style="margin:0">Live auctions</h2></div>
       ${r.auctions.length ? `<p style="margin:0 0 6px"><b>${money(total)}</b> in current bids across ${r.auctions.length} auction${r.auctions.length === 1 ? '' : 's'}.</p>${r.auctions.map(a => `<div class="fee-line"><div><b>${esc(a.name)}</b><div class="meta">${esc(a.lots)} lots, closes ${fmtDate(a.closeDate) === '—' ? 'on a date BidPath didn’t give' : new Date(a.closeDate).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div></div><div class="r"><b>${a.bids == null ? '—' : money(a.bids)}</b></div></div>`).join('')}
-      <p class="meta" style="margin:8px 0 0">From BidPath at ${new Date(r.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. Bids aren’t final until an auction closes.</p>` : '<p class="empty">No auctions are live right now.</p>'}`;
+      <p class="meta" style="margin:8px 0 0">From BidPath at ${new Date(r.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</p>` : '<p class="empty">No auctions are live right now.</p>'}`;
   }
 
   // ---------- home ----------
   // Links anyone may see. Private ones, like the SOP notebook, are added on the page and kept in the payout sheet, because this file is public.
   const TOOLS = [
-    { title: 'Staff dashboard', url: 'https://birdsnestauctions.github.io/dashboard/', note: 'Live and closed auctions, invoices' },
     { title: 'Auction namer', url: 'https://birdsnestauctions.github.io/auctionnamer/', note: 'Name a new auction' },
-    { title: 'Sort tool', url: 'https://birdsnestauctions.github.io/sort-tool/', note: 'Sort lots' },
     { title: 'Catalog check', url: 'https://birdsnestauctions.github.io/qc-tool/', note: 'Check a catalog before it goes live' },
   ];
   let homeLinks = [], addingLink = false;
@@ -956,8 +954,9 @@
         <textarea rows="2" ${yn ? `aria-label="${q} Details"` : `aria-labelledby="lab-${k}"`} placeholder="${hint}" ${yn && a.answer !== 'yes' && !a.note ? 'hidden' : ''}>${esc(a.note)}</textarea>
         <div class="meta" data-ask-stamp>${askStamp(a)}</div></div>`; }).join('')}</div>`;
   }
+  const strategy = () => { const t = C.QUESTIONS.profile[0][3].find(x => x[0] === C.answerOf(S.data.Answers, 'propertyType').answer); return t ? `<b>Strategy:</b> ${t[2]}` : ''; };
   const profileHtml = () => `<div class="picks">${C.QUESTIONS.profile.map(([k, q, , list]) => { const a = C.answerOf(S.data.Answers, k);
-    return `<div data-ask="${k}" role="group" aria-label="${q}"><b>${q}</b><div class="pick">${list.map(([v, label]) => `<button type="button" data-pick="${v}" aria-pressed="${a.answer === v}">${label}</button>`).join('')}</div><div class="meta" data-ask-stamp>${askStamp(a)}</div></div>`; }).join('')}</div>`;
+    return `<div data-ask="${k}" role="group" aria-label="${q}"><b>${q}</b><div class="pick">${list.map(([v, label]) => `<button type="button" data-pick="${v}" aria-pressed="${a.answer === v}">${label}</button>`).join('')}</div>${k === 'propertyType' ? `<p class="plan" aria-live="polite" id="strategy">${strategy()}</p>` : ''}<div class="meta" data-ask-stamp>${askStamp(a)}</div></div>`; }).join('')}</div>`;
   const planTitle = () => { const p = C.picked(S.data.Answers); return `Planning notes${p.length ? ` <span class="meta">${p.join(', ')}</span>` : ''}`; };
   function cleanStageHtml(s) {
     const over = C.phaseOf(s) === 'cleanout', fee = C.feeLines(S.result).filter(f => f.row && C.isCleanoutFee(f.row));
@@ -1006,6 +1005,7 @@
       pick.parentElement.querySelectorAll('[data-pick]').forEach(b => b.setAttribute('aria-pressed', String(on && b === pick)));
       saveAnswer(pick.closest('[data-ask]').dataset.ask, { answer: on ? pick.dataset.pick : '' });
       const line = document.querySelector('#planning > summary'); if (line) line.innerHTML = planTitle();
+      const how = document.getElementById('strategy'); if (how) how.innerHTML = strategy();
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;

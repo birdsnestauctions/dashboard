@@ -286,12 +286,12 @@
 
   // ---------- what the project manager writes down ----------
   // yesNo questions take a yes or no plus details. The rest are just text. Each answer keeps its own name and time.
-  // A list in the fourth place means one tap picks an answer, and a second tap clears it.
+  // A list in the fourth place means one tap picks an answer, and a second tap clears it. A choice's third part is what to do about it.
   const QUESTIONS = {
     profile: [
-      ['propertyType', 'Property type', '', [['curated', 'Curated downsize'], ['highend', 'High-end property'], ['cluttered', 'Cluttered, lots of sorting'], ['average', 'Average estate, mixed values']]],
+      ['propertyType', 'Property type', '', [['curated', 'Curated downsize', 'Most of it is worth selling. List the better pieces individually and group the smalls.'], ['highend', 'High-end property', 'Research the standout pieces and list them individually.'], ['cluttered', 'Cluttered, lots of sorting', 'Sweep for valuables, then box lot by room.'], ['average', 'Average estate, mixed values', 'Pull the standouts, group the rest sensibly and limit handling.']]],
       ['estateSize', 'Full or partial estate', '', [['full', 'Full estate'], ['partial', 'Partial estate']]],
-      ['fullness', 'How full is the home?', '', [['light', 'Lightly filled'], ['average', 'Average'], ['packed', 'Packed']]],
+      ['fullness', 'How full is the home?', '', [['light', 'Uncluttered or curated'], ['average', 'Average'], ['packed', 'Packed']]],
     ],
     planning: [
       ['property', 'About the property', 'What should the team know before they get there?'],
