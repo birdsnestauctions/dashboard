@@ -68,7 +68,7 @@
     const d = new Date(from + 'T12:00:00'); d.setDate(d.getDate() + PAY_DAYS);
     return { day: isoDay(d), why: isDay(pick) ? `${PAY_DAYS} days after pickup` : `${PAY_DAYS} days after close, no pickup date yet` };
   }
-  // The close date has passed but the project hasn't moved to payout yet.
+  // The close date has passed but the project hasn't moved on. Linked ones move by themselves, so this mostly means it isn't linked to BidPath.
   function auctionOver(sale, today) {
     const d = closeDay(sale);
     return ['prep', 'live'].includes(phaseOf(sale)) && isDay(d) && d < (today || isoDay(new Date()));
@@ -388,7 +388,7 @@
     const t = today || isoDay(new Date()), ago = d => Math.round((new Date(t + 'T12:00:00') - new Date(d + 'T12:00:00')) / DAY), plural = n => `${n} day${n === 1 ? '' : 's'}`;
     const c = contractState(sale, t), made = new Date(sale.createdAt), signed = isDay(dayOf(sale.contractDate)) ? dayOf(sale.contractDate) : isNaN(made) ? t : isoDay(made);
     if (sale.stage === 'estimate') return c && c.late ? `The contract hasn’t been signed after ${plural(c.days)}` : '';
-    if (auctionOver(sale, t)) return 'The auction is over, but this hasn’t moved on yet';
+    if (auctionOver(sale, t)) return /^P/.test(String(sale.auctionId)) ? 'The auction is over, but this isn’t linked to BidPath yet' : 'The close date has passed, but BidPath hasn’t confirmed the auction is closed';
     const ph = phaseOf(sale), due = payoutDue(sale), clean = dayOf(sale.cleanoutDate);
     if ((ph === 'cleanout' || ph === 'payout') && due && due.day < t) return `The payout is ${plural(ago(due.day))} late`;
     if (ph === 'cleanout' && isDay(clean) && clean < t) return 'The cleanout day has passed, but it isn’t marked finished';

@@ -126,7 +126,6 @@
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><h1>Payout</h1><div class="sub">Checks are due 28 days after pickup.</div></div>
         <div class="row"><a class="btn" href="#refunds">Refunds</a><a class="btn" href="#paid">Paid</a><button class="btn" data-act="add-sale">Add from BidPath</button></div></div>
-      ${overHtml(data.Sales)}
       <section class="stats">
         <div class="stat lead"><div class="label">Set aside for payouts</div><div class="v">${money(total)}</div><div class="n">${sales.length} closed sale${sales.length === 1 ? '' : 's'}, ${checks} checks · estimate</div></div>
         <div class="stat ${late ? 'bad' : ''}"><div class="label">Past due</div><div class="v">${money(late)}</div><div class="n">${lateN} sale${lateN === 1 ? '' : 's'}</div></div>
@@ -785,7 +784,6 @@
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><h1>Projects</h1><div class="sub">Everything about a project in one place, from the signed contract to the payout.</div></div>${NEW_BUTTONS}</div>
       <label class="field" for="card-q">Find a project<input type="text" id="card-q" placeholder="Street, town, client or phone" autocomplete="off" style="font-size:16px;padding:11px 12px"></label>
-      ${overHtml(all)}
       <section class="panel" id="slack-new" hidden></section>
       <section class="panel" data-group><h2>Active projects</h2>${active.map(line).join('') || '<p class="empty">No active projects.</p>'}</section>
       ${closed.length ? `<details class="panel fold" id="closed-list" data-group><summary>Closed auctions (${closed.length})</summary><div>${closed.map(line).join('')}</div></details>` : ''}
@@ -824,12 +822,18 @@
       <section class="panel"><h2>${list.length} project${list.length === 1 ? '' : 's'}</h2>${(k === 'quotes' ? byOldest(list) : bySoonest(list)).map(s => cardLine(s, data)).join('') || `<p class="empty">${PHASE_TEXT[k][1]}</p>`}</section>
       ${gone.length ? `<details class="panel fold"><summary>Deleted quotes (${gone.length})</summary><div>${gone.map(s => `<div class="fee-line"><div><b>${esc(s.name)}</b><div class="meta">${esc(s.clientName)}</div></div><div class="row"><a class="btn small" href="#card/${esc(s.auctionId)}">Open</a><button class="btn small" data-quote-back="${esc(s.auctionId)}">Put it back</button></div></div>`).join('')}</div></details>` : ''}</div>`;
   }
-  // The close date has passed, so the next step is payout. One button takes it there.
-  function overHtml(sales) {
-    const over = sales.filter(s => C.auctionOver(s));
-    return over.length ? `<section class="panel" id="over"><h2>Auction over, ready for the next step</h2>${over.map(s => `<div class="fee-line"><div><b><a href="#card/${esc(s.auctionId)}">${esc(s.name)}</a></b><div class="meta">Closed ${weekday(C.closeDay(s))}${isPresale(s) ? '. Not linked to BidPath yet, so choose its auction next' : ''}</div></div>
-      <button class="btn small primary" data-to-payout="${esc(s.auctionId)}">${C.cleanoutLeft(s) ? 'Move to cleanout' : 'Move to payout'}</button></div>`).join('')}</section>` : '';
+  // Closed auctions move to cleanout or payout by themselves. Each list asks as it opens, then shows the change.
+  let stuck = {}; // linked auctions past their close date that BidPath hasn't let through, and why
+  const STUCK = { open: 'The close date has passed, but BidPath still shows this auction as open', invoices: 'The auction is over. Someone whose BidPath login can see invoices needs to open it', error: 'The auction is over, but BidPath didn’t answer. Open it to try again' };
+  async function moveClosed() {
+    const at = location.hash;
+    let r; try { r = await api('/move-closed', {}); } catch (e) { return; }
+    const was = JSON.stringify(stuck); stuck = Object.fromEntries(r.waiting.map(x => [x.id, x.why]));
+    if (r.moved.length) toast(r.moved.length === 1 ? `${r.moved[0].name} closed and moved to ${r.moved[0].to}.` : `${r.moved.length} auctions closed and moved on.`);
+    const q = document.getElementById('card-q'), busy = document.querySelector('.modal-bg') || (q && q.value) || document.getElementById('link-form');
+    if ((r.moved.length || JSON.stringify(stuck) !== was) && location.hash === at && !busy) { movedNow = true; route(); }
   }
+  let movedNow = false; // the redraw after a move doesn't need to ask again
   // Bids and lot counts straight from BidPath.
   async function showLive() {
     let r, err; try { r = await api('/live'); } catch (e) { err = e.message; }
@@ -855,9 +859,11 @@
   }
   // What a person should do next, most urgent first.
   function toDo(data) {
-    const out = [], add = (rank, s, text, to) => out.push({ rank, s, text, to: to || '#card/' + s.auctionId });
+    const out = [], add = (rank, s, text, to, fix) => out.push({ rank, s, text, fix, to: to || '#card/' + s.auctionId });
     data.Sales.filter(s => !isDone(s)).forEach(s => {
       const mine = x => String(x.auctionId) === String(s.auctionId), c = C.contractState(s), ph = C.phaseOf(s);
+      if (C.auctionOver(s) && !linked(s)) add(0.5, s, 'The auction is over, but it isn’t linked to BidPath', '#sale/' + s.auctionId, 'Choose the auction');
+      else if (stuck[s.auctionId] && C.auctionOver(s)) add(1, s, STUCK[stuck[s.auctionId]], '#sale/' + s.auctionId, 'Open it');
       if (ph === 'payout') {
         const d = dueInfo(s).days, n = Number(s.openCount) || 0;
         if (d < 0) add(0, s, `The payout is ${-d} day${d === -1 ? '' : 's'} late`, '#sale/' + s.auctionId);
@@ -916,8 +922,7 @@
       <div class="head"><div><h1>Home</h1><div class="script">${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div></div><div class="row"><a class="btn" href="#cards">Find a project</a><button class="btn primary" data-act="new-card">New project</button></div></div>
       ${pickLate}
       <section class="stats phases">${tile('quotes', count('quotes'), unsigned ? `${unsigned} waiting on a signature` : 'None waiting')}${tile('cards', active, `Active, ${count('live')} live now`)}${tile('cleanout', count('cleanout'), 'After the auction closes')}${tile('payout', count('payout'), pay.length ? `About ${money(owed)} to pay out` : 'Nothing to pay out')}</section>
-      ${overHtml(data.Sales)}
-      <div class="two"><section class="panel" id="todo"><h2>Needs attention</h2>${shown.map(x => `<a class="todo" href="${esc(x.to)}"><b>${esc(x.s.name)}</b><span class="${x.rank < 2 ? 'late' : ''}">${esc(x.text)}</span></a>`).join('') || '<p class="empty">Nothing right now.</p>'}${todo.length > shown.length ? `<button class="btn small" data-act="all-todo" style="margin-top:10px">Show ${todo.length - shown.length} more</button>` : ''}</section>
+      <div class="two"><section class="panel" id="todo"><h2>Needs attention</h2>${shown.map(x => `<a class="todo" href="${esc(x.to)}"><b>${esc(x.s.name)}</b><span class="${x.rank < 2 ? 'late' : ''}">${esc(x.text)}</span>${x.fix ? `<span class="btn small">${x.fix}</span>` : ''}</a>`).join('') || '<p class="empty">Nothing right now.</p>'}${todo.length > shown.length ? `<button class="btn small" data-act="all-todo" style="margin-top:10px">Show ${todo.length - shown.length} more</button>` : ''}</section>
         <div style="display:grid;gap:18px;align-content:start"><section class="panel" id="live-now"><h2>Live auctions</h2><p class="empty">Checking BidPath…</p></section>
         <section class="panel"><h2>Next 7 days</h2>${soon.map(([d, k, s]) => `<a class="todo" href="#card/${esc(s.auctionId)}"><b>${weekday(d)}</b><span>${C.DATES[k]}, ${esc(s.name)}</span></a>`).join('') || '<p class="empty">Nothing scheduled.</p>'}</section></div></div>
       <section class="panel" id="tools"><h2>Tools and links</h2><div id="tool-list">${toolsHtml()}</div></section></div>`;
@@ -953,7 +958,6 @@
         <div id="progress">${progressHtml(s)}</div></div>
       ${contractHtml(s)}
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
-      ${C.auctionOver(s) ? overHtml([s]) : ''}
       <div class="top-two"><section class="panel"><div id="glance">${glanceHtml(s)}</div>
         ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
@@ -1043,7 +1047,7 @@
     if (s.stage === 'lost') return '';
     const steps = Object.keys(C.STEPS).filter(k => k !== 'cleanout' || hasCleanout(s)), at = steps.indexOf(C.stepOf(s)), paid = s.stage === 'paid', why = C.stalled(s);
     return `<div class="bar-row ${why ? 'stuck' : ''}"><div class="track-bar" aria-hidden="true">${steps.map((k, i) => `<i class="${paid || i < at ? 'on' : i === at ? 'now' : ''}"></i>`).join('')}</div>
-      <div class="meta">Now: <b id="card-now">${esc(stepText(s))}</b>${why ? ` <span class="why">Stalled. ${esc(why)}.</span>` : ''}</div></div>`;
+      <div class="meta">Now: <b id="card-now">${esc(stepText(s))}</b>${why ? ` <span class="why">Stalled. ${esc(why)}.</span>` : ''}${C.auctionOver(s) && isPresale(s) ? ` <a class="btn small" href="#sale/${esc(S.id)}">Choose the auction</a>` : ''}</div></div>`;
   }
   const inner = (k, title, body) => `<details class="inner" data-fold="${k}" ${cardOpen[k] ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
   const stage = (k, title, body, open) => `<details class="panel fold" id="${k}" data-fold="${k}" ${(cardOpen[k] === undefined ? open : cardOpen[k]) ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
@@ -1640,15 +1644,6 @@
       try { await save('Links', [{ id: ld.dataset.linkDel, removed: 'yes' }]); homeLinks = homeLinks.filter(l => l.id !== ld.dataset.linkDel); document.getElementById('tool-list').innerHTML = toolsHtml(); } catch (err) { toast(err.message, true); }
       return;
     }
-    const tp = t.closest('[data-to-payout]');
-    if (tp) {
-      const id = tp.dataset.toPayout;
-      if (/^P/.test(id)) { location.hash = '#sale/' + id; return; } // choosing its BidPath auction is the next step there
-      const was = tp.textContent, clean = /cleanout/.test(was); tp.disabled = true; tp.textContent = 'Checking BidPath…';
-      try { const r = await api('/sync', { auctionId: id }); S = null; if (r.closed) location.hash = (clean ? '#card/' : '#sale/') + id; else { toast('BidPath still shows this auction as open, so it can’t move yet.', true); route(); } }
-      catch (err) { tp.disabled = false; tp.textContent = was; toast(err.message, true); }
-      return;
-    }
     if (act === 'card-reopen') return saveSale({ stage: 'estimate' }, 'Quote is back.');
     if (act === 'edit-agreed') { cardOpen.agreed = true; return rerender(); }
     if (act === 'fees-checked') { const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED'); if (due.length === 1) { S.selected = due[0].key; jump = 'closeout'; } }
@@ -1756,6 +1751,7 @@
     if (parts[0] === 'card' && parts[1]) return renderCard(parts[1]);
     if (parts[0] === 'pickup' && parts[1]) return renderPickup(parts[1]);
     if (FORMS.includes(parts[0]) && parts[1]) return renderForm(parts[0], parts[1]);
+    if (TABS.some(t => t[0] === parts[0])) { if (!keep && !movedNow) moveClosed(); movedNow = false; }
     if (['cards', 'prep', 'live'].includes(parts[0])) return renderCards();
     if (['quotes', 'cleanout'].includes(parts[0])) return renderPhase(parts[0]);
     if (parts[0] === 'sale' && parts[1]) return renderSale(parts[1]);
