@@ -49,17 +49,22 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
 
 /* Section bars */
 #main legend, #main .searchfilters > h1 { background: #567a7b !important; }
+#main legend, #main legend a, #main .searchfilters > h1, #main .searchfilters > h1 a { color: #fff !important; }
+#main .searchfilters > h1, #main .searchfilters > h1 a { font-size: 17px !important; }
+
+/* Filter boxes: white instead of gray */
+#main .custom-group .group, #main .search-options .group { background: #fff !important; }
+
+/* "Viewing items 1-50" and page numbers */
+#main .caption-results, #main table.datagrid caption, #main table.datagrid caption *, #main .left, #main .right { font-size: 15px !important; }
 
 /* ---------- Lots, Invoices, Users: extra room (computer screens) ---------- */
 @media (min-width: 1000px) {
-  .manage-auctions-lots #main .search-options .group,
-  .manage-invoices-index #main .search-options .group,
-  .manage-users-index #main .search-options .group { background: #fff !important; }
-
   /* Edit and delete icons: bigger, further apart */
   .manage-auctions-lots #main table.datagrid td .editlink, .manage-invoices-index #main table.datagrid td .editlink, .manage-users-index #main table.datagrid td .editlink { margin-right: 14px !important; }
   .manage-auctions-lots #main table.datagrid td .deletelink, .manage-invoices-index #main table.datagrid td .deletelink, .manage-users-index #main table.datagrid td .deletelink { margin-right: 14px !important; }
 
   /* Invoices: stop the buyer's email being cut off, give the sale name room */
   .manage-invoices-index #main table.datagrid .user-info { width: auto !important; min-width: 230px; overflow: visible !important; }
+  .manage-invoices-index #main table.datagrid td:nth-child(5) { min-width: 230px; }
 }
