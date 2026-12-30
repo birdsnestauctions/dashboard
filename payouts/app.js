@@ -571,7 +571,7 @@
         <label class="field" for="rm-qty">How many items were removed?<input type="number" id="rm-qty" min="0" step="1" required inputmode="numeric" placeholder="Number of items" value="${row ? esc(only.removed) : ''}" style="width:170px"></label>
         <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" value="${row ? esc(row.note) : ''}" placeholder="Optional"></label>
         <button class="btn" type="submit">${now ? 'Update' : 'Save'}</button></div>
-        <span class="meta">This is a count of items, not dollars. The chart sets the fee. To take off a dollar amount, use <button type="button" class="btn small link" data-act="add-fee" style="padding:0">Add another fee</button> below.<br>Enter the total for the whole job. You decide which items count. Saving a new number replaces the old one, and 0 clears it.</span>
+        <span class="meta">This is a count of items, not dollars. The chart sets the fee. To take off a dollar amount, use <button type="button" class="btn small link" data-act="add-fee" style="padding:0">Add another fee</button> below.<br>Enter the total for ${S.only ? 'this consignor' : 'the whole job'}. You decide which items count. Saving a new number replaces the old one, and 0 clears it.</span>
         <div id="rm-sure"></div></form>`;
   }
 
