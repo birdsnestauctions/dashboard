@@ -7,7 +7,7 @@
   const API = (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && qs.get('api')) || 'https://bna-proxy.onrender.com/payouts/api';
   const REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJv0xlwrWt44kRfNifnhs712o';
   const WEBSITE = 'www.birdsnestauctions.com';
-  const CONTACT = 'hello@birdsnestauctions.com';
+  const CONTACT = 'hello@birdsnestauctions.com', PHONE = '603-556-8295'; // the number on the website
   const DAY = 86400000;
   const app = document.getElementById('app');
 
@@ -675,7 +675,7 @@
         <button class="btn primary" data-act="print">Print or save as PDF</button></div></div>
       ${pending ? `<div class="badbox noprint">${pending} decision${pending === 1 ? '' : 's'} still open on this sale, so this statement is a draft.</div>` : ''}
       <div class="sheet">
-        <header class="band"><img src="logo.webp" alt="Bird’s Nest Auctions">
+        <header class="band"><div class="from"><img src="logo.webp" alt="Bird’s Nest Auctions"><div>${PHONE}<br>${CONTACT}<br>${WEBSITE}</div></div>
           <div style="text-align:right"><h1>Settlement Statement</h1>${internal ? '<span class="tag">Internal view</span>' : ''}${pending ? '<span class="tag" style="margin-left:6px">Draft</span>' : ''}</div></header>
         <div class="inner">
           <section class="meta4">
@@ -695,7 +695,8 @@
           <section><h2>Lots sold</h2><div class="tbl"><table class="ledger"><thead><tr><th>Lot</th><th>Title</th><th class="r">Sold for</th></tr></thead>
             <tbody>${lots.map(l => `<tr><td>${esc(l.lot.lotNo)}</td><td>${esc(l.lot.name)}${l.cls !== 'general' ? ` <span style="font-size:11px;color:#3d6061;font-weight:600">· ${esc(M.CLASS_NAME[l.cls])}</span>` : ''}</td><td class="r">${money(l.price)}</td></tr>`).join('')}</tbody>
             <tfoot><tr><td></td><td>Total, ${lots.length} lots</td><td class="r">${money(soldFor)}</td></tr></tfoot></table></div></section>
-          <footer><p class="bye">We are delighted you chose us to help - thank you for your trust.<br>Wishing you all the best in the days ahead.</p><p>Questions about this statement? Contact us at ${CONTACT}.<br>${WEBSITE}</p></footer>
+          <footer><p class="bye">We are delighted you chose us to help - thank you for your trust.<br>Wishing you all the best in the days ahead.</p>
+            <div class="contact"><div class="ask-us">Questions about your statement?</div><div>Call or text <b>${PHONE}</b></div><div>Email <b>${CONTACT}</b></div></div></footer>
         </div></div></div>`;
   }
 
