@@ -64,7 +64,7 @@
   // ---------- login ----------
   function renderLogin(msg) {
     app.innerHTML = `<div class="wrap"><div class="login panel"><img src="logo.webp" alt="Bird’s Nest Auctions">
-      <h1>Bird’s Nest projects</h1><p class="sub">Sign in with your BidPath login.</p>
+      <h1>Bird’s Nest Project Tracker</h1><p class="sub">Sign in with your BidPath login.</p>
       ${msg ? `<div class="warnbox">${esc(msg)}</div>` : ''}
       <form id="login-form"><label class="field" for="lg-user">BidPath username<input type="text" id="lg-user" autocomplete="username" required></label>
       <label class="field" for="lg-pass">Password<input type="password" id="lg-pass" autocomplete="current-password" required></label>
