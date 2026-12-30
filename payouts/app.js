@@ -134,18 +134,27 @@
   const hasCleanout = s => s.cleanout === 'yes';
   const cleanoutDay = s => String(s.cleanoutDate || '').slice(0, 10);
   const cleanoutChip = s => hasCleanout(s) ? ` <span class="chip warn">Cleanout${cleanoutDay(s) ? ' ' + fmtShort(cleanoutDay(s) + 'T12:00:00') : ''}</span>` : '';
+  const payeeHref = (id, key) => `#sale/${esc(id)}/${encodeURIComponent(key)}`;
   async function renderPayouts() {
     loading('Loading payouts…');
     let data;
     try { data = await api('/overview'); } catch (e) { return fail(e); }
     const sales = data.Sales.filter(s => window.Scorecard.phaseOf(s) === 'payout');
     let total = 0, late = 0, lateN = 0, soon = 0, soonN = 0, owed = 0, open = 0, checks = 0;
+    // One line for each consignor on a consignment auction. BNA's own items don't get one.
+    const consignorRow = (s, p) => {
+      const n = Number(p.openCount) || 0, amt = Number(p.payout) || 0;
+      const st = p.paidAt ? `<span class="chip ok">Paid ${fmtShort(p.paidAt)}</span>` : amt < 0 ? '<span class="chip bad">Owes us</span>' : n ? `<span class="chip warn">${n} decision${n === 1 ? '' : 's'} needed</span>` : p.checkNo ? `<span class="chip warn">Check #${esc(p.checkNo)}</span>` : truthy(p.printed) ? '<span class="chip warn">Closing out</span>' : String(p.openCount ?? '') === '' ? '<span class="chip plain">Open to check</span>' : '<span class="chip plain">Ready to close out</span>';
+      return `<tr class="click payee-row" data-go="${payeeHref(s.auctionId, p.payeeKey)}"><td colspan="4"><a href="${payeeHref(s.auctionId, p.payeeKey)}"><b>${esc(p.name || p.payeeKey)}</b></a><div class="meta">${esc(s.name)}</div></td>
+        <td class="r"><b>${money(amt)}</b></td><td></td><td></td><td>${st}</td></tr>`;
+    };
     const rows = sales.map(s => {
       const payees = data.Payees.filter(p => String(p.auctionId) === String(s.auctionId));
       const d = dueInfo(s), est = Number(s.estPayout) || 0;
       total += est; checks += Number(s.checks) || 0; open += Number(s.openCount) || 0; owed += Math.max(0, Number(s.owedByBuyers) || 0);
       if (d.days < 0) { late += est; lateN++; } else if (d.days <= 7) { soon += est; soonN++; }
-      const st = stageOf(s, payees);
+      const st = stageOf(s, payees), cons = s.type === 'consignment' ? payees.filter(p => p.rate !== 'house' && !['CLIENT', 'UNASSIGNED', 'BNA'].includes(String(p.payeeKey)) && (Number(p.payout) || p.paidAt)).sort((a, b) => !!a.paidAt - !!b.paidAt || String(a.name).localeCompare(String(b.name))) : [];
+      const dueN = cons.filter(p => Number(p.payout) > 0), paidN = dueN.filter(p => p.paidAt).length;
       const owedCell = s.invoiceAccess === 'no' ? '<span class="meta">No invoice access</span>'
         : Number(s.owedByBuyers) > 0 ? `<b style="color:var(--bad)">${money(s.owedByBuyers)}</b>` : '<span class="meta">$0.00</span>';
       return { days: d.days, html: `<tr class="click" data-go="#sale/${esc(s.auctionId)}">
@@ -153,7 +162,7 @@
         <td>${fmtShort(s.closeDate)}</td><td class="r">${money(s.soldTotal)}</td><td class="r">${owedCell}</td>
         <td class="r"><b>${money(est)}</b></td><td class="r">${esc(s.checks || 0)}</td>
         <td style="white-space:nowrap">${d.target ? fmtShort(d.target) : '—'}<br>${d.chip}<div class="meta">${esc(d.why)}</div></td>
-        <td><div style="font-weight:500">${esc(st.text)}</div><div class="steps">${[1, 2, 3].map(i => `<i class="${i < st.n ? 'on' : ''}"></i>`).join('')}</div></td></tr>` };
+        <td><div style="font-weight:500">${cons.length ? `${paidN} of ${dueN.length} paid` : esc(st.text)}</div>${cons.length ? (Number(s.openCount) ? `<div class="meta">${esc(st.text)}</div>` : '') : `<div class="steps">${[1, 2, 3].map(i => `<i class="${i < st.n ? 'on' : ''}"></i>`).join('')}</div>`}</td></tr>${cons.map(p => consignorRow(s, p)).join('')}` };
     }).sort((a, b) => a.days - b.days);
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><h1>Payout</h1><div class="sub">Checks are due 28 days after pickup.</div></div>
@@ -276,8 +285,9 @@
       const sale = S.data.Sales[0], r = S.result;
       const want = { soldTotal: r.soldTotal, estPayout: r.payoutTotal, feeTotal: r.feeTotal, checks: r.checks, openCount: r.openCount };
       const changed = Object.keys(want).some(k => String(sale[k]) !== String(want[k]));
-      const payeeRows = r.payees.filter(p => String((p.row || {}).payout) !== String(p.payout))
-        .map(p => ({ auctionId: S.id, payeeKey: p.key, name: p.name, email: p.email, rate: p.rate, payout: p.payout }));
+      const cons = sale.type === 'consignment';
+      const payeeRows = r.payees.filter(p => String((p.row || {}).payout) !== String(p.payout) || (cons && String((p.row || {}).openCount) !== String(p.holds.length)))
+        .map(p => ({ auctionId: S.id, payeeKey: p.key, name: p.name, email: p.email, rate: p.rate, payout: p.payout, ...(cons ? { openCount: p.holds.length } : {}) }));
       try {
         if (changed) { await save('Sales', [{ auctionId: S.id, ...want }]); Object.assign(sale, want); }
         if (payeeRows.length) {
@@ -288,7 +298,7 @@
     }, 600);
   }
 
-  async function renderSale(id) {
+  async function renderSale(id, key) {
     if (!S || S.id !== String(id)) { loading('Loading sale…'); try { await loadSale(id); } catch (e) { return fail(e); } }
     else recompute();
     let sale = S.data.Sales[0];
@@ -298,6 +308,9 @@
       try { await api('/sync', { auctionId: S.id }); S = null; await loadSale(id); S.autoSynced = true; sale = S.data.Sales[0]; } catch (e) { toast(e.message, true); }
     }
     const r = S.result, d = dueInfo(sale), pre = isPresale(sale), closed = isClosedSale(sale);
+    const cons = sale.type === 'consignment' && closed;
+    if (cons && key) return renderConsignor(key, d);
+    if (cons) S.selected = null; // each consignor is closed out on their own page
     const blocking = r.flags.length;
     const sub = pre ? `Not in BidPath yet${sale.photoDate ? ' · photo day ' + fmtDate(sale.photoDate + 'T12:00:00') : ''}`
       : !closed ? `Sale ${esc(sale.saleNo)} · ${sale.bidpathStatus === 'UPCOMING' ? 'upcoming' : 'live'} in BidPath · closes ${fmtDate(sale.closeDate)}`
@@ -319,9 +332,9 @@
       </section>
       ${sale.type !== 'consignment' ? `<section class="panel" id="client-check">${clientCheckHtml(sale)}</section>` : ''}
       <section class="panel"><h2>Needs a decision</h2>${flagsHtml()}</section>
-      <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
-      <section class="panel" id="fee-check">${feeCheckHtml()}</section>
-      <section class="panel"><h2>Who gets paid</h2>${payeesHtml()}</section>
+      ${cons ? '' : `<section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
+      <section class="panel" id="fee-check">${feeCheckHtml()}</section>`}
+      <section class="panel" id="who"><h2>${cons ? 'Consignors' : 'Who gets paid'}</h2>${cons ? consignorsDone() : ''}${payeesHtml()}</section>
       ${S.selected ? `<section class="panel" id="closeout">${closeoutHtml(S.selected)}</section>` : ''}` : `<section class="stats">
         <div class="stat"><div class="label">Fees logged</div><div class="v">${money(r.feeTotal)}</div><div class="n">Deducted from the payout</div></div>
         ${pre ? '' : `<div class="stat"><div class="label">Current bids</div><div class="v">${money(r.soldTotal)}</div><div class="n">Not final until the auction closes</div></div>`}
@@ -331,6 +344,60 @@
       ${pre ? '' : `<section class="panel"><h2>Lots</h2>${lotsHtml()}</section>`}
     </div>`;
     land();
+  }
+
+  // Who's been paid on this auction and who hasn't, so nobody gets missed.
+  function consignorsDone() {
+    const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && p.payout > 0), left = due.filter(p => !(p.row || {}).paidAt);
+    return `<p style="margin:0 0 10px"><b>${due.length - left.length} of ${due.length} paid.</b> ${left.length ? `Still to pay: ${left.map(p => `<a href="${payeeHref(S.id, p.key)}">${esc(p.name)}</a>`).join(', ')}.` : due.length ? 'Everyone has been paid.' : ''} <span class="meta">Open a consignor for their lots, fees, statement and check.</span></p>`;
+  }
+  // One consignor's payout: only their lots, fees, statement and check.
+  function renderConsignor(key, d) {
+    const sale = S.data.Sales[0], p = S.result.payees.find(x => x.key === key);
+    const back = `<a href="#sale/${esc(S.id)}" class="meta">← ${esc(sale.name)}</a>`;
+    if (!p) { app.innerHTML = nav() + `<div class="wrap">${back}<h1>${esc(key)}</h1><p class="empty">Nobody with this code is on the auction any more. Their lots may have moved to someone else.</p></div>`; return; }
+    S.only = S.selected = key;
+    const row = p.row || {}, nobody = key === 'UNASSIGNED', house = p.rate === 'house', n = p.holds.length;
+    app.innerHTML = nav() + `<div class="wrap">
+      <div class="head"><div>${back}<h1>${nobody ? 'No consignor yet' : esc(p.name)}</h1><div class="sub">${esc(sale.name)} · Sale ${esc(sale.saleNo)} · closed ${fmtDate(sale.closeDate)}${row.paidAt ? '' : ` · mail by ${d.target ? fmtDate(d.target) : '—'} ${d.chip}`}</div></div>
+        <div class="row">${nobody || house ? '' : `<a class="btn" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}">Statement</a>`}<button class="btn" data-act="sync">Refresh from BidPath</button></div></div>
+      ${row.paidAt ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid ${fmtDate(row.paidAt)} by ${esc(row.paidBy)}${row.checkNo ? `, check #${esc(row.checkNo)}` : ''}.</div>` : ''}
+      ${house ? '<div class="warnbox">These are BNA’s own items, so nobody gets paid for them.</div>' : ''}
+      <section class="stats">
+        <div class="stat lead"><div class="label">Payout</div><div class="v">${money(p.payout)}</div><div class="n">${p.payout < 0 ? 'They owe us' : n ? 'Not final yet' : 'After fees'}</div></div>
+        <div class="stat"><div class="label">Sold for</div><div class="v">${money(p.general + p.special)}</div><div class="n">${p.soldCount} of ${p.lots.length} lots, after refunds</div></div>
+        <div class="stat"><div class="label">Fees</div><div class="v">${money(p.feeTotal)}</div><div class="n">Taken out of the payout</div></div>
+        <div class="stat ${n ? 'bad' : ''}"><div class="label">Needs a decision</div><div class="v">${n}</div><div class="n">${n ? 'Before this check goes out' : 'All clear'}</div></div>
+      </section>
+      ${nobody || house ? '' : `<section class="panel" id="client-check">${consignorCheckHtml(p)}</section>`}
+      <section class="panel"><h2>Needs a decision</h2>${flagsHtml()}</section>
+      <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
+      ${nobody || house ? '' : `<section class="panel" id="fee-check">${feeCheckHtml()}</section>
+      <section class="panel" id="closeout">${closeoutHtml(key)}</section>`}
+      <section class="panel"><h2>Refunds on their lots</h2>${saleRefundsHtml()}</section>
+      <section class="panel"><h2>${nobody ? 'Lots with no consignor' : 'Their lots'}</h2>${lotsHtml()}</section></div>`;
+    if (!nobody && !house && !row.paidAt && !(row.checkTo && row.checkAddress)) offerLast(key);
+    land();
+  }
+  const myPayees = () => S.only ? S.result.payees.filter(p => p.key === S.only) : S.result.payees;
+  function consignorCheckHtml(p) {
+    const row = p.row || {}, field = (id, l, t, v) => `<label class="field">${l}<input type="${t}" id="${id}" value="${esc(v)}" autocomplete="off"></label>`;
+    return `<h2>Consignor and check</h2><form id="consignor-form" style="display:grid;gap:12px"><div class="grid" style="align-items:start">
+      ${field('cn-name', 'Name', 'text', p.name)}${field('cn-email', 'Email', 'email', p.email)}${field('ck-to', 'Make check payable to', 'text', row.checkTo)}
+      <label class="field">Mail the check to<textarea id="ck-addr" rows="3" autocomplete="off">${esc(row.checkAddress)}</textarea></label></div>
+      <div id="last-time"></div>
+      <div class="row"><button class="btn primary" type="submit">Save</button><span class="meta">${p.key.includes('@') ? 'Matched to BidPath by email' : `Matched to BidPath by initials: ${esc(p.key)}`}.${row.checkToBy ? ` Check details entered by ${esc(row.checkToBy)}, ${stampAt(row.checkToAt)}.` : ''}</span></div></form>
+      <div class="row" style="margin-top:12px"><span class="meta">Paid as</span>${payAsHtml(p)}</div>`;
+  }
+  // Offered, never filled in by itself: a code isn't always the same person.
+  async function offerLast(key) {
+    const at = S; let last;
+    if (at.last && at.last.key === key) last = at.last.was;
+    else { try { last = (await api(`/consignor/${encodeURIComponent(at.id)}/${encodeURIComponent(key)}`)).last; } catch (e) { return; } at.last = { key, was: last }; }
+    const box = document.getElementById('last-time');
+    if (!last || S !== at || S.only !== key || !box) return;
+    box.innerHTML = `<div class="flag"><div class="t">${last.sameEmail ? 'Paid before, with the same email' : `Is this the same ${esc(key)} as last time?`}</div><div class="meta" style="white-space:pre-line">${[last.name, last.email].filter(Boolean).map(esc).join(', ')}\nCheck to ${esc(last.checkTo)}, ${esc(String(last.checkAddress).replace(/\s*\n\s*/g, ', '))}\n${last.sale ? `From ${esc(last.sale)}, e` : 'E'}ntered by ${esc(last.by)}</div>
+      <div class="row"><button type="button" class="btn small primary" data-act="use-last">Yes, use these</button></div></div>`;
   }
 
   function linkHtml() {
@@ -368,12 +435,15 @@
   function adjFor(lotNo) { return S.data.Adjustments.find(a => String(a.lotNo) === String(lotNo) && a.status !== 'void'); }
   function lotRow(lotNo) { return S.data.Lots.find(l => String(l.lotNo) === String(lotNo)); }
   function flagsHtml() {
-    const fl = S.result.flags, info = S.result.pending.map(x => `<div class="warnbox">${esc(x.text)}</div>`).join('');
-    if (!fl.length) return info + '<p class="empty">Nothing to decide. This sale is ready to close out.</p>';
+    const mine = S.only && myPayees()[0], fl = mine ? (mine.key === 'UNASSIGNED' ? S.result.flags.filter(f => mine.holds.includes(f)) : mine.holds) : S.result.flags;
+    const apart = !S.only && S.data.Sales[0].type === 'consignment' && isClosedSale(S.data.Sales[0]); // fees are decided on each consignor's page
+    const info = S.result.pending.filter(x => !S.only || x.payee === S.only).map(x => `<div class="warnbox">${esc(x.text)}</div>`).join('');
+    if (!fl.length) return info + `<p class="empty">${S.only ? 'Nothing to decide for this consignor.' : 'Nothing to decide. This sale is ready to close out.'}</p>`;
     return info + `<div class="flags">${fl.map((f, i) => {
       if (f.kind === 'refund' || f.kind === 'highValue') return refundEditor(adjFor(f.lotNo), 'sale');
       if (f.kind === 'setup') return `<div class="flag"><div class="t">Needs setup</div><div class="meta">${esc(f.text)} Check the type, client name and email in the box above, and switch to Consignment if it was a consignment sale.</div>
         <div class="row"><button class="btn small primary" data-act="confirm-setup">Type and client are right</button></div></div>`;
+      if (f.payee && f.payee !== S.only && ['deposit', 'fee'].includes(f.kind) && (apart || S.only)) return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><a class="btn small primary" href="${payeeHref(S.id, f.payee)}" data-jump="${f.kind === 'fee' ? 'fees' : 'fee-check'}">Decide on their page</a></div></div>`;
       if (f.kind === 'deposit') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-check">Decide in the fee check</button></div></div>`;
       if (f.kind === 'fee') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-fees">Decide under Fees</button></div></div>`;
       const l = lotRow(f.lotNo) || {};
@@ -450,17 +520,18 @@
   }
 
   // ----- payees -----
+  const payAsHtml = p => { const row = p.row || {}; return `<select id="rate-${esc(p.key)}" data-rate="${esc(p.key)}" aria-label="Pay ${esc(p.name)} as">
+          <option value="client" ${p.rate === 'client' ? 'selected' : ''}>Consignor 50/50</option><option value="staff" ${p.rate === 'staff' ? 'selected' : ''}>Staff ${staffPct(S.data.Sales[0])}%</option><option value="house" ${p.rate === 'house' ? 'selected' : ''}>BNA house</option></select>${p.rate === 'staff' && p.lots.length && M.newTerms(S.data.Sales[0]) ? `<label class="tick" style="margin-top:4px"><input type="checkbox" data-lotfee="${esc(p.key)}" ${p.fees.some(f => f.kind === 'perLot') ? 'checked' : ''} ${row.paidAt ? 'disabled' : ''}> We list it for them ($${M.FEES.perLot.unit} a lot)</label>` : ''}`; };
   function payeesHtml() {
     const r = S.result;
     const rows = r.payees.map(p => {
       const row = p.row || {};
       const status = row.paidAt ? `<span class="chip ok">Paid ${fmtShort(row.paidAt)}</span>` : row.checkNo ? `<span class="chip warn">Check #${esc(row.checkNo)}</span>` : truthy(row.printed) ? '<span class="chip warn">Printed</span>' : '<span class="chip plain">Not started</span>';
-      return `<tr><td><b>${esc(p.name)}</b>${p.email && p.email !== p.name ? `<div class="meta">${esc(p.email)}</div>` : ''}${p.key !== p.name && p.key !== 'CLIENT' ? `<div class="meta">${esc(p.key)}</div>` : ''}</td>
+      return `<tr><td><b>${esc(p.name)}</b>${p.email && p.email !== p.name ? `<div class="meta">${esc(p.email)}</div>` : ''}${p.key !== p.name && p.key !== 'CLIENT' && p.key !== String(p.email).toLowerCase() ? `<div class="meta">${esc(p.key)}</div>` : ''}</td>
         <td class="r">${p.soldCount}</td><td class="r">${money(p.general)}</td><td class="r">${p.special ? money(p.special) : '—'}</td>
-        <td>${p.key === 'CLIENT' ? '<span class="meta">Estate rates</span>' : `<select id="rate-${esc(p.key)}" data-rate="${esc(p.key)}" aria-label="Pay ${esc(p.name)} as">
-          <option value="client" ${p.rate === 'client' ? 'selected' : ''}>Consignor 50/50</option><option value="staff" ${p.rate === 'staff' ? 'selected' : ''}>Staff ${staffPct(S.data.Sales[0])}%</option><option value="house" ${p.rate === 'house' ? 'selected' : ''}>BNA house</option></select>${p.rate === 'staff' && p.lots.length && M.newTerms(S.data.Sales[0]) ? `<label class="tick" style="margin-top:4px"><input type="checkbox" data-lotfee="${esc(p.key)}" ${p.fees.some(f => f.kind === 'perLot') ? 'checked' : ''} ${row.paidAt ? 'disabled' : ''}> We list it for them ($${M.FEES.perLot.unit} a lot)</label>` : ''}`}</td>
+        <td>${p.key === 'CLIENT' ? '<span class="meta">Estate rates</span>' : payAsHtml(p)}</td>
         <td class="r">${p.feeTotal ? '−' + money(p.feeTotal) : '—'}${p.depositTotal ? `<div class="meta">+${money(p.depositTotal)} deposit</div>` : ''}</td><td class="r"><b>${money(p.payout)}</b></td><td>${p.rate === 'house' ? '' : status}</td>
-        <td>${p.rate === 'house' || p.key === 'UNASSIGNED' ? '' : `<button class="btn small ${S.selected === p.key ? 'primary' : ''}" data-select="${esc(p.key)}">Close out</button>`}</td></tr>`;
+        <td>${p.rate === 'house' || p.key === 'UNASSIGNED' ? '' : S.data.Sales[0].type === 'consignment' ? `<a class="btn small" href="${payeeHref(S.id, p.key)}">Open</a>` : `<button class="btn small ${S.selected === p.key ? 'primary' : ''}" data-select="${esc(p.key)}">Close out</button>`}</td></tr>`;
     }).join('');
     return `<div class="tbl"><table><thead><tr><th>Payee</th><th class="r">Lots</th><th class="r">General</th><th class="r">Gold, silver, vehicles</th><th>Pay as</th><th class="r">Fees</th><th class="r">Payout</th><th>Status</th><th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot><tr><td colspan="6"><b>Total</b></td><td class="r"><b>${money(r.payoutTotal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`;
@@ -477,26 +548,26 @@
   const MANY_REMOVED = 100;
   let waiving = null; // the fee whose waive form is open
   const feeKey = f => f.kind === 'removal' ? 'removal:' + f.payee.key : f.ids[0];
-  const feeLines = () => S.result.payees.flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
+  const feeLines = () => myPayees().flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
 
   // The contract's removal fee chart, with this job's row marked.
   function removalChart() {
-    const most = Math.max(0, ...S.result.payees.map(p => p.removed || 0)), now = M.removalFee(most);
+    const most = Math.max(0, ...myPayees().map(p => p.removed || 0)), now = M.removalFee(most);
     const rows = [['Under 10', 0], ['10 to 19', 10], ['20 to 29', 20], ['30 or more', 30]].map(([l, n]) => [l, M.removalFee(n)]);
     return `<div class="chart"><b>Removal fee chart</b><table><thead><tr><th>Items removed</th><th class="r">Fee</th></tr></thead><tbody>${rows.map(([l, f]) => `<tr class="${most && f === now ? 'on' : ''}"><td>${l}${most && f === now ? ' <span class="meta">this job</span>' : ''}</td><td class="r">${f ? money(f) : 'None'}</td></tr>`).join('')}</tbody></table></div>`;
   }
   // Staff decide how many removed items count and type the number in. The chart turns it into the fee.
   function removedHtml() {
-    const isEst = S.data.Sales[0].type !== 'consignment', list = S.result.payees.filter(p => p.rate !== 'house');
+    const isEst = S.data.Sales[0].type !== 'consignment', list = myPayees().filter(p => S.only || p.rate !== 'house');
     const now = list.filter(p => p.removals.length).map(p => {
       const last = p.removals[p.removals.length - 1];
-      return `<p style="margin:0 0 8px">${isEst ? '' : `<b>${esc(p.name)}:</b> `}<b>${p.removed} item${p.removed === 1 ? '' : 's'}</b> to charge for, so the fee is <b>${money(M.removalFee(p.removed))}</b>.
+      return `<p style="margin:0 0 8px">${isEst || S.only ? '' : `<b>${esc(p.name)}:</b> `}<b>${p.removed} item${p.removed === 1 ? '' : 's'}</b> to charge for, so the fee is <b>${money(M.removalFee(p.removed))}</b>.
         <span class="meta">Entered by ${esc(last.addedBy)}, ${stampAt(last.addedAt)}.${last.note ? ' ' + esc(last.note) : ''}</span></p>`;
     }).join('');
-    const only = isEst ? list.find(p => p.key === 'CLIENT') : null, row = only && only.removals[only.removals.length - 1];
+    const only = isEst ? list.find(p => p.key === 'CLIENT') : S.only ? list[0] : null, row = only && only.removals[only.removals.length - 1];
     return `${now || '<p class="empty">No removed items entered.</p>'}
       <form id="removal-form" style="margin-top:8px;display:grid;gap:8px"><div class="row">
-        ${isEst ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${list.map(p => `<option>${esc(p.key)}</option>`).join('')}</select></label>`}
+        ${isEst || S.only ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${list.map(p => `<option>${esc(p.key)}</option>`).join('')}</select></label>`}
         <label class="field" for="rm-qty">How many items were removed?<input type="number" id="rm-qty" min="0" step="1" required inputmode="numeric" placeholder="Number of items" value="${row ? esc(only.removed) : ''}" style="width:170px"></label>
         <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" value="${row ? esc(row.note) : ''}" placeholder="Optional"></label>
         <button class="btn" type="submit">${now ? 'Update' : 'Save'}</button></div>
@@ -526,7 +597,7 @@
     } catch (err) { toast(err.message, true); }
   }
   function addFeeHtml() {
-    const isEst = S.data.Sales[0].type !== 'consignment', keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
+    const isEst = S.data.Sales[0].type !== 'consignment', keys = payeeKeys();
     const ff = FEE_FORM[feeKind];
     const field = (n) => ({
       qty: `<label class="field" for="fee-qty">${ff.qty}<input type="number" id="fee-qty" min="1" step="1" required style="width:110px"></label>`,
@@ -537,14 +608,14 @@
     }[n]);
     return `<form id="fee-form" style="display:grid;gap:8px">
         <div class="row"><label class="field" for="fee-kind">Add<select id="fee-kind">${Object.entries(FEE_FORM).map(([k, v]) => `<option value="${k}" ${k === feeKind ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
-        ${isEst ? '' : `<label class="field" for="fee-payee">Payee<select id="fee-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
+        ${isEst || S.only ? '' : `<label class="field" for="fee-payee">Payee<select id="fee-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
         ${ff.fields.map(field).join('')}<label class="tick"><input type="checkbox" id="fee-agreed"> Agreed in the contract</label><button class="btn" type="submit">Add</button></div>
         <span class="meta">${esc(ff.help)}</span></form>`;
   }
   // Everything about fees in one place: decide on each one, count the removed items next to the one chart, add any other.
   function feesHtml() {
-    const fees = S.data.Fees.filter(f => !['removal', 'perLot'].includes(f.kind));
-    const isEst = S.data.Sales[0].type !== 'consignment';
+    const fees = S.data.Fees.filter(f => !['removal', 'perLot'].includes(f.kind) && (!S.only || String(f.payeeKey || 'UNASSIGNED') === S.only));
+    const isEst = S.data.Sales[0].type !== 'consignment' || !!S.only; // no need to name the consignor on their own page
     const lines = feeLines();
     const desc = f => {
       const k = M.FEES[f.kind] ? f.kind : 'other';
@@ -567,7 +638,8 @@
   }
 
   function saleRefundsHtml() {
-    const adjs = S.data.Adjustments.filter(a => a.status === 'classified');
+    const nos = S.only && new Set(myPayees().flatMap(p => p.lots.map(l => String(l.lot.lotNo))));
+    const adjs = S.data.Adjustments.filter(a => a.status === 'classified' && (!nos || nos.has(String(a.lotNo))));
     if (!adjs.length) return '<p class="empty">No decided refunds. Open ones appear under Needs a decision.</p>';
     return `<div class="tbl"><table><tbody>${adjs.map(a => {
       const r = M.REASONS[a.reason] || {}; const cp = M.clientPaid(a);
@@ -580,7 +652,7 @@
   let lotFilter = '';
   function lotsHtml() {
     const r = S.result, isEst = S.data.Sales[0].type !== 'consignment';
-    const all = r.payees.flatMap(p => p.lots.map(l => ({ ...l, payee: p })));
+    const all = myPayees().flatMap(p => p.lots.map(l => ({ ...l, payee: p })));
     const q = lotFilter.toLowerCase();
     const shown = all.filter(x => !q || String(x.lot.lotNo).toLowerCase() === q || (x.lot.name || '').toLowerCase().includes(q) || x.payee.key.toLowerCase() === q)
       .sort((a, b) => (parseInt(a.lot.lotNo, 10) || 0) - (parseInt(b.lot.lotNo, 10) || 0));
@@ -620,15 +692,15 @@
   function closeoutHtml(key) {
     const p = S.result.payees.find(x => x.key === key); if (!p) return '';
     const row = p.row || {};
-    const blocking = S.result.flags.length;
+    const cons = S.data.Sales[0].type === 'consignment', blocking = p.holds.length;
     const printed = truthy(row.printed), checked = !!(row.checkNo && row.mailedOn), emailed = truthy(row.emailed);
-    const feeState = C.feeCheck(S.data.Sales[0], S.result);
+    const feeState = cons ? C.payeeFeeCheck(p) : C.feeCheck(S.data.Sales[0], S.result);
     const cleaning = C.cleanoutLeft(S.data.Sales[0]);
     const ready = printed && checked && emailed && !blocking && !cleaning && feeState === 'ok' && p.payout > 0;
     const mail = emailText(p, row);
     return `<div class="closeout"><div class="head"><div><h2 style="margin:0">Close out: ${esc(p.name)}</h2><div class="sub">${money(p.payout)} · ${p.soldCount} lots${p.email ? ' · ' + esc(p.email) : ''}</div></div>
-      <button class="btn small" data-select="">Close</button></div>
-      ${blocking ? `<div class="badbox">${blocking} decision${blocking === 1 ? '' : 's'} still open on this sale. You can print a draft, but you can’t mark it paid until they’re resolved.</div>` : ''}
+      ${cons ? '' : '<button class="btn small" data-select="">Close</button>'}</div>
+      ${blocking ? `<div class="badbox">${blocking} decision${blocking === 1 ? '' : 's'} still open ${cons ? 'for this consignor' : 'on this sale'}. You can print a draft, but you can’t mark it paid until they’re resolved.</div>` : ''}
       ${cleaning && !row.paidAt ? '<div class="badbox">The payout has to wait until the cleanout is finished. <button class="btn small" data-act="cleanout-done">Cleanout finished</button></div>' : ''}
       ${feeState !== 'ok' && !row.paidAt ? `<div class="badbox">${feeState === 'changed' ? 'A fee changed after the fee check, so it needs another look.' : 'The fee check hasn’t been done yet.'} <button class="btn small" data-act="go-check">Go to the fee check</button></div>` : ''}
       ${row.paidAt ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid ${fmtDate(row.paidAt)} by ${esc(row.paidBy)}, check #${esc(row.checkNo)}.</div>` : ''}
@@ -638,17 +710,17 @@
         <button class="btn ${printed ? 'primary' : ''}" data-payee-toggle="printed">${printed ? 'Printed ✓' : 'Mark as printed'}</button></div></div></div>
       ${printed && !emailed ? `<div class="warnbox">Statement printed. Remember to send ${esc(p.name.split(/\s+/)[0])} the payment confirmation email with the review link.</div>` : ''}
       <div class="step ${checked ? 'done' : ''}"><div class="num">${checked ? '✓' : '2'}</div><div><h3>Record the check</h3>
-        ${p.key !== 'CLIENT' ? '' : ((s, miss) => `<p class="${miss ? 'warnbox' : 'meta'}" style="white-space:pre-line">${miss ? 'The check name or mailing address hasn’t been entered yet. Add it under “Client and check” above.' : `Make it out to <b>${esc(s.checkTo)}</b> and mail it to:\n${esc(s.checkAddress)}`}</p>`)(S.data.Sales[0], !S.data.Sales[0].checkTo || !S.data.Sales[0].checkAddress)}
+        ${p.key !== 'CLIENT' && !cons ? '' : ((s, miss) => `<p class="${miss ? 'warnbox' : 'meta'}" style="white-space:pre-line">${miss ? `The check name or mailing address hasn’t been entered yet. Add it under “${cons ? 'Consignor' : 'Client'} and check” above.` : `Make it out to <b>${esc(s.checkTo)}</b> and mail it to:\n${esc(s.checkAddress)}`}</p>`)(cons ? row : S.data.Sales[0], !(cons ? row : S.data.Sales[0]).checkTo || !(cons ? row : S.data.Sales[0]).checkAddress)}
         <div class="row"><label class="field" for="co-chk">Check number<input type="text" id="co-chk" data-payee-field="checkNo" value="${esc(row.checkNo)}" style="width:130px"></label>
         <label class="field" for="co-mail">Mailed on<input type="date" id="co-mail" data-payee-field="mailedOn" value="${esc(String(row.mailedOn || '').slice(0, 10))}"></label>
         <button class="btn" data-payee-save>Save</button></div></div></div>
       <div class="step ${emailed ? 'done' : ''}"><div class="num">${emailed ? '✓' : '3'}</div><div><h3>Send the payment confirmation email</h3>
-        <p class="meta">${p.email ? `To ${esc(p.email)}${mail.cc.length ? `, CC ${esc(mail.cc.join(', '))}` : ''}.` : 'No email on file. Add one on the sale settings first.'} Create the draft, review it in Missive, then send it from there.</p>
+        <p class="meta">${p.email ? `To ${esc(p.email)}${mail.cc.length ? `, CC ${esc(mail.cc.join(', '))}` : ''}.` : cons ? 'No email on file. Add one under “Consignor and check” first.' : 'No email on file. Add one on the sale settings first.'} Create the draft, review it in Missive, then send it from there.</p>
         <div class="mail"><b>Subject: ${esc(mail.subject)}</b>\n\n${esc(mail.body)}</div>
         <div class="row" style="margin-top:8px"><button class="btn" data-missive ${p.email ? '' : 'disabled'}>Create draft in Missive</button><button class="btn" data-copy-mail>Copy email</button>
         <button class="btn ${emailed ? 'primary' : ''}" data-payee-toggle="emailed">${emailed ? 'Sent ✓' : 'Mark as sent'}</button></div></div></div>
       <div class="step"><div class="num">4</div><div><h3>Mark paid</h3>
-        <p class="meta">${ready ? 'Everything is done. This records the payment and locks it in.' : 'Available once the statement is printed, the check is recorded, the email is sent, the fee check and any cleanout are done, and nothing on the sale needs a decision.'}</p>
+        <p class="meta">${ready ? 'Everything is done. This records the payment and locks it in.' : `Available once the statement is printed, the check is recorded, the email is sent, the fee check and any cleanout are done, and ${cons ? 'nothing about this consignor' : 'nothing on the sale'} needs a decision.`}</p>
         <button class="btn primary" data-payee-paid ${ready && !row.paidAt ? '' : 'disabled'}>Mark paid</button></div></div></div>`;
   }
   async function savePayee(fields) {
@@ -660,7 +732,7 @@
     // Whole sale paid?
     recompute();
     const due = S.result.payees.filter(x => x.rate !== 'house' && x.payout > 0);
-    if (due.length && due.every(x => (x.row || {}).paidAt)) { await save('Sales', [{ auctionId: S.id, stage: 'paid' }]); S.data.Sales[0].stage = 'paid'; return true; }
+    if (due.length && due.every(x => (x.row || {}).paidAt) && !(S.data.Sales[0].type === 'consignment' && S.result.flags.length)) { await save('Sales', [{ auctionId: S.id, stage: 'paid' }]); S.data.Sales[0].stage = 'paid'; return true; }
     return false;
   }
 
@@ -699,14 +771,14 @@
       return `<tr><td>${esc(a.lotNo)}</td><td>${esc(a.itemName)}<div style="font-size:12px;color:#5d6b67">${a.status === 'classified' ? esc(r.name || '') + (a.text ? ': ' + esc(a.text) : '') : '<b>Not decided yet</b>'}</div></td>
         <td>${a.kind === 'partial' ? `${money(a.origPrice)} → ${money(a.newPrice)}` : 'Full refund'}</td><td>${a.status !== 'classified' ? '—' : a.kind === 'partial' ? (cp ? 'Paid on original' : 'Paid on reduced') : (cp ? 'Client paid' : 'Not paid')}</td></tr>`;
     }).join('');
-    const pending = S.result.flags.length;
+    const pending = p.holds.length;
     document.title = `Settlement Statement, ${sale.name}${isEst ? '' : ', ' + p.name}${internal ? ' (internal)' : ''}`; // the browser names the saved PDF after this
     app.innerHTML = nav() + `<div class="wrap">
-      <div class="stmt-bar noprint"><a href="#sale/${esc(S.id)}" data-jump="closeout" class="meta">← Back to the sale</a>
+      <div class="stmt-bar noprint"><a href="${isEst ? `#sale/${esc(S.id)}` : payeeHref(S.id, key)}" data-jump="closeout" class="meta">← Back to the ${isEst ? 'sale' : 'consignor'}</a>
         <div class="row"><a class="btn ${internal ? '' : 'primary'}" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}">Client copy</a>
         <a class="btn ${internal ? 'primary' : ''}" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}/internal">Internal view</a>
         <button class="btn primary" data-act="print">Print or save as PDF</button></div></div>
-      ${pending ? `<div class="badbox noprint">${pending} decision${pending === 1 ? '' : 's'} still open on this sale, so this statement is a draft.</div>` : ''}
+      ${pending ? `<div class="badbox noprint">${pending} decision${pending === 1 ? '' : 's'} still open${isEst ? ' on this sale' : ' for this consignor'}, so this statement is a draft.</div>` : ''}
       <div class="sheet">
         <header class="band"><div class="from"><img src="logo.webp" alt="Bird’s Nest Auctions"><div>${PHONE}<br>${CONTACT}<br>${WEBSITE}</div></div>
           <div style="text-align:right"><h1>Settlement Statement</h1>${internal ? '<span class="tag">Internal view</span>' : ''}${pending ? '<span class="tag" style="margin-left:6px">Draft</span>' : ''}</div></header>
@@ -1662,10 +1734,10 @@
   }
 
   // ----- deposits -----
-  const payeeKeys = () => S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
+  const payeeKeys = () => myPayees().filter(p => p.rate !== 'house').map(p => p.key);
   let usingDeposit = null;
   function depositHtml(s, short) {
-    const cons = s.type === 'consignment', list = S.result.payees.flatMap(p => p.deposits.map(d => ({ ...d, payee: p }))), day = d => C.isDay(C.dayOf(d)) ? weekday(C.dayOf(d)) : '';
+    const cons = s.type === 'consignment', list = myPayees().flatMap(p => p.deposits.map(d => ({ ...d, payee: p }))), day = d => C.isDay(C.dayOf(d)) ? weekday(C.dayOf(d)) : '';
     const rows = list.map(d => { const r = d.row, st = d.status, id = esc(d.id), paid = (d.payee.row || {}).paidAt;
       const chip = { waiting: '<span class="chip warn">Not received yet</span>', open: '<span class="chip plain">Received</span>', applied: '<span class="chip ok">Applied to the payout</span>', other: '<span class="chip plain">Used another way</span>' }[st];
       return `<div class="fee-line"><div><b>${money(d.amount)}</b> ${chip}${cons ? ` <span class="meta">${esc(d.payee.name)}</span>` : ''}
@@ -1674,7 +1746,7 @@
           ${st === 'waiting' ? `<form class="row" data-dep-got="${id}" style="margin-top:6px"><label class="field">Received on<input type="date" name="on" value="${today()}" required></label><label class="field">How<input type="text" name="how" placeholder="Check, Zelle…" style="width:130px"></label><button class="btn small primary" type="submit">Mark received</button></form>` : ''}
           ${usingDeposit === d.id ? `<form class="row" data-dep-other="${id}" style="margin-top:6px"><label class="field" style="flex:1;min-width:220px">How was it used?<input type="text" name="why" placeholder="e.g. Refunded by check on Jan 4" required></label><button class="btn small primary" type="submit">Save</button><button class="btn small link" type="button" data-act="dep-cancel">Cancel</button></form>` : ''}</div>
         <div class="row" style="align-content:start;justify-content:flex-end">${paid ? '' : st === 'open' ? (usingDeposit === d.id ? '' : `<button class="btn small primary" data-dep-use="${id}">Apply to the payout</button><button class="btn small" data-dep-why="${id}">Used another way</button>`) : st === 'waiting' ? '' : `<button class="btn small link" data-dep-undo="${id}">Undo</button>`}${paid || st === 'applied' ? '' : `<button class="btn small link" data-dep-del="${id}">Remove</button>`}</div></div>`; }).join('');
-    const got = list.filter(d => d.status === 'open' || d.status === 'applied').reduce((a, d) => a + d.amount, 0), fees = S.result.feeTotal;
+    const got = list.filter(d => d.status === 'open' || d.status === 'applied').reduce((a, d) => a + d.amount, 0), fees = S.only ? myPayees()[0].feeTotal : S.result.feeTotal;
     const sum = got ? `<p style="margin:0 0 6px"><b>${money(got)}</b> received toward <b>${money(fees)}</b> in fees so far${fees > got ? `, which leaves <b>${money(fees - got)}</b> to come out of the sale` : fees ? ', so the fees are covered' : ''}. <span class="meta">Applying it adds the deposit back to the client’s payout, since the full fees are deducted there.</span></p>` : '';
     if (short) return list.length ? sum + rows : '<p class="empty">No deposit on this project.</p>';
     return `${sum}${rows || '<p class="empty">No deposit recorded.</p>'}
@@ -1721,7 +1793,7 @@
 
   // Agreed fees and fees added since, side by side. Used on the scorecard and in the payout fee check.
   function feeSplitHtml() {
-    const lines = C.feeLines(S.result), agreed = lines.filter(f => (f.row || {}).agreed === 'yes'), added = lines.filter(f => (f.row || {}).agreed !== 'yes');
+    const lines = C.feeLines({ payees: myPayees() }), agreed = lines.filter(f => (f.row || {}).agreed === 'yes'), added = lines.filter(f => (f.row || {}).agreed !== 'yes');
     const cons = S.data.Sales[0].type === 'consignment', quote = ['estimate', 'lost'].includes(S.data.Sales[0].stage), min = Number(S.data.Sales[0].minFee);
     const li = f => {
       const rows = f.kind === 'removal' ? S.data.Fees.filter(x => (f.ids || []).includes(x.id)) : [f.row || {}];
@@ -1779,13 +1851,13 @@
 
   // ----- the last look before money goes out -----
   function feeCheckHtml() {
-    const s = S.data.Sales[0], state = C.feeCheck(s, S.result), gaps = C.feeGaps(s, S.result, money), notes = C.payoutNotes([...S.data.Notes, ...S.data.Answers.filter(x => C.ASKED[x.key]).map(x => ({ ...x, text: x.note, label: x.key === 'scope' ? 'Scope changes' : '', step: [...C.QUESTIONS.profile, ...C.QUESTIONS.planning].some(q => q[0] === x.key) ? 'planning' : C.QUESTIONS.house.some(q => q[0] === x.key) ? 'photos' : 'cleanout' }))]);
+    const one = S.only && myPayees()[0], sale = S.data.Sales[0], s = one ? one.row || {} : sale, state = one ? C.payeeFeeCheck(one) : C.feeCheck(sale, S.result), gaps = one ? C.feeGaps({ ...sale, cleanout: '' }, { payees: [one] }, money) : C.feeGaps(sale, S.result, money), notes = C.payoutNotes([...S.data.Notes, ...S.data.Answers.filter(x => C.ASKED[x.key]).map(x => ({ ...x, text: x.note, label: x.key === 'scope' ? 'Scope changes' : '', step: [...C.QUESTIONS.profile, ...C.QUESTIONS.planning].some(q => q[0] === x.key) ? 'planning' : C.QUESTIONS.house.some(q => q[0] === x.key) ? 'photos' : 'cleanout' }))]);
     return `<div class="head" style="margin-bottom:10px"><div><h2 style="margin:0">Fee check</h2><div class="sub">Make sure every fee is in the payout. <a href="#card/${esc(S.id)}">Open the full project page</a></div></div>
         ${state === 'ok' ? `<span class="chip ok">Checked by ${esc(s.feesCheckedBy)}, ${stampAt(s.feesCheckedAt)}</span>` : ''}</div>
       ${state === 'changed' ? `<div class="badbox" style="margin-bottom:10px">A fee changed after ${esc(s.feesCheckedBy)} checked on ${stampAt(s.feesCheckedAt)}. Please look again.</div>` : ''}
       ${state !== 'ok' && gaps.length ? `<div class="flags" style="margin-bottom:12px">${gaps.map(g => `<div class="flag"><div>${esc(g)}</div></div>`).join('')}</div>` : ''}
       ${feeSplitHtml()}
-      <h3 style="margin-top:14px">Deposit</h3>${depositHtml(s, true)}
+      <h3 style="margin-top:14px">Deposit</h3>${depositHtml(sale, true)}
       ${C.openItems(S.data.Notes).length ? `<h3 style="margin-top:14px">Still needs follow-up</h3>${C.openItems(S.data.Notes).map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta">${kindChip(n)}${noteStamp(n)}</div></div>`).join('')}` : ''}
       <h3 style="margin-top:14px">Commission notes</h3>${notes.map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta"><span class="chip plain">${esc(n.label || C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">Commission note</span>' : ''} ${noteStamp(n)}</div></div>`).join('') || '<p class="empty">None.</p>'}
       ${state === 'ok' ? '' : '<div class="row" style="margin-top:12px"><button class="btn primary" data-act="fees-checked">All fees are covered</button><span class="meta">Records your name and the time. The payout can’t be marked paid until this is done.</span></div>'}`;
@@ -1910,6 +1982,7 @@
     if (act === 'reload') return route(true);
     if (act === 'card-reopen') return saveSale({ stage: 'estimate' }, 'Quote is back.');
     if (act === 'edit-agreed') { cardOpen.agreed = true; return rerender(); }
+    if (act === 'fees-checked' && S.only) { const p = myPayees()[0]; jump = 'closeout'; try { await savePayee({ feesCheckedBy: me.name, feesCheckedAt: nowIso(), feesCheckedStamp: C.payeeStamp(p) }); toast('Fee check recorded.'); rerender(); } catch (err) { toast(err.message, true); } return; }
     if (act === 'fees-checked') { const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED'); if (due.length === 1) { S.selected = due[0].key; jump = 'closeout'; } }
     if (act === 'fees-checked') return saveSale({ feesCheckedBy: me.name, feesCheckedAt: nowIso(), feesCheckedStamp: C.feeStamp(S.result) }, 'Fee check recorded.');
     if (act === 'note-cancel') { editingNote = null; return rerender(); }
@@ -1975,6 +2048,12 @@
       if (row.name === '') return toast('The project needs a name.', true);
       if (!Object.keys(row).length) return toast('Nothing changed.');
       cardOpen.details = false; await saveSale(row);
+    } else if (f.id === 'consignor-form') {
+      e.preventDefault();
+      const v = id => document.getElementById(id).value.trim(), p = myPayees()[0], was = p.row || {}, row = { name: v('cn-name') || p.key, email: v('cn-email'), checkTo: v('ck-to'), checkAddress: v('ck-addr') };
+      const check = row.checkTo !== (was.checkTo || '') || row.checkAddress !== (was.checkAddress || '');
+      if (!check && row.name === p.name && row.email === p.email) return toast('Nothing changed.');
+      try { await savePayee({ ...row, ...(check ? { checkToBy: me.name, checkToAt: nowIso() } : {}) }); toast('Saved.'); rerender(); } catch (err) { toast(err.message, true); }
     } else if (f.id === 'check-form') {
       e.preventDefault();
       const s = S.data.Sales[0], row = { checkTo: document.getElementById('ck-to').value.trim(), checkAddress: document.getElementById('ck-addr').value.trim() };
@@ -2017,6 +2096,7 @@
     if (!session) return renderLogin();
     const h = decodeURIComponent(location.hash.slice(1));
     const parts = h.split('/');
+    if (S) S.only = ''; // set again when one consignor's page opens
     cameFrom = TABS.find(t => t[0] === parts[0]) || cameFrom;
     if (!keep && !['sale', 'statement', 'card', 'pickup', ...FORMS].includes(parts[0])) S = null;
     if (parts[0] === 'card' && parts[1]) return renderCard(parts[1]);
@@ -2025,7 +2105,7 @@
     if (TABS.some(t => t[0] === parts[0])) { if (!keep && !movedNow) moveClosed(); movedNow = false; }
     if (['cards', 'prep', 'live'].includes(parts[0])) return renderCards();
     if (['quotes', 'cleanout'].includes(parts[0])) return renderPhase(parts[0]);
-    if (parts[0] === 'sale' && parts[1]) return renderSale(parts[1]);
+    if (parts[0] === 'sale' && parts[1]) return renderSale(parts[1], parts[2]);
     if (parts[0] === 'statement' && parts[1]) return renderStatement(parts[1], parts[2], parts[3] === 'internal');
     if (parts[0] === 'refunds') return R && keep ? drawRefunds() : renderRefunds();
     if (parts[0] === 'paid') return renderPaid();
@@ -2052,6 +2132,11 @@
     if (act === 'add-fee') {
       if (t.closest('#rm-sure')) { document.getElementById('removal-form').reset(); document.getElementById('rm-sure').innerHTML = ''; feeKind = 'pickup'; document.getElementById('fee-add').innerHTML = addFeeHtml(); }
       const pick = document.getElementById('fee-kind'); pick.scrollIntoView({ block: 'center' }); return pick.focus();
+    }
+    if (act === 'use-last') {
+      const l = S.last.was; document.getElementById('cn-name').value = l.name || ''; document.getElementById('cn-email').value = l.email || document.getElementById('cn-email').value;
+      document.getElementById('ck-to').value = l.checkTo; document.getElementById('ck-addr').value = l.checkAddress; document.getElementById('last-time').innerHTML = '';
+      return toast('Filled in. Check it, then save.');
     }
     if (act === 'check-same') {
       const s = S.data.Sales[0]; if (!s.clientName && !s.address) return toast('No client name or project address is entered yet.', true);
@@ -2139,7 +2224,7 @@
     if (t.closest('[data-payee-save]')) {
       try { await savePayee({ checkNo: document.getElementById('co-chk').value.trim(), mailedOn: document.getElementById('co-mail').value }); toast('Saved.'); rerender(); } catch (err) { toast(err.message, true); } return;
     }
-    if (t.closest('[data-payee-paid]')) { try { const all = await savePayee({ paidAt: nowIso(), paidBy: me.name }); toast(all ? 'Marked paid. Every payee is paid, so the sale moved to Paid.' : 'Marked paid.'); rerender(); } catch (err) { toast(err.message, true); } return; }
+    if (t.closest('[data-payee-paid]')) { try { const all = await savePayee({ paidAt: nowIso(), paidBy: me.name }); toast(all ? 'Marked paid. Every payee is paid, so the sale moved to Paid.' : S.only && S.result.flags.length && !S.result.payees.some(x => x.rate !== 'house' && x.payout > 0 && !(x.row || {}).paidAt) ? 'Marked paid. The auction stays open until its last questions are answered.' : 'Marked paid.'); rerender(); } catch (err) { toast(err.message, true); } return; }
     if (t.closest('[data-copy-mail]') || t.closest('[data-missive]')) {
       const p = S.result.payees.find(x => x.key === S.selected), m = emailText(p, p.row || {});
       if (t.closest('[data-missive]')) {
@@ -2238,7 +2323,7 @@
           <div class="row"><button class="btn small" type="button" data-act="rm-sure">Yes, ${qty} items</button><button class="btn small" type="button" data-act="add-fee">No, I meant a dollar amount</button></div></div>`;
         return document.querySelector('#rm-sure button').focus();
       }
-      const payeeKey = isEst ? 'CLIENT' : val('rm-payee'), p = S.result.payees.find(x => x.key === payeeKey);
+      const payeeKey = isEst ? 'CLIENT' : S.only || val('rm-payee'), p = S.result.payees.find(x => x.key === payeeKey);
       if (p && (p.row || {}).paidAt) return toast('This one is already marked paid, so the count can’t change.', true);
       const rows = p ? p.removals : [], keep = rows[0], same = p && p.removed === qty;
       const row = { ...base, ...(keep ? { id: keep.id } : {}), payeeKey, kind: 'removal', label: 'Item removal fee', qty: String(qty), note: val('rm-note'),
@@ -2251,7 +2336,7 @@
       } catch (err) { toast(err.message, true); rerender(); }
       return;
     }
-    const fee = { ...base, payeeKey: isEst ? 'CLIENT' : val('fee-payee'), kind: FEE_FORM[feeKind].as || feeKind, ...(document.getElementById('fee-agreed').checked ? { agreed: 'yes' } : {}),
+    const fee = { ...base, payeeKey: isEst ? 'CLIENT' : S.only || val('fee-payee'), kind: FEE_FORM[feeKind].as || feeKind, ...(document.getElementById('fee-agreed').checked ? { agreed: 'yes' } : {}),
       label: feeKind === 'other' ? val('fee-label') : FEE_FORM[feeKind].label, qty: val('fee-qty'), amount: feeKind === 'sort' ? val('fee-rate') : val('fee-amt'), note: val('fee-note') };
     if (feeKind === 'sort' && !(Number(fee.qty) > 0)) return toast('Enter how many.', true);
     if (feeKind === 'sort' && !(Number(fee.amount) > 0)) return toast('Enter the fee per day.', true);
@@ -2262,7 +2347,7 @@
   app.addEventListener('input', e => {
     if (e.target.id === 'lot-q') {
       lotFilter = e.target.value; const pos = e.target.selectionStart;
-      const sec = e.target.closest('section'); sec.innerHTML = '<h2>Lots</h2>' + lotsHtml();
+      const sec = e.target.closest('section'); sec.innerHTML = sec.querySelector('h2').outerHTML + lotsHtml();
       const n = document.getElementById('lot-q'); n.focus(); n.setSelectionRange(pos, pos);
     }
   });

@@ -485,6 +485,8 @@
     if (!sale.feesCheckedAt) return 'none';
     return sale.feesCheckedStamp === feeStamp(result) ? 'ok' : 'changed';
   }
+  // On a consignment each consignor's fees are checked on their own, so a change to one doesn't undo the others.
+  const payeeStamp = p => feeStamp({ payees: [p] }), payeeFeeCheck = p => feeCheck(p.row || {}, { payees: [p] });
   // Things that suggest a fee is missing. A person decides; nothing is added on its own.
   function feeGaps(sale, result, money) {
     const out = [], rows = feeLines(result);
@@ -500,5 +502,5 @@
     return out;
   }
 
-  return { STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, namesIn, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { payeeStamp, payeeFeeCheck, STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, namesIn, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });

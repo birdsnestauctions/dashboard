@@ -284,6 +284,7 @@
       .sort((a, b) => (a.key === 'BNA') - (b.key === 'BNA') || a.name.localeCompare(b.name));
 
     const flags = buildFlags(sale, lots, list, adjs);
+    list.forEach(p => { p.holds = holdsFor(sale, list, flags, p.key); });
     const soldTotal = r2(list.reduce((s, p) => s + p.general + p.special, 0));
     const payoutTotal = r2(list.reduce((s, p) => s + Math.max(0, p.payout), 0));
     const feeTotal = r2(list.reduce((s, p) => s + p.feeTotal, 0));
@@ -297,6 +298,15 @@
   const PLATED = /\bplated\b|\bplate\b|silverplate/i;
   const METAL = { test: s => STERLING.test(s) || (KARAT.test(s) && !(PLATED.test(s) && !/gold[- ]filled/i.test(s))) };
   const VEHICLE = /\b(car|truck|boat|tractor|trailer|motorcycle|atv|snowmobile|jeep|mower|camper|rv|forklift|excavator|vehicle)\b/i;
+
+  // The open questions one person's check has to wait for. On an estate that's all of them. On a consignment it's the ones
+  // about their own lots, fees and deposits, plus anything that could affect everyone: setup, and lots or fees with no consignor.
+  function holdsFor(sale, payees, flags, key) {
+    if (sale.type !== 'consignment') return flags;
+    const owner = {};
+    payees.forEach(p => p.lots.forEach(l => { owner[String(l.lot.lotNo)] = p.key; }));
+    return flags.filter(f => { const who = f.payee || owner[String(f.lotNo)]; return !who || who === 'UNASSIGNED' || who === key; });
+  }
 
   function buildFlags(sale, lots, payees, adjs) {
     const flags = [];
