@@ -330,11 +330,29 @@
     rows.forEach(x => { if (codeOf(x.key) === x.no || home[x.no] === x.key) return; const g = `${x.key}|${home[x.no]}`; (groups[g] = groups[g] || { from: x.key, to: home[x.no], no: String(x.l.consignorNo).trim().toUpperCase(), lots: [] }).lots.push(x.l); });
     return Object.values(groups);
   }
+  const fromJson = (t, or) => { try { return JSON.parse(t) || or; } catch (e) { return or; } };
+  // Refunds the team wrote in an invoice's internal notes. A note says someone meant to send the money, not that it went,
+  // so each one waits until a person confirms it. sent = { by, at } once they have; a changed amount asks again.
+  function refundNoteList(sale) {
+    const sent = fromJson(sale.refundsSent, {}), out = [];
+    fromJson(sale.refundNotes, []).forEach(v => {
+      const noted = r2(v.n.reduce((t, x) => t + (num(x[2]) || 0), 0)), short = r2(noted - v.off), ok = k => sent[k] && num(sent[k].amount) === (k === v.i ? noted : v.h) ? sent[k] : null;
+      if (v.n.length) {
+        const names = ['lot', 'item'].map(k => [k, v.n.filter(x => x[0] === k).map(x => x[1])]).filter(x => x[1].length).map(([k, nos]) => `${k}${nos.length === 1 ? '' : 's'} ${lotRange(nos)}`).join(' and ');
+        const by = [...new Set(v.n.map(x => x[4]).filter(Boolean))].join(', '), why = [...new Set(v.n.map(x => x[3]).filter(Boolean))].join('; ');
+        const billed = v.l && short > 0.01 ? Math.min(short, noted) : 0;
+        out.push({ kind: 'refundNote', key: v.i, invoiceNo: v.i, amount: noted, why, by, sent: ok(v.i), billed,
+          text: `Invoice ${v.i}: ${noted ? money(noted) + ' refund' : 'refund'} noted for ${names}${by ? ` (${by})` : ''}. Confirm the refund was sent${billed ? `. ${billed === noted ? 'It’s' : money(billed) + ' of it is'} still on the bill in BidPath` : ''}` });
+      }
+      if (v.l && short <= 0.01) out.push({ kind: 'loose', key: 'x' + v.i, invoiceNo: v.i, amount: v.h, sent: ok('x' + v.i),
+        text: `Invoice ${v.i}: the buyer was billed ${money(v.h)} for ${v.l === 1 ? 'an item that isn’t' : v.l + ' items that aren’t'} in this sale’s lot list, so no consignor is being paid for ${v.l === 1 ? 'it' : 'them'}` });
+    });
+    return out;
+  }
   // Worth a look, but they don't change what the client is paid, so they don't hold up a check.
   function buildLooks(sale) {
-    if (!sale.overpaid || sale.overpaid === sale.overpaidOk) return [];
-    let list = []; try { list = JSON.parse(sale.overpaid); } catch (e) { return []; }
-    return list.map(([no, extra]) => ({ kind: 'overpaid', amount: num(extra) || 0, text: `Invoice ${no}: the buyer paid ${money(extra)} more than they were billed. They may be owed a refund` }));
+    const over = !sale.overpaid || sale.overpaid === sale.overpaidOk ? [] : fromJson(sale.overpaid, []);
+    return [...refundNoteList(sale).filter(x => !x.sent), ...over.map(([no, extra]) => ({ kind: 'overpaid', amount: num(extra) || 0, text: `Invoice ${no}: the buyer paid ${money(extra)} more than they were billed, and no refund note explains it. They may be owed a refund` }))];
   }
 
   function buildFlags(sale, lots, payees, adjs) {
@@ -353,6 +371,12 @@
         text: `${loose.length} of ${sold.length} sold lots aren’t on a buyer’s bill. BidPath may still be making the bills` });
       else loose.forEach(l => flags.push({ kind: 'notBilled', blocking: true, lotNo: l.lotNo, lots: [String(l.lotNo)], amount: num(l.price),
         text: `Lot ${l.lotNo} is marked sold for ${money(l.price)}, but ${l.invoiceStatus ? 'the buyer’s bill was canceled' : 'it isn’t on any buyer’s bill'}` }));
+      // A refund is written down, but the lot is still on the bill and still sold, so the client would be paid for it.
+      const byNo = {}; lots.forEach(l => { byNo[String(l.lotNo)] = l; });
+      fromJson(sale.refundNotes, []).forEach(v => { if (v.n.reduce((t, x) => t + (num(x[2]) || 0), 0) - v.off <= 0.01 && v.n.every(x => x[2])) return;
+        v.n.forEach(([kind, no, amount, why, by]) => { const l = kind === 'lot' && byNo[String(no)];
+          if (!l || l.billOk || has[String(l.lotNo)] || String(l.status).toUpperCase() !== 'SOLD') return;
+          flags.push({ kind: 'notedBilled', blocking: true, lotNo: l.lotNo, lots: [String(l.lotNo)], amount: num(amount) || num(l.price), why, text: `Lot ${l.lotNo}: a ${amount ? money(amount) + ' ' : ''}refund is noted on invoice ${v.i}${by ? ` (${by})` : ''}, but the lot is still on the bill and the client is still being paid for it` }); }); });
       // $1 lines are placeholders, not sales.
       lots.filter(l => !l.billOk && !has[String(l.lotNo)] && String(l.status).toUpperCase() !== 'SOLD' && l.invoiceStatus && l.invoiceStatus !== 'CANCELED' && num(l.invoicePrice) > 1).forEach(l => flags.push({
         kind: 'billedUnsold', blocking: true, lotNo: l.lotNo, lots: [String(l.lotNo)], amount: num(l.invoicePrice),
@@ -415,12 +439,15 @@
     return (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
-  // "Refund lot 1017 $100. ..." -> { lotNo: '1017', amount: 100 }
+  // How the team writes refunds on an invoice: "Refund lot #1017 $100. Broken. Refund. MY 12/9/26", or "item #" for an
+  // item with no lot. Item numbers and lot numbers are different things, so they're kept apart. Card details are never kept.
   function parseRefundNotes(text) {
     const out = [];
     String(text || '').split(/\n+/).forEach(line => {
-      const m = line.match(/refund\s+lot\s*#?\s*([A-Za-z0-9-]+)\s*\$?\s*([\d,]+(?:\.\d+)?)?/i);
-      if (m) out.push({ lotNo: m[1], amount: m[2] ? Number(m[2].replace(/,/g, '')) : null, note: line.trim() });
+      const m = line.match(/refund\s+(lot|item)\s*#?\s*([A-Za-z0-9-]+)\s*(?:\$\s*([\d,]+(?:\.\d+)?))?(.*)$/i); if (!m) return;
+      const rest = m[4].replace(/\b(Trans\.?|CC)\s*:.*$/i, ''), by = (rest.match(/\b([A-Z]{2,3}\s+\d{1,2}\/\d{1,2}\/\d{2,4})\s*$/) || [])[1] || '';
+      const why = rest.replace(by, '').replace(/\brefund\b\.?\s*$/i, '').replace(/^[\s.,:-]+|[\s.,]+$/g, '').slice(0, 120);
+      out.push({ kind: m[1].toLowerCase(), lotNo: m[2], amount: m[3] ? Number(m[3].replace(/,/g, '')) : null, why, by });
     });
     return out;
   }
@@ -442,5 +469,5 @@
   }
 
   return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, newTerms, staffRate, lotFeeId, sortRate, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
-    money, parseRefundNotes, suggestReason, r2, truthy };
+    money, parseRefundNotes, refundNoteList, suggestReason, r2, truthy };
 });

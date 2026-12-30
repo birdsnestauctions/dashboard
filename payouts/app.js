@@ -461,8 +461,10 @@
     const apart = !S.only && S.data.Sales[0].type === 'consignment' && isClosedSale(S.data.Sales[0]); // fees are decided on each consignor's page
     const info = S.result.pending.filter(x => !S.only || x.payee === S.only).map(x => `<div class="warnbox">${esc(x.text)}</div>`).join('');
     // The buyer paid too much. The client's payout is the same either way, so it doesn't hold the check.
-    const looks = S.only || !S.result.looks.length ? '' : `<div class="flag" style="border-left-color:var(--rule);margin-top:10px">${S.result.looks.map(f => `<div class="t">${esc(f.text)}</div>`).join('')}<div class="meta">This doesn’t hold up the payout. If one was a refund on an item, add it under Refunds on this sale. Otherwise note what you found.</div>
-      <form id="overpaid-form" class="row"><label class="field" for="op-note" style="flex:1;min-width:200px">What you found<input type="text" id="op-note" required placeholder="e.g. Paid twice, refunded through Stripe"></label><button class="btn small primary" type="submit">Mark looked at</button></form></div>`;
+    const noted = S.only ? [] : S.result.looks.filter(f => f.kind !== 'overpaid'), over = S.only ? [] : S.result.looks.filter(f => f.kind === 'overpaid');
+    const looks = (noted.length ? `<div class="flag" style="border-left-color:var(--rule);margin-top:10px"><div class="t">Refunds to confirm and bills to look at</div><div class="meta">A note means someone wrote the refund down. Look the buyer up in the card processor to see that the money went back. These don’t hold up the payout.</div>
+      ${noted.map(f => `<div class="row sent-line"><span style="flex:1;min-width:220px">${esc(f.text)}${f.why ? `<span class="meta" style="display:block">${esc(f.why)}</span>` : ''}</span><button class="btn small" data-sent="${esc(f.key)}">${f.kind === 'loose' ? 'Mark looked at' : 'Refund was sent'}</button></div>`).join('')}</div>` : '') + (!over.length ? '' : `<div class="flag" style="border-left-color:var(--rule);margin-top:10px">${over.map(f => `<div class="t">${esc(f.text)}</div>`).join('')}<div class="meta">This doesn’t hold up the payout. If one was a refund on an item, add it under Refunds on this sale. Otherwise note what you found.</div>
+      <form id="overpaid-form" class="row"><label class="field" for="op-note" style="flex:1;min-width:200px">What you found<input type="text" id="op-note" required placeholder="e.g. Paid twice, second payment sent back"></label><button class="btn small primary" type="submit">Mark looked at</button></form></div>`);
     if (!fl.length) return info + looks + `<p class="empty">${S.only ? 'Nothing to decide for this consignor.' : 'Nothing to decide. This sale is ready to close out.'}</p>`;
     return info + `<div class="flags">${fl.map((f, i) => {
       if (f.kind === 'refund' || f.kind === 'highValue') return refundEditor(adjFor(f.lotNo), 'sale');
@@ -474,6 +476,8 @@
       const l = lotRow(f.lotNo) || {}, at = S.result.flags.indexOf(f);
       if (f.kind === 'mismatch') { const who = k => esc((S.result.payees.find(p => p.key === k) || {}).name || k); return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${f.lots.length} lot${f.lots.length === 1 ? '' : 's'}, sold for ${money(f.amount)}. Whoever you pick gets paid for ${f.lots.length === 1 ? 'it' : 'them'}. This changes the payout here, not BidPath.</div>
         <div class="row"><button class="btn small" data-mm="${at}" data-to="${esc(f.to)}">They belong to ${who(f.to)}</button><button class="btn small" data-mm="${at}" data-to="${esc(f.from)}">They belong to ${who(f.from)}</button></div></div>`; }
+      if (f.kind === 'notedBilled') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${esc([l.name, f.why].filter(Boolean).join('. '))}. If the buyer was refunded, take it off the bill in BidPath and refresh, or record it here.</div>
+        <div class="row"><button class="btn small primary" data-act="sync">Refresh from BidPath</button><button class="btn small" data-refund-fill="${at}">Record the refund here</button><button class="btn small" data-bill-ok="${at}">No refund was given</button></div></div>`;
       if (f.kind === 'billedUnsold' || f.kind === 'notBilled') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${f.many ? 'Give BidPath time to finish, then refresh.' : `${esc(l.name)}. ${f.kind === 'billedUnsold' ? 'The client isn’t being paid for it. If it sold, mark it sold in BidPath, then refresh.' : 'The client is being paid for it. If the sale fell through, fix it in BidPath, then refresh.'}`}</div>
         <div class="row"><button class="btn small primary" data-act="sync">Refresh from BidPath</button><button class="btn small" data-bill-ok="${at}">It’s right as it is</button></div></div>`;
       if (f.kind === 'metal') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${esc(l.name)} · ${money(l.price)}</div>
@@ -518,7 +522,7 @@
     return `<div class="flag ${decided && !(hv && !truthy(a.highValueOk)) ? 'done' : ''}" data-adj="${id}">
       <div class="t">Lot ${esc(a.lotNo)} · ${esc(a.itemName)}${where === 'refunds' ? ` <span class="meta">· ${esc(a.saleName)}</span>` : ''}</div>
       <div class="meta">${a.kind === 'partial' ? `Price lowered from ${money(a.origPrice)} to ${money(a.newPrice)}` : `Refunded in full, sold for ${money(a.origPrice)}`} · ${money(amt)} refunded${a.source === 'hand' ? ` · added by ${esc(a.addedBy)}, not in BidPath` : ''}${hv ? ' · <b>High value: confirm who gets paid</b>' : ''}${decided ? ` · decided by ${esc(a.decidedBy)}` : ''}</div>
-      ${a.invoiceNote ? `<div class="note">Invoice note: ${esc(a.invoiceNote)}</div>` : ''}
+      ${a.invoiceNote ? `<div class="note">Invoice note: ${esc(a.invoiceNote)}</div>` : ''}${Number(a.origPrice) ? '' : '<div class="warnbox">BidPath had already cleared the price when this was found, so the original price isn’t known here. Choosing that the client still gets paid would pay them $0.00.</div>'}
       <div class="row">
         <label class="field" for="rs-${id}">Reason<select id="rs-${id}" data-adj-field="reason"><option value="">Choose a reason…</option>${opts}</select></label>
         ${paidCtl}
@@ -669,7 +673,8 @@
   function saleRefundsHtml() {
     const nos = S.only && new Set(myPayees().flatMap(p => p.lots.map(l => String(l.lot.lotNo))));
     const adjs = S.data.Adjustments.filter(a => a.status === 'classified' && (!nos || nos.has(String(a.lotNo))));
-    const add = `<details class="add-refund" id="add-refund"><summary>Add a refund BidPath doesn’t show</summary>
+    const sent = S.only ? [] : M.refundNoteList(S.data.Sales[0]).filter(x => x.sent);
+    const add = (sent.length ? `<details class="add-refund"><summary>${sent.length} confirmed or looked at</summary>${sent.map(x => `<div class="row sent-line"><span style="flex:1;min-width:220px">Invoice ${esc(x.invoiceNo)}, ${money(x.amount)}<span class="meta" style="display:block">${x.kind === 'loose' ? 'Looked at' : 'Refund confirmed sent'} by ${esc(x.sent.by)}, ${stampAt(x.sent.at)}</span></span><button class="btn small link" data-sent="${esc(x.key)}" data-undo="1">Undo</button></div>`).join('')}</details>` : '') + `<details class="add-refund" id="add-refund"><summary>Add a refund BidPath doesn’t show</summary>
       <p class="meta">For money given back another way, like cash or a card refund that never changed the invoice. It goes to Needs a decision, where you choose whether the client still gets paid.</p>
       <form id="refund-form" class="row"><label class="field" for="rf-lot">Lot number<input type="text" id="rf-lot" required style="width:110px"></label>
         <label class="field" for="rf-amt">Refunded, before premium and tax<input type="number" id="rf-amt" min="0.01" step="0.01" required style="width:150px"></label>
@@ -2297,6 +2302,18 @@
       const f = S.result.flags[bo.dataset.billOk], rows = f.lots.map(no => ({ auctionId: S.id, lotNo: no, billOk: `${me.name}, ${stampAt(new Date())}` })); bo.disabled = true;
       try { await save('Lots', rows); rows.forEach(x => { lotRow(x.lotNo).billOk = x.billOk; }); toast('Saved.'); rerender(); } catch (err) { bo.disabled = false; toast(err.message, true); }
       return;
+    }
+    const st = t.closest('[data-sent]');
+    if (st) {
+      st.disabled = true;
+      try { const row = await api('/refund-sent', { auctionId: S.id, key: st.dataset.sent, undo: !!st.dataset.undo }); Object.assign(S.data.Sales[0], row); toast(st.dataset.undo ? 'Back on the list.' : 'Saved with your name.'); rerender(); } catch (err) { st.disabled = false; toast(err.message, true); }
+      return;
+    }
+    const fl = t.closest('[data-refund-fill]');
+    if (fl) {
+      const f = S.result.flags[fl.dataset.refundFill], l = lotRow(f.lotNo), box = document.getElementById('add-refund'); box.open = true;
+      document.getElementById('rf-lot').value = f.lotNo; document.getElementById('rf-amt').value = f.amount >= Number(l.price) ? l.price : ''; document.getElementById('rf-note').value = f.why || '';
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' }); return document.getElementById('rf-amt').focus();
     }
     const rr = t.closest('[data-refund-remove]');
     if (rr) {
