@@ -8,7 +8,7 @@
 //   Staff:         100%.   BNA house items: 0%.
 //   Vehicles/equipment: 90% to the client plus a $250 listing fee per vehicle, sold or not.
 //   Every class counts toward the estate $10,000 mark; special classes are paid on their own lines.
-//   Fees (contract): sorting $800/day; item removal $150 (10-19), $300 (20-29), $500 (30+);
+//   Fees (contract): sorting $800/day unless another rate was agreed (kept in the fee's amount); item removal $150 (10-19), $300 (20-29), $500 (30+);
 //   reserve item 10% of the minimum, max $250, only if unsold; access/schedule $250 each.
 //   Fees are deducted from the payee's share.
 //   Each fee is open, charged or waived. Open fees are deducted from the estimate but block the payout
@@ -99,6 +99,8 @@
     cancel:   { name: 'Cancellation fee' },
     other:    { name: 'Other fee' },
   };
+  // The daily sorting rate on a fee: whatever was agreed, or the usual one.
+  function sortRate(f) { const n = num((f || {}).amount); return n > 0 ? n : FEES.sort.unit; }
   // A waived fee with no reason is still open: nobody has explained it yet.
   function feeStatus(f) {
     const s = String((f && f.status) || '').trim().toLowerCase();
@@ -220,7 +222,7 @@
       const qty = num(f.qty) || 0;
       if (kind === 'removal') { p.removals.push(f); p.removed += qty; return; }
       let amount, label = f.label || FEES[kind].name, detail = '';
-      if (kind === 'sort') { amount = qty * 800; detail = `${qty} day${qty === 1 ? '' : 's'} × $800`; }
+      if (kind === 'sort') { const day = sortRate(f); amount = qty * day; detail = `${qty} day${qty === 1 ? '' : 's'} × $${day.toLocaleString('en-US')}`; }
       else if (kind === 'access') { amount = qty * 250; detail = `${qty} missed appointment${qty === 1 ? '' : 's'} × $250`; }
       else if (kind === 'reserve') {
         const lot = lotByNo[String(f.lotNo)];
@@ -359,6 +361,6 @@
     return '';
   }
 
-  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
+  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, sortRate, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
     money, parseRefundNotes, suggestReason, r2, truthy };
 });

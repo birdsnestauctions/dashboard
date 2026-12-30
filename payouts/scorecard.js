@@ -335,6 +335,7 @@
       ['haul', 'Hauling and dump cost', 'money'],
       ['cleanHours', 'Crew hours for the cleanout, everyone added together', 'number'],
       ['estimate', 'Estimate behind the quote', ''], // filled in by the tool when someone puts an estimate on the quote
+      ['costs', 'Costs changed on the quote', ''], // also filled in by the tool, like "admin 10; travel 350"
     ],
     value: [
       ['valueLevel', 'Overall value', '', [['low', 'Mostly lower-end'], ['mixed', 'Mixed'], ['high', 'Mostly high-end']]],
