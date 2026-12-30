@@ -200,7 +200,7 @@
     box.appendChild(item);
     getTotals(auction.id).then(function (values) {
       rows.textContent = '';
-      TOTALS[kind].forEach(function (t) { if (values[t[1]]) rows.appendChild(line(t[0], values[t[1]])); });
+      TOTALS[kind].forEach(function (t) { if (values[t[1]]) rows.appendChild(line(t[0], values[t[1]].replace(/\s*\(.*\)$/, ''))); });
       if (auction.lots) rows.appendChild(line('Lots', auction.lots));
     }).catch(function () {
       rows.textContent = '';
