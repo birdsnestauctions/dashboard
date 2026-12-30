@@ -171,7 +171,9 @@
       return payees[key];
     };
     if (sale.type !== 'consignment') ensure('CLIENT');
-    payeeRows.forEach(p => p.payeeKey && ensure(String(p.payeeKey)));
+    // On a consignment, an unpaid row for the single client (or for lots nobody had claimed yet) is left over from before.
+    const leftover = p => sale.type === 'consignment' && !p.paidAt && ['CLIENT', 'UNASSIGNED'].includes(String(p.payeeKey));
+    payeeRows.forEach(p => p.payeeKey && !leftover(p) && ensure(String(p.payeeKey)));
 
     lots.forEach(lot => {
       const p = ensure(payeeKeyFor(sale, lot));
