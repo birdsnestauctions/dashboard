@@ -864,16 +864,17 @@
     const el = document.getElementById('auc-list'); if (!el || aucTab !== 'active') return;
     if (err) { el.innerHTML = `<p class="empty">${esc(err)}</p>`; return; }
     const total = r.auctions.reduce((t, a) => t + (a.bids || 0), 0);
-    el.innerHTML = r.auctions.length ? `<p style="margin:0 0 6px"><b>${money(total)}</b> in current bids across ${r.auctions.length} auction${r.auctions.length === 1 ? '' : 's'}.</p>${r.auctions.map(a => `<div class="fee-line"><div>${aucName(a)}<div class="meta">${esc(a.lots)} lots, ${closesAt(a)}</div></div><div class="r"><b>${a.bids == null ? '—' : money(a.bids)}</b></div></div>`).join('')}
+    el.innerHTML = r.auctions.length ? `<p style="margin:0 0 6px"><b>${money(total)}</b> in current bids across ${r.auctions.length} auction${r.auctions.length === 1 ? '' : 's'}.</p>${r.auctions.map(a => `<div class="fee-line"><div>${aucName(a)}<div class="meta">${esc(a.lots)} lots, ${closesAt(a)}</div>${a.registered == null ? '' : `<div class="meta">${esc(a.registered)} registered, ${esc(a.bidding)} bidding</div>`}</div><div class="r"><b>${a.bids == null ? '—' : money(a.bids)}</b></div></div>`).join('')}
       ${fromBidPath(r.at)}` : '<p class="empty">No auctions are live right now.</p>';
   }
   function closedRow(a) {
     const t = closedTotals[a.id], day = a.closeDate && !isNaN(new Date(a.closeDate)) ? 'Closed ' + new Date(a.closeDate).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' }) : '';
     const n = (k, v, bad) => `<div><span class="meta">${k}</span><b${bad ? ' class="short"' : ''}>${v}</b></div>`;
+    const crowd = t && t.registered != null ? n('Registered', esc(t.registered)) + n('Placed bids', esc(t.bidding)) : '';
     const more = !t ? '<p class="meta">Adding it up…</p>' : t.error ? `<p class="meta">${esc(t.error)} <button type="button" class="btn small link" data-auc-again="${esc(a.id)}">Try again</button></p>`
-      : t.noInvoices ? `<p class="meta">${t.noInvoices === 'denied' ? 'Your BidPath login can’t see invoices, so what buyers paid isn’t shown.' : 'BidPath didn’t send the invoices, so what buyers paid isn’t shown.'}</p>`
-      : !t.invoices ? '<p class="meta">No invoices in BidPath yet.</p>'
-      : `<div class="auc-nums">${n('Billed to buyers', money(t.billed))}${n('Paid', money(t.paid))}${n('Still owed', money(t.owed), t.owed > 0)}${n('Buyers', esc(t.buyers))}</div>`;
+      : t.noInvoices ? `<p class="meta">${t.noInvoices === 'denied' ? 'Your BidPath login can’t see invoices, so what buyers paid isn’t shown.' : 'BidPath didn’t send the invoices, so what buyers paid isn’t shown.'}</p>${crowd && `<div class="auc-nums">${crowd}</div>`}`
+      : !t.invoices ? `<p class="meta">No invoices in BidPath yet.</p>${crowd && `<div class="auc-nums">${crowd}</div>`}`
+      : `<div class="auc-nums">${n('Billed to buyers', money(t.billed))}${n('Paid', money(t.paid))}${n('Still owed', money(t.owed), t.owed > 0)}${crowd}${n('Buyers', esc(t.buyers))}</div>`;
     return `<div class="auc" data-auc="${esc(a.id)}"><div class="auc-top"><div>${aucName(a)}<div class="meta">${[day, t && !t.error ? `${t.soldLots} of ${t.lots} lots sold` : ''].filter(Boolean).join(', ')}</div></div><div class="r">${t && !t.error ? `<b class="auc-sold">${money(t.soldFor)}</b><div class="meta">Sold for</div>` : ''}</div></div>${more}</div>`;
   }
   async function closedNumbers(list) {
@@ -968,15 +969,13 @@
     return out.sort((a, b) => a.rank - b.rank);
   }
   let allToDo = false;
-  // Pickup day goes first on Home, whatever stage the project has moved on to. A smaller link stays for people with later appointments.
-  const PICKUP_AFTER = 5;
+  // Pickup day goes first on Home, whatever stage the project has moved on to. Afterward it's found from the project page.
   const linked = s => /^\d+$/.test(s.auctionId);
   function pickupsHtml(data) {
-    const t = today(), from = C.isoDay(new Date(Date.now() - PICKUP_AFTER * DAY)), line = s => [s.name, s.type === 'consignment' ? 'Consignment' : s.clientName].filter(Boolean);
+    const t = today(), line = s => [s.name, s.type === 'consignment' ? 'Consignment' : s.clientName].filter(Boolean);
     const all = data.Sales.filter(s => !['estimate', 'lost'].includes(s.stage) && C.isDay(C.pickupDay(s))).sort((a, b) => C.pickupDay(b).localeCompare(C.pickupDay(a)) || a.name.localeCompare(b.name));
-    const now = all.filter(s => C.pickupDay(s) === t), late = all.filter(s => linked(s) && C.pickupDay(s) < t && C.pickupDay(s) >= from);
-    return [now.length ? `<section class="pickups" id="pickups"><h2>Pickup today</h2>${now.map(s => `<a class="pickup-go" href="${linked(s) ? '#pickup/' : '#card/'}${esc(s.auctionId)}"><span><b>${esc(line(s)[0])}</b><span>${esc([line(s)[1], C.leadOf(s, (data.Answers || []).filter(a => String(a.auctionId) === String(s.auctionId)), 'walkpickup') && 'Pickup manager: ' + C.leadOf(s, (data.Answers || []).filter(a => String(a.auctionId) === String(s.auctionId)), 'walkpickup'), linked(s) ? '' : 'Not linked to BidPath yet, so there’s no item search'].filter(Boolean).join('. '))}</span></span><span class="go">${linked(s) ? 'Open pickup' : 'Open project'}</span></a>`).join('')}</section>` : '',
-      late.length ? `<div class="recent-pick"><span class="meta">Recent pickups</span>${late.map(s => `<a class="btn small" href="#pickup/${esc(s.auctionId)}">${esc(s.name)}, ${weekday(C.pickupDay(s))}</a>`).join('')}</div>` : ''];
+    const now = all.filter(s => C.pickupDay(s) === t);
+    return now.length ? `<section class="pickups" id="pickups"><h2>Pickup today</h2>${now.map(s => `<a class="pickup-go" href="${linked(s) ? '#pickup/' : '#card/'}${esc(s.auctionId)}"><span><b>${esc(line(s)[0])}</b><span>${esc([line(s)[1], C.leadOf(s, (data.Answers || []).filter(a => String(a.auctionId) === String(s.auctionId)), 'walkpickup') && 'Pickup manager: ' + C.leadOf(s, (data.Answers || []).filter(a => String(a.auctionId) === String(s.auctionId)), 'walkpickup'), linked(s) ? '' : 'Not linked to BidPath yet, so there’s no item search'].filter(Boolean).join('. '))}</span></span><span class="go">${linked(s) ? 'Open pickup' : 'Open project'}</span></a>`).join('')}</section>` : '';
   }
   async function renderHome() {
     loading('Loading…');
@@ -988,10 +987,9 @@
     const pay = inPhase(data.Sales, 'payout'), owed = pay.reduce((a, s) => a + (Number(s.estPayout) || 0), 0);
     const count = k => inPhase(data.Sales, k).length, active = data.Sales.filter(isActive).length;
     const tile = (k, v, n) => `<a class="stat" href="#${k}"><div class="label">${TABS.find(t => t[0] === k)[1]}</div><div class="v">${v}</div><div class="n">${n}</div></a>`;
-    const [pickNow, pickLate] = pickupsHtml(data);
+    const pickNow = pickupsHtml(data);
     app.innerHTML = nav() + `<div class="wrap">${pickNow}
       <div class="head"><div><h1>Home</h1><div class="script">${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div></div><div class="row"><a class="btn" href="#cards">Find a project</a><button class="btn primary" data-act="new-card">New project</button></div></div>
-      ${pickLate}
       <section class="stats phases">${tile('quotes', count('quotes'), unsigned ? `${unsigned} waiting on a signature` : 'None waiting')}${tile('cards', active, `Active, ${count('live')} live now`)}${tile('cleanout', count('cleanout'), 'After the auction closes')}${tile('payout', count('payout'), pay.length ? `About ${money(owed)} to pay out` : 'Nothing to pay out')}</section>
       <div class="two"><section class="panel" id="todo"><h2>Needs attention</h2>${shown.map(x => `<a class="todo" href="${esc(x.to)}"><b>${esc(x.s.name)}</b><span class="${x.rank < 2 ? 'late' : ''}">${esc(x.text)}</span>${x.fix ? `<span class="btn small">${x.fix}</span>` : ''}</a>`).join('') || '<p class="empty">Nothing right now.</p>'}${todo.length > shown.length ? `<button class="btn small" data-act="all-todo" style="margin-top:10px">Show ${todo.length - shown.length} more</button>` : ''}</section>
         <div style="display:grid;gap:18px;align-content:start"><section class="panel" id="live-now"><h2>Auctions</h2><p class="empty">Checking BidPath…</p></section>
