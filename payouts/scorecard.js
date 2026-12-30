@@ -394,6 +394,7 @@
       ['wu2-trash', 'Pick up and dispose of team trash', 'This can be brought to the office dumpster if needed.'],
       ['wu2-tidy', 'Ensure all rooms are tidy', 'Pick up paper, bags and other debris and either gather in a trash bag or collect in one area of each room.'],
       ['wu2-vacuum', 'Vacuum floors if needed'],
+      ['wu2-photos', 'Take a photo of every room', 'Include the garage, basement, attic, sheds and yard. This shows what was still there when we left, in case the client asks about an item or wants a cleanout quote.'], // Katie, 12/30/2026
       ['wu2-lights', 'Turn off lights and lock doors if required by client'],
     ].map(walkItem),
   };
