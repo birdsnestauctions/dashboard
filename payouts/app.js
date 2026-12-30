@@ -142,7 +142,7 @@
     const gap = String(missed || '').split(',').map(k => ({ bills: 'the buyers’ bills', initials: 'the Consignor # on each lot' })[k]).filter(Boolean).join(' or ');
     return `<span class="chip ${n || gap ? 'warn' : 'ok'}">${n ? many(n) : gap ? 'Partly checked' : 'Checked, all clear'}</span> <span class="meta">Checked ${stampAt(at)}.${gap ? ` BidPath wouldn’t show ${gap}, so that part wasn’t checked.` : ''}</span>`;
   }
-  // Everything Sue needs to settle, across every auction waiting to be paid out.
+  // Everything to settle, across every auction waiting to be paid out.
   function decisionsHtml(list) {
     if (!list) return '';
     const busy = list.filter(d => d.items.length), clear = list.filter(d => !d.items.length && d.checkedAt && !d.missed), rest = list.filter(d => !d.items.length && !clear.includes(d)), n = busy.reduce((t, d) => t + d.items.length, 0);
@@ -1571,7 +1571,7 @@
     else if (words.length) lots = lots.filter(l => has([l.name, l.room, l.category, l.about, l.buyer == null ? l.was : d.buyers[l.buyer].name].join(' ')));
     if (!b && !isNo && (words.length || P.show === 'owed')) buyers = d.buyers.map((x, i) => [x, i]).filter(([x]) => has(x.name) && (P.show !== 'owed' || x.paid !== 'yes')).sort((x, y) => x[0].name.localeCompare(y[0].name));
     if (P.show === 'unsold') buyers = [];
-    const max = P.more ? 2000 : 60, warn = d.noInvoices === 'denied' ? 'Your BidPath login can’t see invoices, so buyers and payments are missing here. Ask Katie to turn that on for you in BidPath.' : d.noInvoices ? 'BidPath didn’t send the invoices, so buyers and payments are missing. Try Refresh.' : '';
+    const max = P.more ? 2000 : 60, warn = d.noInvoices === 'denied' ? 'Your BidPath login can’t see invoices, so buyers and payments are missing here. Ask a BidPath admin to turn that on for you.' : d.noInvoices ? 'BidPath didn’t send the invoices, so buyers and payments are missing. Try Refresh.' : '';
     box.innerHTML = `${warn ? `<div class="warnbox">${warn}</div>` : ''}
       <div class="row look-line"><span class="meta">${lots.length} of ${d.lots.length} items. From BidPath at ${new Date(d.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span><button class="btn small" data-pk="refresh">Refresh</button></div>
       ${b ? `<section class="panel buyer-on"><div><h2>${esc(b.name)}</h2><div class="pay-${b.paid}">${payText(b)}</div><div class="meta">${count(P.buyer)}${b.invoices.length ? `, invoice ${esc(b.invoices.join(', '))}` : ''}</div></div><button class="btn" data-pk="everyone">Show everyone</button></section>` : ''}
@@ -2227,7 +2227,7 @@
           ${due.map((p, i) => `<div class="row"><span style="min-width:180px;flex:1"><b>${esc(p.name)}</b><div class="meta">Portal estimate ${money(p.payout)}</div></span>
             <label class="field" for="po-chk-${i}">Check number<input type="text" id="po-chk-${i}" style="width:120px"></label>
             <label class="field" for="po-date-${i}">Mailed on<input type="date" id="po-date-${i}"></label></div>`).join('') || '<p class="empty">No unpaid payees on this sale.</p>'}
-          <label class="field" for="po-note">Note<input type="text" id="po-note" placeholder="e.g. Paid by Sue from the spreadsheet, Oct 30"></label>
+          <label class="field" for="po-note">Note<input type="text" id="po-note" placeholder="e.g. Paid from the spreadsheet, Oct 30"></label>
           <div class="row"><button class="btn primary" type="submit">Mark paid</button><button class="btn" type="button" data-act="paid-outside-cancel">Cancel</button></div>
         </form></section>`;
       document.getElementById('po-form').addEventListener('submit', async ev => {
