@@ -157,7 +157,7 @@
   // Main entry. data = { sale, lots, fees, adjustments, payees, deposits }
   function compute(data) {
     const sale = data.sale || {};
-    const lots = data.lots || [];
+    const lots = (data.lots || []).filter(l => l.removed !== 'yes'); // only an item added by hand can be taken back off
     const feeRows = data.fees || [];
     const adjs = (data.adjustments || []).filter(a => a.status !== 'void');
     const payeeRows = data.payees || [];
@@ -283,7 +283,7 @@
       .filter(p => p.lots.length || p.fees.length || p.deposits.length || p.key === 'CLIENT' || p.row.payeeKey)
       .sort((a, b) => (a.key === 'BNA') - (b.key === 'BNA') || a.name.localeCompare(b.name));
 
-    const flags = buildFlags(sale, lots, list, adjs), looks = buildLooks(sale);
+    const flags = buildFlags(sale, lots, list, adjs), looks = buildLooks(sale, lots);
     list.forEach(p => { p.holds = holdsFor(sale, list, flags, p.key); });
     const soldTotal = r2(list.reduce((s, p) => s + p.general + p.special, 0));
     const payoutTotal = r2(list.reduce((s, p) => s + Math.max(0, p.payout), 0));
@@ -333,7 +333,7 @@
   const fromJson = (t, or) => { try { return JSON.parse(t) || or; } catch (e) { return or; } };
   // Refunds the team wrote in an invoice's internal notes. A note says someone meant to send the money, not that it went,
   // so each one waits until a person confirms it. sent = { by, at } once they have; a changed amount asks again.
-  function refundNoteList(sale) {
+  function refundNoteList(sale, lots) {
     const sent = fromJson(sale.refundsSent, {}), out = [];
     fromJson(sale.refundNotes, []).forEach(v => {
       const noted = r2(v.n.reduce((t, x) => t + (num(x[2]) || 0), 0)), short = r2(noted - v.off), ok = k => sent[k] && num(sent[k].amount) === (k === v.i ? noted : v.h) ? sent[k] : null;
@@ -344,15 +344,17 @@
         out.push({ kind: 'refundNote', key: v.i, invoiceNo: v.i, amount: noted, why, by, sent: ok(v.i), billed,
           text: `Invoice ${v.i}: ${noted ? money(noted) + ' refund' : 'refund'} noted for ${names}${by ? ` (${by})` : ''}. Confirm the refund was sent${billed ? `. ${billed === noted ? 'It’s' : money(billed) + ' of it is'} still on the bill in BidPath` : ''}` });
       }
-      if (v.l && short <= 0.01) out.push({ kind: 'loose', key: 'x' + v.i, invoiceNo: v.i, amount: v.h, sent: ok('x' + v.i),
+      // Once those items are added to a consignor by hand, there's nothing left to ask.
+      const added = (lots || []).filter(l => l.source === 'hand' && String(l.billNo) === v.i).reduce((t, l) => t + (num(l.price) || 0), 0);
+      if (v.l && short <= 0.01 && added < v.h - 0.005) out.push({ kind: 'loose', key: 'x' + v.i, invoiceNo: v.i, amount: v.h, sent: ok('x' + v.i),
         text: `Invoice ${v.i}: the buyer was billed ${money(v.h)} for ${v.l === 1 ? 'an item that isn’t' : v.l + ' items that aren’t'} in this sale’s lot list, so no consignor is being paid for ${v.l === 1 ? 'it' : 'them'}` });
     });
     return out;
   }
   // Worth a look, but they don't change what the client is paid, so they don't hold up a check.
-  function buildLooks(sale) {
+  function buildLooks(sale, lots) {
     const over = !sale.overpaid || sale.overpaid === sale.overpaidOk ? [] : fromJson(sale.overpaid, []);
-    return [...refundNoteList(sale).filter(x => !x.sent), ...over.map(([no, extra]) => ({ kind: 'overpaid', amount: num(extra) || 0, text: `Invoice ${no}: the buyer paid ${money(extra)} more than they were billed, and no refund note explains it. They may be owed a refund` }))];
+    return [...refundNoteList(sale, lots).filter(x => !x.sent), ...over.map(([no, extra]) => ({ kind: 'overpaid', amount: num(extra) || 0, text: `Invoice ${no}: the buyer paid ${money(extra)} more than they were billed, and no refund note explains it. They may be owed a refund` }))];
   }
 
   function buildFlags(sale, lots, payees, adjs) {

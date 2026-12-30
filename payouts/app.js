@@ -463,7 +463,7 @@
     // The buyer paid too much. The client's payout is the same either way, so it doesn't hold the check.
     const noted = S.only ? [] : S.result.looks.filter(f => f.kind !== 'overpaid'), over = S.only ? [] : S.result.looks.filter(f => f.kind === 'overpaid');
     const looks = (noted.length ? `<div class="flag" style="border-left-color:var(--rule);margin-top:10px"><div class="t">Refunds to confirm and bills to look at</div><div class="meta">A note means someone wrote the refund down. Look the buyer up in the card processor to see that the money went back. These don’t hold up the payout.</div>
-      ${noted.map(f => `<div class="row sent-line"><span style="flex:1;min-width:220px">${esc(f.text)}${f.why ? `<span class="meta" style="display:block">${esc(f.why)}</span>` : ''}</span><button class="btn small" data-sent="${esc(f.key)}">${f.kind === 'loose' ? 'Mark looked at' : 'Refund was sent'}</button></div>`).join('')}</div>` : '') + (!over.length ? '' : `<div class="flag" style="border-left-color:var(--rule);margin-top:10px">${over.map(f => `<div class="t">${esc(f.text)}</div>`).join('')}<div class="meta">This doesn’t hold up the payout. If one was a refund on an item, add it under Refunds on this sale. Otherwise note what you found.</div>
+      ${noted.map(f => `<div class="row sent-line"><span style="flex:1;min-width:220px">${esc(f.text)}${f.why ? `<span class="meta" style="display:block">${esc(f.why)}</span>` : ''}</span><button class="btn small" data-sent="${esc(f.key)}">${f.kind === 'loose' ? 'Mark looked at' : 'Refund was sent'}</button>${f.kind === 'loose' ? `<button class="btn small" data-extra-fill="${esc(f.invoiceNo)}">Pay a consignor for ${f.text.includes('an item') ? 'it' : 'them'}</button>` : ''}</div>`).join('')}</div>` : '') + (!over.length ? '' : `<div class="flag" style="border-left-color:var(--rule);margin-top:10px">${over.map(f => `<div class="t">${esc(f.text)}</div>`).join('')}<div class="meta">This doesn’t hold up the payout. If one was a refund on an item, add it under Refunds on this sale. Otherwise note what you found.</div>
       <form id="overpaid-form" class="row"><label class="field" for="op-note" style="flex:1;min-width:200px">What you found<input type="text" id="op-note" required placeholder="e.g. Paid twice, second payment sent back"></label><button class="btn small primary" type="submit">Mark looked at</button></form></div>`);
     if (!fl.length) return info + looks + `<p class="empty">${S.only ? 'Nothing to decide for this consignor.' : 'Nothing to decide. This sale is ready to close out.'}</p>`;
     return info + `<div class="flags">${fl.map((f, i) => {
@@ -699,7 +699,7 @@
       const l = x.lot, rate = x.payee.rate === 'staff' ? M.staffRate(S.data.Sales[0]) : x.payee.rate === 'house' ? 0 : x.cls === 'gs' ? 0.65 : x.cls === 'vehicle' ? 0.9 : x.cls === 'custom' ? Number(l.lotRate) / 100 : 0.5;
       const snap = l.closeStatus !== '' && l.closeStatus != null;
       const changed = snap && (Number(l.closePrice) !== Number(l.price) || l.closeStatus !== l.status);
-      return `<tr><td>${esc(l.lotNo)}</td><td>${esc(l.name)}${x.pending ? ' <span class="chip warn">Refund to review</span>' : ''}</td>
+      return `<tr><td>${esc(l.lotNo)}</td><td>${esc(l.name)}${l.source === 'hand' ? `<div class="meta">Added by ${esc(l.addedBy)}, ${stampAt(l.addedAt)}: ${esc(l.note)} <button class="btn small link" data-extra-remove="${esc(l.lotNo)}">Remove</button></div>` : ''}${x.pending ? ' <span class="chip warn">Refund to review</span>' : ''}</td>
         <td>${esc(l.category)}<div>${rateSelect(l, x.cls)}</div></td>
         <td>${esc(x.payee.key === 'CLIENT' ? 'Client' : x.payee.key)}</td>
         <td class="r">${snap ? money(l.closePrice) : (l.status === 'SOLD' ? money(l.price) : '<span class="meta">no bid</span>')}${changed ? `<div class="meta">now ${l.status === 'SOLD' ? money(l.price) : 'unsold'}</div>` : ''}</td>
@@ -708,7 +708,18 @@
     return `<div class="row" style="margin-bottom:10px"><label class="field" for="lot-q">Find a lot<input type="text" id="lot-q" value="${esc(lotFilter)}" placeholder="Lot number, words, or initials"></label>
       <span class="meta">${shown.length} of ${all.length} lots${shown.length > 400 ? ' · showing first 400' : ''}</span></div>
       <div class="tbl"><table><thead><tr><th>Lot</th><th>Item</th><th>Category</th><th>Payee</th><th class="r">Sold for</th>${isEst ? '' : '<th class="r">Pays payee</th>'}</tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="meta">${isEst ? 'Estate payouts use the $10,000 tier across the whole sale; see the statement for the full calculation.' : 'Pays payee is before fees.'} Change a lot’s rate with the menu under its category; “Special %” is for categories agreed in the proposal.</p>`;
+      <p class="meta">${isEst ? 'Estate payouts use the $10,000 tier across the whole sale; see the statement for the full calculation.' : 'Pays payee is before fees.'} Change a lot’s rate with the menu under its category; “Special %” is for categories agreed in the proposal.</p>${isClosedSale(S.data.Sales[0]) ? extraItemForm(isEst) : ''}`;
+  }
+  // For something a buyer was billed for that isn't a lot in this sale.
+  function extraItemForm(isEst) {
+    const who = S.result.payees.filter(p => p.key !== 'UNASSIGNED' && p.rate !== 'house' && !(p.row || {}).paidAt && (!S.only || p.key === S.only));
+    return `<details class="add-refund" id="extra-item"><summary>Add an item that was billed but isn’t in the lot list</summary>
+      <p class="meta">This pays the ${isEst ? 'client' : 'consignor'} for it at their usual rate and lists it on their statement. It changes the payout here, not BidPath.</p>
+      <form id="billed-form" class="row"><label class="field" for="xi-bill">Invoice number<input type="text" id="xi-bill" inputmode="numeric" required style="width:110px"></label>
+        <label class="field" for="xi-name" style="flex:1;min-width:180px">Item<input type="text" id="xi-name" required maxlength="200"></label>
+        <label class="field" for="xi-price">Sold for, before premium<input type="number" id="xi-price" min="0.01" step="0.01" required style="width:140px"></label>
+        ${isEst ? '' : `<label class="field" for="xi-who">Consignor<select id="xi-who" required><option value="">Choose…</option>${who.map(p => `<option value="${esc(p.key)}" ${S.only === p.key ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`}
+        <label class="field" for="xi-note" style="flex:1;min-width:200px">Why<input type="text" id="xi-note" required maxlength="500"></label><button class="btn primary" type="submit">Add item</button></form></details>`;
   }
   function rateSelect(l, cls) {
     const v = String(l.lotRate || '');
@@ -2309,6 +2320,14 @@
       try { const row = await api('/refund-sent', { auctionId: S.id, key: st.dataset.sent, undo: !!st.dataset.undo }); Object.assign(S.data.Sales[0], row); toast(st.dataset.undo ? 'Back on the list.' : 'Saved with your name.'); rerender(); } catch (err) { st.disabled = false; toast(err.message, true); }
       return;
     }
+    const xf = t.closest('[data-extra-fill]');
+    if (xf) { const box = document.getElementById('extra-item'); box.open = true; document.getElementById('xi-bill').value = xf.dataset.extraFill; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); return document.getElementById('xi-name').focus(); }
+    const xr = t.closest('[data-extra-remove]');
+    if (xr) {
+      xr.disabled = true;
+      try { const row = await api('/extra-item', { auctionId: S.id, lotNo: xr.dataset.extraRemove, remove: true }); Object.assign(lotRow(row.lotNo), row); toast('Removed.'); rerender(); } catch (err) { xr.disabled = false; toast(err.message, true); }
+      return;
+    }
     const fl = t.closest('[data-refund-fill]');
     if (fl) {
       const f = S.result.flags[fl.dataset.refundFill], l = lotRow(f.lotNo), box = document.getElementById('add-refund'); box.open = true;
@@ -2418,11 +2437,14 @@
   });
 
   app.addEventListener('submit', async e => {
-    if (!['refund-form', 'overpaid-form'].includes(e.target.id)) return;
+    if (!['refund-form', 'overpaid-form', 'billed-form'].includes(e.target.id)) return;
     e.preventDefault();
     const b = e.target.querySelector('[type=submit]'), val = k => document.getElementById(k).value.trim(); b.disabled = true;
     try {
-      if (e.target.id === 'refund-form') {
+      if (e.target.id === 'billed-form') {
+        const row = await api('/extra-item', { auctionId: S.id, billNo: val('xi-bill'), name: val('xi-name'), price: val('xi-price'), payeeKey: (document.getElementById('xi-who') || {}).value, note: val('xi-note') });
+        S.data.Lots.push(row); jump = 'extra-item'; toast('Added to the payout.');
+      } else if (e.target.id === 'refund-form') {
         const row = await api('/refund', { auctionId: S.id, lotNo: val('rf-lot'), amount: val('rf-amt'), note: val('rf-note') });
         S.data.Adjustments = S.data.Adjustments.filter(a => a.id !== row.id).concat(row); jump = 'decide'; toast('Added. Now choose the reason.');
       } else {
