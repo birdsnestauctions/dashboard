@@ -684,20 +684,18 @@
             <div><div class="label">Auction closed</div><div>${fmtDate(sale.closeDate)}</div></div>
           </section>
           <section class="top">
-            <div class="bal"><div class="label">${owes ? 'Balance you owe' : 'Balance due to you'}</div><div class="big">${money(Math.abs(p.payout))}</div>
-              <p style="margin:8px 0 0;font-size:13px;color:#5d6b67">${lots.length} lots sold · ${money(soldFor)} in total sales</p></div>
-            <div><h2>How your payout was calculated</h2><table class="calc">${calc.join('')}</table>
+            <div class="bal"><div class="label">${owes ? 'Balance you owe' : 'Balance due to you'}</div><div class="big">${money(Math.abs(p.payout))}</div></div>
+            <div><h2>Payout summary</h2><table class="calc">${calc.join('')}</table>
               <p class="note2">${staff ? `Staff consignments are paid at ${staffPct(sale)}%.` : isEst ? 'Sales above $10,000 pay 65% to you. Gold and sterling (65%) and vehicles (90%) are paid at their own rates and count toward the $10,000.' : 'Gold and sterling pay 65% from the first dollar.'}</p></div>
           </section>
           ${internal ? `<section class="int"><h2 style="margin:0 0 8px;color:#8a4b12">Refunds &amp; adjustments (internal only)</h2>
             ${adjRows ? `<table class="ledger"><thead><tr><th>Lot</th><th>Item</th><th>Change</th><th>Payout</th></tr></thead><tbody>${adjRows}</tbody></table>` : '<p style="margin:0">No refunds or adjustments on these lots.</p>'}
             ${S.data.Fees.length ? `<p style="margin:10px 0 0">Fees logged: ${S.data.Fees.filter(f => f.kind !== 'perLot' && (!f.payeeKey || f.payeeKey === key)).map(f => `${esc(M.FEES[f.kind] ? M.FEES[f.kind].name : (f.label || 'Fee'))}${f.qty ? ' ×' + esc(f.qty) : ''}${f.note ? ' (' + esc(f.note) + ')' : ''}, ${esc(f.addedBy)} ${fmtShort(f.addedAt)}`).join('; ')}</p>` : ''}
             ${p.fees.some(f => f.status === 'waived') ? `<p style="margin:10px 0 0">Fees waived: ${p.fees.filter(f => f.status === 'waived').map(f => `${esc(f.label)} ${money(f.waivedAmount)}, ${esc(f.waiveReason)} (${esc(f.row.decidedBy)})`).join('; ')}</p>` : ''}</section>` : ''}
-          <section><h2>Lots sold</h2><div class="tbl"><table class="ledger"><thead><tr><th>Lot</th><th>Description</th><th class="r">Sold for</th></tr></thead>
+          <section><h2>Lots sold</h2><div class="tbl"><table class="ledger"><thead><tr><th>Lot</th><th>Title</th><th class="r">Sold for</th></tr></thead>
             <tbody>${lots.map(l => `<tr><td>${esc(l.lot.lotNo)}</td><td>${esc(l.lot.name)}${l.cls !== 'general' ? ` <span style="font-size:11px;color:#3d6061;font-weight:600">· ${esc(M.CLASS_NAME[l.cls])}</span>` : ''}</td><td class="r">${money(l.price)}</td></tr>`).join('')}</tbody>
-            <tfoot><tr><td></td><td>Total, ${lots.length} lots</td><td class="r">${money(soldFor)}</td></tr></tfoot></table></div>
-            <p class="note2">Lots not listed did not sell or were withdrawn.</p></section>
-          <footer><span>Questions about this statement? Contact us at ${CONTACT}.<br>${WEBSITE}</span><span>Thank you for trusting us with your sale.</span></footer>
+            <tfoot><tr><td></td><td>Total, ${lots.length} lots</td><td class="r">${money(soldFor)}</td></tr></tfoot></table></div></section>
+          <footer><p class="bye">We are delighted you chose us to help - thank you for your trust.<br>Wishing you all the best in the days ahead.</p><p>Questions about this statement? Contact us at ${CONTACT}.<br>${WEBSITE}</p></footer>
         </div></div></div>`;
   }
 
