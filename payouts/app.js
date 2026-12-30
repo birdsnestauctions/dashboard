@@ -43,7 +43,7 @@
     return json;
   }
   const save = (tab, rows) => api('/save', { tab, rows });
-  function signOut(msg) { session = null; me = null; P = null; store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
+  function signOut(msg) { session = null; me = null; P = null; if (profitPage) profitPage.clear(); store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
   function loading(text) { app.innerHTML = nav() + `<div class="wrap"><p class="sub">${esc(text || 'Loading…')}</p></div>`; }
   function fail(e) { if (e.status === 401 && !session) return; // the sign-in form is already showing
     app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div><p><button class="btn" data-act="reload">Try again</button></p></div>`; }
@@ -57,7 +57,7 @@
     const at = decodeURIComponent(location.hash.slice(1)).split('/')[0];
     const on = ['card', 'sale', 'statement', 'pickup', ...FORMS].includes(at) ? (S ? tabOf(S.data.Sales[0])[0] : '-') : at === 'refunds' || at === 'paid' ? 'payout' : at === 'prep' || at === 'live' ? 'cards' : at;
     return `<nav class="top noprint"><div class="in"><a href="#"><img src="logo.webp" alt="Bird’s Nest Auctions home"></a>
-      <div class="links">${TABS.map(([k, t]) => `<a href="#${k}"${on === k ? ' class="on"' : ''}>${t}</a>`).join('')}</div>
+      <div class="links">${[...TABS, ...(me && me.profit ? [['profit', 'Profit']] : [])].map(([k, t]) => `<a href="#${k}"${on === k ? ' class="on"' : ''}>${t}</a>`).join('')}</div>
       <div class="who">${esc(me ? me.name : '')} <button class="btn small" data-act="signout">Sign out</button></div></div></nav>`;
   }
 
@@ -1900,6 +1900,7 @@
 
   // ---------- routing & events ----------
   let cameFrom = null; // the list a project was opened from, so Back returns there
+  let profitPage = null; // profit.js. The server decides who may load it
   function rerender() { route(true); }
   function route(keep) {
     if (!session) return renderLogin();
@@ -1918,6 +1919,7 @@
     if (parts[0] === 'refunds') return R && keep ? drawRefunds() : renderRefunds();
     if (parts[0] === 'paid') return renderPaid();
     if (parts[0] === 'payout') return renderPayouts();
+    if (parts[0] === 'profit') { profitPage = profitPage || window.Profit.page({ api, esc, app, nav, toast, whole, day, fail, loading, inner, stampAt }); return parts[1] ? profitPage.detail(parts[1], keep) : profitPage.list(keep); }
     return renderHome();
   }
   window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });
