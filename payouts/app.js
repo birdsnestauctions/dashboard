@@ -1000,8 +1000,8 @@
   app.addEventListener('click', e => { const j = e.target.closest('[data-jump]'); if (j) jump = j.dataset.jump; }, true);
 
   // ---------- the estimate behind a quote ----------
-  const EST_KEYS = ['lots', 'bigPieces', 'vehicle', 'needsSort', 'wantsCleanout', 'haul', 'cleanHours', 'highEnd', 'propertyType'];
-  const estAsks = () => C.QUESTIONS.quote.filter(q => q[0] !== 'estimate');
+  const EST_KEYS = ['lots', 'bigPieces', 'vehicle', 'needsSort', 'wantsCleanout', 'haul', 'cleanHours', 'highEnd', 'propertyType', 'crew', 'siteDays', 'siteHours'];
+  const estAsks = () => C.QUESTIONS.quote.filter(q => !['estimate', 'costs'].includes(q[0]));
   function estimateHtml() {
     const gap = q => { const a = ans(q[0]); return !a.answer && !String(a.note || '').trim() && !(q[0] === 'bigPieces' && highEnd().length) && !(['haul', 'cleanHours'].includes(q[0]) && !hasCleanout(S.data.Sales[0])); };
     const ask = estAsks().filter(gap), have = estAsks().filter(q => !gap(q)), done = C.answerOf(S.data.Answers, 'estimate');
@@ -1014,58 +1014,113 @@
   async function loadEstimate() {
     const at = S, turn = ++estTurn, box = () => S === at && turn === estTurn && document.getElementById('est-out'); if (!box()) return;
     if (!at.est) box().innerHTML = '<p class="meta">Working it out…</p>';
-    try { const e = await api('/estimate/' + at.id); if (box()) { at.est = e; at.pick = 0; drawEstimate(); } } catch (err) { if (box()) box().innerHTML = `<div class="badbox">${esc(err.message)}</div>`; }
+    try { const e = await api('/estimate/' + at.id); if (box()) { at.est = e; drawEstimate(); } } catch (err) { if (box()) box().innerHTML = `<div class="badbox">${esc(err.message)}</div>`; }
   }
   const whole = n => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
   const sameFee = x => S.data.Fees.find(f => x.kind === 'sort' ? f.kind === 'sort' : x.key === 'cleanout' ? C.isCleanoutFee(f) : f.kind === 'other' && String(f.label).trim().toLowerCase() === x.label.toLowerCase());
+  // ----- the quote's lines. Trying numbers only changes S.trial, on this screen, until someone puts them on the quote. -----
+  const E = window.Estimator, plainNum = v => { const n = parseFloat(String(v == null ? '' : v).replace(/[$,\s]/g, '')); return isFinite(n) && n > 0 ? n : 0; };
+  const COSTS = ['photo', 'pickup', 'admin', 'clean', 'rate', 'travel', 'haul', 'sale']; // kept with the quote as "admin 10; travel 350"
+  const savedCosts = () => Object.fromEntries(String(C.answerOf(S.data.Answers, 'costs').note || '').split(';').map(x => x.trim().split(' ')).filter(([k, v]) => COSTS.includes(k) && isFinite(Number(v)) && v !== undefined));
+  const trial = () => (S.trial = S.trial || { fees: {}, costs: {} });
+  const costOf = k => { const t = trial().costs, kept = savedCosts(); return k in t ? plainNum(t[k]) : k in kept ? Number(kept[k]) : k === 'sale' ? 0 : S.est.costs[k]; };
+  const costTyped = k => k in trial().costs || k in savedCosts();
+  const costLines = () => ({ costs: Object.fromEntries(Object.keys(S.est.costs).map(k => [k, costOf(k)])), sale: costOf('sale'), typed: { photo: costTyped('photo'), pickup: costTyped('pickup') } });
+  // Every fee line: what's suggested, what's on the quote already, and what someone is trying.
+  function feeRows() {
+    const e = S.est, used = !!C.answerOf(S.data.Answers, 'estimate').note, had = Number(S.data.Sales[0].minFee) || 0;
+    const make = (id, x, f, on, why) => { const sort = x.kind === 'sort', was = f ? { amount: sort ? M.sortRate(f) : Number(f.amount) || '', qty: Number(f.qty) || 1 } : { amount: x.amount || '', qty: x.qty || 1 }, t = trial().fees[id] || {}; return { id, sort, kind: x.kind, label: x.label, f, on: t.on === undefined ? on : t.on, amount: t.amount === undefined ? was.amount : t.amount, qty: t.qty === undefined ? was.qty : t.qty, why }; };
+    const rows = e.fees.map(x => { const f = sameFee(x), sort = x.kind === 'sort', off = f && (sort ? Number(f.qty) !== x.qty || M.sortRate(f) !== x.amount : Number(f.amount) !== x.amount); return make(x.key, x, f, !used || !!f, off ? `On the quote now. We’d suggest ${sort ? `${x.qty} day${x.qty === 1 ? '' : 's'} at ${whole(x.amount)}` : whole(x.amount)}` : used && !f ? `${x.why}. Not on the quote` : x.why); });
+    const min = make('min', { kind: 'min', label: 'Minimum service fee', amount: had || e.min }, null, used ? !!had : !!(had || e.min), e.min || had ? 'Only charged if commission and sorting come to less' : 'Not usual with a cleanout');
+    const service = { key: 'service', kind: 'other', label: 'Service fee' }, on = sameFee(service);
+    const extra = S.data.Fees.filter(f => f.agreed === 'yes' && ['other', 'sort'].includes(f.kind) && f !== on && !rows.some(r => r.f === f)).map(f => make('id:' + f.id, { kind: f.kind, label: f.label || 'Sorting fee' }, f, true, 'Already on the quote. Untick to take it off'));
+    // The suggested service fee covers what the other suggested lines don't, so it holds still while someone tries numbers.
+    const plain = r => ({ kind: r.kind, amount: r.f ? (r.sort ? M.sortRate(r.f) : r.f.amount) : (e.fees.find(x => x.key === r.id) || {}).amount, qty: r.f ? r.f.qty : (e.fees.find(x => x.key === r.id) || {}).qty });
+    const need = on ? 0 : E.serviceNeeded(e.model, { fees: [...rows, ...extra].map(plain), min: had || e.min, costs: { ...e.costs, ...Object.fromEntries(Object.entries(savedCosts()).filter(([k]) => k !== 'sale').map(([k, v]) => [k, Number(v)])) }, sale: Number(savedCosts().sale) || 0 });
+    return [...rows, min, make('service', { ...service, amount: need }, on, on ? true : !used && need > 0, need ? 'Covers what commission and the other fees don’t' : 'Anything extra to cover our costs'), ...extra];
+  }
+  const linesNow = rows => { const on = rows.filter(r => r.on); return { fees: on.filter(r => r.kind !== 'min').map(r => ({ kind: r.kind, amount: plainNum(r.amount), qty: plainNum(r.qty) })), min: plainNum((on.find(r => r.kind === 'min') || {}).amount), ...costLines() }; };
+  const makes = n => n < -5 ? `<span class="short">We’re short ${whole(-n)}</span>` : `We make ${whole(Math.max(0, n))}`, gets = n => n < -5 ? `<span class="short">Client owes ${whole(-n)}</span>` : `Client gets ${whole(Math.max(0, n))}`;
+  const inHours = [['photo', 'Photo day'], ['pickup', 'Pickup day'], ['admin', 'Admin time'], ['clean', 'Cleanout crew']];
+  function estTop(rows) {
+    const e = S.est, m = e.model, l = linesNow(rows), r = E.work(m, l), before = !l.costs.overhead, need = E.serviceNeeded(m, l), x = r[1], has = rows.find(q => q.id === 'service');
+    const li = (t, n, minus) => `<li><span>${t}</span><b>${minus ? '−' : ''}${whole(n)}</b></li>`;
+    return { top: `<div class="verdict">${esc(E.verdict(m, r, before))}</div>
+      <div class="three">${['Slow sale', 'Expected', 'Strong sale'].map((t, i) => `<div class="${i === 1 ? 'mid' : ''}"><span class="label">${t}</span><b>${whole(r[i].hammer)}</b><span class="est-who">${makes(r[i].left)}</span><span class="est-who">${gets(r[i].client)}</span></div>`).join('')}</div>
+      ${need ? `<div class="warnbox est-gap"><span>${has.on && plainNum(has.amount) ? `Raising the service fee to ${whole(plainNum(has.amount) + need)}` : `A ${whole(need)} service fee`} would cover our costs on an expected sale. The client would then ${x.client - need < -5 ? `owe ${whole(need - x.client)}` : `get ${whole(Math.max(0, x.client - need))}`}.</span><button type="button" class="btn small" data-act="est-cover" data-to="${(has.on ? plainNum(has.amount) : 0) + need}">Try it</button></div>` : ''}`,
+      sum: `<div class="two"><div><b>What we make</b><ul class="items">${li('Commission', x.commission)}${li(`Buyer’s premium, ${m.premium}%`, x.premium)}${li('Fees', x.fees)}${li('Our costs', x.costs, 1)}${li(before ? 'We make, before overhead' : 'We make', x.left)}</ul></div>
+        <div><b>What the client gets</b><ul class="items">${li('Sale total', x.hammer)}${li('Commission', x.commission, 1)}${li('Fees', x.fees, 1)}${li(x.client < 0 ? 'Client owes' : 'Client gets', Math.abs(x.client))}</ul></div></div><p class="meta">Commission is 50% of the first $10,000 and 35% above it.${x.topUp ? ` The minimum service fee adds ${whole(x.topUp)}.` : ''}</p>`,
+      cost: k => whole(['photo', 'pickup', 'admin', 'clean'].includes(k) ? l.costs[k] * l.costs.rate : l.costs[k]), total: whole(x.costs) };
+  }
+  // Only the results change while someone types, so the box they're in stays put.
+  function estLive() {
+    const box = document.getElementById('est-out'), rows = feeRows(), o = estTop(rows); if (!box || !document.getElementById('est-top')) return;
+    document.getElementById('est-top').innerHTML = o.top; document.getElementById('est-sum').innerHTML = o.sum; document.getElementById('est-total').textContent = o.total;
+    box.querySelectorAll('[data-est-is]').forEach(x => { x.textContent = o.cost(x.dataset.estIs); });
+    document.getElementById('est-reset').hidden = !tried();
+  }
+  const tried = () => !!(Object.keys(trial().fees).length || Object.keys(trial().costs).length);
   function drawEstimate() {
     const box = document.getElementById('est-out'), e = S.est; if (!box || !e) return;
     if (e.state === 'off') { box.innerHTML = '<div class="warnbox">The past sales behind the estimate aren’t loaded yet, so it can’t suggest a price. You can still type the quote in below.</div>'; const hand = document.querySelector('[data-fold=by-hand]'); if (hand) hand.open = true; return; }
     if (e.state === 'lots') { box.innerHTML = '<p class="empty">Add about how many lots, and a suggested quote shows up here.</p>'; return; }
-    const o = e.offers[S.pick] || e.offers[0], min = Number(o.min) || 0, had = Number(S.data.Sales[0].minFee) || 0, used = !!C.answerOf(S.data.Answers, 'estimate').note;
-    const extra = S.data.Fees.filter(f => f.agreed === 'yes' && ['other', 'sort'].includes(f.kind) && !o.fees.some(x => sameFee(x) === f));
-    const leaves = (o, i) => `We keep ${o.left[i] < 0 ? 'nothing, short ' : 'about '}${whole(Math.abs(o.left[i]))} after ${e.overhead ? 'all our costs' : 'crew and direct costs'}`;
-    const line = (id, on, name, why, amount, more, rate) => `<li><label class="tick"><input type="checkbox" data-est-fee="${esc(id)}" ${on ? 'checked' : ''}> <span><b>${esc(name)}</b><span class="meta">${esc(why)}</span></span></label><span class="est-amt">${more || '$'}<input type="text" inputmode="numeric" data-est-amt="${esc(id)}" aria-label="${esc(name)} ${more ? 'days' : 'amount'}" value="${esc(amount)}">${rate ? `<span class="est-day">$<input type="text" inputmode="numeric" data-est-rate="${esc(id)}" aria-label="${esc(name)} per day" value="${esc(rate)}"> a day</span>` : ''}</span></li>`;
-    box.innerHTML = `<div class="verdict">${esc(e.verdict)}</div>
-      <div class="three">${['Slow sale', 'Expected', 'Strong sale'].map((t, i) => `<div class="${i === 1 ? 'mid' : ''}"><span class="label">${t}</span><b>${whole(o.hammer[i])}</b><span class="meta">Client ${o.client[i] < 0 ? 'owes' : 'gets'} ${whole(Math.abs(o.client[i]))}<br>${leaves(o, i)}</span></div>`).join('')}</div>
-      <p class="meta">What the auction could bring in total, from about ${o.lots[1]} lots. Past guesses were often off by about a third, so use this to set the price, not to decide on its own.</p>
-      ${e.overhead ? '' : '<p class="meta"><b>Before overhead.</b> Nobody has entered overhead yet, so what we keep still has to pay for it.</p>'}
-      ${[...e.warnings].map(w => `<div class="warnbox" style="margin-bottom:8px">${esc(w)}</div>`).join('')}
+    const m = e.model, rows = feeRows(), o = estTop(rows), c = costLines().costs;
+    const feeLine = r => `<li><label class="tick"><input type="checkbox" data-est-fee="${esc(r.id)}" ${r.on ? 'checked' : ''}> <span><b>${esc(r.label)}</b><span class="meta">${esc(r.why)}</span></span></label><span class="est-amt">${r.sort ? `Days <input type="text" inputmode="numeric" data-est-amt="${esc(r.id)}" aria-label="${esc(r.label)} days" value="${esc(r.qty)}"><span class="est-day">$<input type="text" inputmode="numeric" data-est-rate="${esc(r.id)}" aria-label="${esc(r.label)} per day" value="${esc(r.amount)}"> a day</span>` : `$<input type="text" inputmode="numeric" data-est-amt="${esc(r.id)}" aria-label="${esc(r.label)} amount" value="${esc(r.amount)}">`}</span></li>`;
+    const why = { photo: costTyped('photo') ? 'Changed on this quote' : m.planned ? m.plan : m.split ? 'Average from past jobs. Fill in people, days and hours on the site visit form to use your plan' : '', pickup: costTyped('pickup') ? 'Changed on this quote' : 'Average from past jobs this size', admin: 'Catalog edits, posting, customer service, invoices and pickup supplies', clean: 'Everyone added together', rate: 'Per person, payroll taxes included', travel: 'Average for a job', haul: 'For the cleanout' };
+    const costLine = (k, name, hours) => `<li><label for="est-c-${k}"><b>${name}</b><span class="meta">${esc(why[k])}</span></label><span class="est-amt">${hours ? '' : '$'}<input type="text" inputmode="decimal" id="est-c-${k}" data-est-cost="${k}" value="${esc(c[k] || '')}" placeholder="0">${hours ? ` hours<span class="est-day" data-est-is="${k}">${o.cost(k)}</span>` : k === 'rate' ? ' an hour' : ''}</span></li>`;
+    box.innerHTML = `<div id="est-top">${o.top}</div>
+      <p class="meta">These are guesses from about ${Math.round(m.lots[1])} lots. Past guesses were often off by about a third, so use this to set the price, not to decide on its own.</p>
+      ${e.warnings.map(w => `<div class="warnbox" style="margin-bottom:8px">${esc(w)}</div>`).join('')}
       ${e.assumed.length ? `<p class="meta">${e.assumed.map(x => esc(x) + '.').join(' ')}</p>` : ''}
-      ${e.offers.length > 1 ? `<div class="taps" role="group" aria-label="Which offer">${e.offers.map((x, i) => `<button type="button" data-est-offer="${i}" aria-pressed="${i === S.pick}">${esc(x.name)}</button>`).join('')}</div>` : ''}
-      <h3>Fees to put on the quote</h3><p class="meta">50% of the first $10,000 and 35% above it, plus what’s ticked here. Change or untick anything first.</p>
-      <ul class="items est-fees">${o.fees.map(x => { const f = sameFee(x), sort = x.kind === 'sort', now = f && Number(sort ? f.qty : f.amount), v = sort ? x.qty : x.amount;
-          return line(x.key, !used || !!f, x.label, now && now !== v ? `On the quote now. We’d suggest ${sort ? `${v} day${v === 1 ? '' : 's'}` : whole(v)}` : used && !f ? `${x.why}. Not on the quote` : x.why, now || v, sort ? 'Days ' : '', sort ? (f ? M.sortRate(f) : x.amount) : 0); }).join('')}
-        ${min || had ? line('min', !used || !!had, 'Minimum service fee', had && had !== min ? `On the quote now. ${min ? `We’d suggest ${whole(min)}` : 'Not usual with a cleanout'}` : 'Only charged if commission and sorting come to less', had || min) : ''}
-        ${extra.map(f => line('id:' + f.id, true, f.label || 'Sorting fee', 'Already on the quote. Untick to take it off', f.kind === 'sort' ? f.qty : f.amount, f.kind === 'sort' ? 'Days ' : '', f.kind === 'sort' ? M.sortRate(f) : 0)).join('')}</ul>
+      <p class="meta"><b>Try any number below.</b> Nothing changes on the quote until you press the button. <button type="button" class="btn small link" id="est-reset" data-act="est-reset" ${tried() ? '' : 'hidden'}>Undo what I tried</button></p>
+      <ul class="items est-fees"><li><label for="est-c-sale"><b>Expected sale total</b><span class="meta">${costTyped('sale') ? 'Changed on this quote' : 'From the most similar past sales'}. Slow and strong move with it</span></label><span class="est-amt">$<input type="text" inputmode="numeric" id="est-c-sale" data-est-cost="sale" value="${esc(costOf('sale') || Math.round((m.normal[1] + m.car[1]) / 10) * 10)}"></span></li></ul>
+      <h3>What the client pays</h3><p class="meta">Commission, plus what’s ticked here.</p>
+      <ul class="items est-fees">${rows.map(feeLine).join('')}</ul>
+      <h3>What it costs us: <span id="est-total">${o.total}</span></h3>
+      <ul class="items est-fees">${inHours.filter(([k]) => (k !== 'pickup' || m.split) && (k !== 'clean' || m.cleanout)).map(([k, n]) => costLine(k, k === 'photo' && !m.split ? 'Photo and pickup days' : n, true)).join('')}${costLine('rate', 'Crew pay')}${costLine('travel', 'Travel and supplies')}${m.cleanout ? costLine('haul', 'Hauling and dump') : ''}
+        <li><label for="overhead"><b>Overhead for one auction</b><span class="meta">Rent, software and insurance, split across your auctions. Leave out admin hours and any pay already covered by the crew pay above, so nothing is counted twice.${e.overheadBy ? ` ${e.costs.overhead ? 'Set' : 'Cleared'} by ${esc(e.overheadBy)}, ${fmtShort(e.overheadAt)}.` : ''}</span></label><span class="est-amt">$<input type="text" id="overhead" data-est-cost="overhead" inputmode="decimal" value="${esc(c.overhead || '')}" placeholder="Blank"><span class="est-day"><button type="button" class="btn small" data-act="overhead-save">Save for all quotes</button></span></span></li></ul>
       <button class="btn primary" data-act="est-use" style="min-height:48px">Put these on the quote</button>
-      ${inner('est-costs', `Our costs: ${whole(e.rate)} an hour per person, overhead ${e.overhead ? whole(e.overhead) : 'blank'}`, `<label class="field" for="overhead">Overhead for one auction<input type="text" id="overhead" inputmode="decimal" value="${esc(e.overhead)}" placeholder="Leave blank until you know it" style="max-width:260px"></label><p class="meta">Fixed costs like rent, software and insurance, split across your auctions. Leave out any pay already covered by the ${whole(e.rate)} an hour, so it isn’t counted twice. This changes every quote.${e.overheadBy ? ` ${e.overhead ? 'Set' : 'Cleared'} by ${esc(e.overheadBy)}, ${fmtShort(e.overheadAt)}.` : ''}</p><button class="btn" data-act="overhead-save">Save overhead</button>`)}
+      ${inner('est-math', 'How the expected sale adds up', `<div id="est-sum">${o.sum}</div>`)}
       ${inner('est-like', `Similar past auctions, out of ${e.basis}`, `<ul class="items">${e.similar.map(p => `<li><span>${esc(p.town)}, ${esc(p.month)}<span class="meta" style="display:block">${esc(p.lots)} lots${p.notes ? '. ' + esc(p.notes) : ''}</span></span><b>${whole(p.hammer)}</b></li>`).join('')}</ul>`)}`;
   }
   async function useEstimate(btn) {
-    const e = S.est, o = e.offers[S.pick] || e.offers[0], at = S, val = id => Number(String(document.querySelector(`[data-est-amt="${CSS.escape(id)}"]`).value).replace(/[$,\s]/g, '')), on = id => document.querySelector(`[data-est-fee="${CSS.escape(id)}"]`).checked;
-    const ids = [...document.querySelectorAll('[data-est-fee]')].map(x => x.dataset.estFee), bad = ids.find(id => on(id) && !(val(id) > 0));
-    if (bad) { document.querySelector(`[data-est-amt="${CSS.escape(bad)}"]`).focus(); return toast('Enter an amount, or untick that fee.', true); }
-    const rateBox = id => document.querySelector(`[data-est-rate="${CSS.escape(id)}"]`), rate = id => Number(String(rateBox(id).value).replace(/[$,\s]/g, '')), badRate = ids.find(id => on(id) && rateBox(id) && !(rate(id) > 0));
-    if (badRate) { rateBox(badRate).focus(); return toast('Enter the sorting fee per day, or untick it.', true); }
-    const perDay = id => rateBox(id) ? { amount: String(rate(id)) } : {}, sameRate = (id, f) => !rateBox(id) || M.sortRate(f) === rate(id);
-    const rows = [], gone = [], fresh = { status: 'open', waiveReason: '', decidedBy: '', decidedAt: '' };
-    o.fees.forEach((x, i) => { const old = sameFee(x), key = x.kind === 'sort' ? 'qty' : 'amount'; if (on(x.key)) rows.push({ ...(old ? { id: old.id } : { id: `${at.id}-${Date.now().toString(36)}e${i}`, payeeKey: 'CLIENT', kind: x.kind, label: x.label, addedBy: me.name, addedAt: nowIso() }), auctionId: at.id, agreed: 'yes', [key]: String(val(x.key)), ...perDay(x.key), ...(old && Number(old[key]) === val(x.key) && sameRate(x.key, old) ? {} : fresh) }); else if (old) gone.push(old.id); });
-    ids.filter(id => id.startsWith('id:')).forEach(id => { const f = at.data.Fees.find(x => x.id === id.slice(3)), key = f.kind === 'sort' ? 'qty' : 'amount'; if (!on(id)) gone.push(f.id); else if (Number(f[key]) !== val(id) || !sameRate(id, f)) rows.push({ id: f.id, auctionId: at.id, [key]: String(val(id)), ...perDay(id), ...fresh }); });
-    const min = ids.includes('min') ? (on('min') ? String(val('min')) : '') : '';
+    const at = S, rows = feeRows(), l = linesNow(rows), r = E.work(S.est.model, l), fresh = { status: 'open', waiveReason: '', decidedBy: '', decidedAt: '' };
+    const bad = rows.find(x => x.on && !(plainNum(x.amount) && (!x.sort || plainNum(x.qty))));
+    if (bad) { document.querySelector(`[data-est-${bad.sort && plainNum(bad.qty) ? 'rate' : 'amt'}="${CSS.escape(bad.id)}"]`).focus(); return toast(bad.sort && plainNum(bad.qty) ? 'Enter the sorting fee per day, or untick it.' : 'Enter an amount, or untick that fee.', true); }
+    const put = [], gone = [], min = rows.find(x => x.kind === 'min'), minFee = min.on ? String(plainNum(min.amount)) : '';
+    rows.filter(x => x.kind !== 'min').forEach((x, i) => {
+      if (!x.on) { if (x.f) gone.push(x.f.id); return; }
+      const v = { amount: String(plainNum(x.amount)), ...(x.sort ? { qty: String(plainNum(x.qty)) } : {}) };
+      if (!x.f) put.push({ id: `${at.id}-${Date.now().toString(36)}e${i}`, payeeKey: 'CLIENT', kind: x.kind, label: x.label, addedBy: me.name, addedAt: nowIso(), auctionId: at.id, agreed: 'yes', ...v, ...fresh });
+      else put.push({ id: x.f.id, auctionId: at.id, agreed: 'yes', ...v, ...((x.sort ? M.sortRate(x.f) === Number(v.amount) && Number(x.f.qty) === Number(v.qty) : Number(x.f.amount) === Number(v.amount)) ? {} : fresh) });
+    });
+    const kept = COSTS.filter(k => costTyped(k) && (k === 'sale' ? costOf(k) : costOf(k) !== at.est.costs[k])).map(k => `${k} ${costOf(k)}`).join('; ');
     btn.disabled = true; btn.textContent = 'Saving…';
     try {
-      if (rows.length) await save('Fees', rows);
-      rows.forEach(r => { const old = at.data.Fees.find(x => x.id === r.id); old ? Object.assign(old, r) : at.data.Fees.push(r); });
+      if (put.length) await save('Fees', put);
+      put.forEach(x => { const old = at.data.Fees.find(f => f.id === x.id); old ? Object.assign(old, x) : at.data.Fees.push(x); });
       for (const id of gone) { await api('/remove', { tab: 'Fees', row: { id } }); at.data.Fees = at.data.Fees.filter(x => x.id !== id); }
-      await save('Sales', [{ auctionId: at.id, minFee: min }]); at.data.Sales[0].minFee = min;
-      saveAnswer('estimate', { note: `Estimated ${whole(o.hammer[0])} to ${whole(o.hammer[2])}, expected ${whole(o.hammer[1])}, from about ${o.lots[1]} lots.` });
-      if (S === at) { cardOpen['card-fees'] = true; jump = 'card-fees'; toast('On the quote.'); rerender(); }
+      await save('Sales', [{ auctionId: at.id, minFee }]); at.data.Sales[0].minFee = minFee; at.trial = null;
+      if (S !== at) return;
+      saveAnswer('costs', { note: kept });
+      saveAnswer('estimate', { note: `Estimated ${whole(r[0].hammer)} to ${whole(r[2].hammer)}, expected ${whole(r[1].hammer)}, from about ${Math.round(at.est.model.lots[1])} lots.` });
+      cardOpen['card-fees'] = true; jump = 'card-fees'; toast('On the quote.'); rerender();
     } catch (err) { btn.disabled = false; btn.textContent = 'Put these on the quote'; toast(err.message, true); }
   }
+  app.addEventListener('input', e => {
+    const d = e.target.dataset, t = e.target; if (!t.closest('#est-out')) return;
+    if (d.estCost) trial().costs[d.estCost] = t.value;
+    else if (d.estFee || d.estAmt || d.estRate) {
+      const id = d.estFee || d.estAmt || d.estRate, x = trial().fees[id] = trial().fees[id] || {}, tick = app.querySelector(`[data-est-fee="${CSS.escape(id)}"]`);
+      if (d.estFee) x.on = t.checked; else { x[d.estAmt && app.querySelector(`[data-est-rate="${CSS.escape(id)}"]`) ? 'qty' : 'amount'] = t.value; if (plainNum(t.value) && !tick.checked) { tick.checked = true; x.on = true; } }
+    } else return;
+    estLive();
+  });
   app.addEventListener('click', e => {
-    const pick = e.target.closest('[data-est-offer]'), go = e.target.closest('[data-act=est-use]');
-    if (pick) { S.pick = Number(pick.dataset.estOffer); drawEstimate(); } else if (go) useEstimate(go);
+    const go = e.target.closest('[data-act=est-use]'), cover = e.target.closest('[data-act=est-cover]');
+    if (go) useEstimate(go);
+    else if (cover) { trial().fees.service = { on: true, amount: cover.dataset.to }; drawEstimate(); }
+    else if (e.target.closest('[data-act=est-reset]')) { S.trial = null; drawEstimate(); }
   });
   // One bar for the whole job. It turns red, and says why, when something is holding the project up.
   function progressHtml(s) {
@@ -1744,7 +1799,7 @@
     }
     if (act === 'overhead-save') {
       const box = document.getElementById('overhead');
-      t.disabled = true; try { await api('/overhead', { amount: box.value }); toast(box.value.trim() ? 'Overhead saved for every quote.' : 'Overhead is blank.'); loadEstimate(); } catch (err) { t.disabled = false; toast(err.message, true); box.focus(); }
+      t.disabled = true; try { await api('/overhead', { amount: box.value }); delete trial().costs.overhead; toast(box.value.trim() ? 'Overhead saved for every quote.' : 'Overhead is blank.'); loadEstimate(); } catch (err) { t.disabled = false; toast(err.message, true); box.focus(); }
       return;
     }
     if (act === 'reload') return route(true);
