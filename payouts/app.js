@@ -7,7 +7,7 @@
   const API = (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && qs.get('api')) || 'https://bna-proxy.onrender.com/payouts/api';
   const REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJv0xlwrWt44kRfNifnhs712o';
   const WEBSITE = 'www.birdsnestauctions.com';
-  const CONTACT = 'hello@birdsnestauctions.com', PHONE = '603-556-8295'; // the number on the website
+  const CONTACT = 'thenest@birdsnestauctions.com', PHONE = '603-556-8295'; // the number on the website
   const DAY = 86400000;
   const app = document.getElementById('app');
 
