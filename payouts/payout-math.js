@@ -283,13 +283,13 @@
       .filter(p => p.lots.length || p.fees.length || p.deposits.length || p.key === 'CLIENT' || p.row.payeeKey)
       .sort((a, b) => (a.key === 'BNA') - (b.key === 'BNA') || a.name.localeCompare(b.name));
 
-    const flags = buildFlags(sale, lots, list, adjs);
+    const flags = buildFlags(sale, lots, list, adjs), looks = buildLooks(sale);
     list.forEach(p => { p.holds = holdsFor(sale, list, flags, p.key); });
     const soldTotal = r2(list.reduce((s, p) => s + p.general + p.special, 0));
     const payoutTotal = r2(list.reduce((s, p) => s + Math.max(0, p.payout), 0));
     const feeTotal = r2(list.reduce((s, p) => s + p.feeTotal, 0));
     const checks = list.filter(p => p.rate !== 'house' && p.payout > 0).length;
-    return { payees: list, flags, pending, soldTotal, payoutTotal, feeTotal, checks, closed, openCount: flags.filter(f => f.blocking).length };
+    return { payees: list, flags, looks, pending, soldTotal, payoutTotal, feeTotal, checks, closed, openCount: flags.filter(f => f.blocking).length };
   }
 
   // Gold & Silver per the contract: sterling, 10K/12K/14K/18K gold including gold-filled. Plated items are excluded.
@@ -305,27 +305,75 @@
     if (sale.type !== 'consignment') return flags;
     const owner = {};
     payees.forEach(p => p.lots.forEach(l => { owner[String(l.lot.lotNo)] = p.key; }));
-    return flags.filter(f => { const who = f.payee || owner[String(f.lotNo)]; return !who || who === 'UNASSIGNED' || who === key; });
+    return flags.filter(f => { if (f.payees) return f.payees.includes(key); const who = f.payee || owner[String(f.lotNo)]; return !who || who === 'UNASSIGNED' || who === key; });
+  }
+
+  // Codes that are the same person.
+  const SAME = [['CB', 'CSB']];
+  const codeOf = v => { const c = String(v || '').trim().toUpperCase(), g = SAME.find(x => x.includes(c)); return g ? g[0] : c; };
+  // "300 to 345", or "4, 9 and 12": lot numbers in order, with runs joined up.
+  function lotRange(nos) {
+    const n = nos.map(String).sort((a, b) => lotNum(a) - lotNum(b) || a.localeCompare(b)), runs = [];
+    n.forEach(x => { const last = runs[runs.length - 1]; if (last && lotNum(x) === lotNum(last[1]) + 1) last[1] = x; else runs.push([x, x]); });
+    const t = runs.flatMap(([a, b]) => a === b ? [a] : lotNum(b) === lotNum(a) + 1 ? [a, b] : [`${a} to ${b}`]);
+    return t.length > 6 ? `${t.slice(0, 5).join(', ')} and more` : t.length > 1 ? `${t.slice(0, -1).join(', ')} and ${t[t.length - 1]}` : t[0] || '';
+  }
+  // BidPath links each lot to an account, and Sue's initials sit in Consignor #. When they name two different people, someone
+  // could be paid for someone else's lots. An account that goes by email is compared by the initials most of its lots carry.
+  function mismatches(sale, lots) {
+    if (sale.type !== 'consignment') return [];
+    const rows = lots.filter(l => !l.payeeOverride && String(l.consignorNo || '').trim()).map(l => ({ l, key: payeeKeyFor(sale, l), no: codeOf(l.consignorNo) })).filter(x => x.key !== 'UNASSIGNED');
+    const count = {}; rows.forEach(x => { const c = count[x.no] = count[x.no] || {}; c[x.key] = (c[x.key] || 0) + 1; });
+    const home = {}; // which payee each set of initials belongs to
+    Object.keys(count).forEach(no => { const keys = Object.keys(count[no]); home[no] = keys.find(k => codeOf(k) === no) || keys.filter(k => k.includes('@')).sort((a, b) => count[no][b] - count[no][a])[0] || no; });
+    const groups = {};
+    rows.forEach(x => { if (codeOf(x.key) === x.no || home[x.no] === x.key) return; const g = `${x.key}|${home[x.no]}`; (groups[g] = groups[g] || { from: x.key, to: home[x.no], no: String(x.l.consignorNo).trim().toUpperCase(), lots: [] }).lots.push(x.l); });
+    return Object.values(groups);
+  }
+  // Worth a look, but they don't change what the client is paid, so they don't hold up a check.
+  function buildLooks(sale) {
+    if (!sale.overpaid || sale.overpaid === sale.overpaidOk) return [];
+    let list = []; try { list = JSON.parse(sale.overpaid); } catch (e) { return []; }
+    return list.map(([no, extra]) => ({ kind: 'overpaid', amount: num(extra) || 0, text: `Invoice ${no}: the buyer paid ${money(extra)} more than they were billed. They may be owed a refund` }));
   }
 
   function buildFlags(sale, lots, payees, adjs) {
-    const flags = [];
+    const flags = [], nameOf = k => (payees.find(p => p.key === k) || {}).name || k;
+    mismatches(sale, lots).forEach(g => {
+      const sold = r2(g.lots.filter(l => String(l.status).toUpperCase() === 'SOLD').reduce((t, l) => t + (num(l.price) || 0), 0)), one = g.lots.length === 1;
+      flags.push({ kind: 'mismatch', blocking: true, payees: [g.from, g.to], from: g.from, to: g.to, lots: g.lots.map(l => String(l.lotNo)), amount: sold,
+        text: `${one ? 'Lot' : 'Lots'} ${lotRange(g.lots.map(l => l.lotNo))}: BidPath has ${one ? 'it' : 'them'} under ${nameOf(g.from)}, but Consignor # says ${g.no}` });
+    });
+    // Every sold lot should be on a buyer's bill, and every billed lot should be marked sold.
+    if (sale.checkedAt && sale.invoiceAccess !== 'no') {
+      const has = {}; adjs.forEach(a => { has[String(a.lotNo)] = true; });
+      const sold = lots.filter(l => String(l.status).toUpperCase() === 'SOLD' && (num(l.price) || 0) > 0);
+      const loose = sold.filter(l => !l.billOk && !has[String(l.lotNo)] && (!l.invoiceStatus || l.invoiceStatus === 'CANCELED'));
+      if (loose.length > 5 && loose.length > sold.length / 10) flags.push({ kind: 'notBilled', many: true, blocking: true, payees: null, lots: loose.map(l => String(l.lotNo)), amount: r2(loose.reduce((t, l) => t + num(l.price), 0)),
+        text: `${loose.length} of ${sold.length} sold lots aren’t on a buyer’s bill. BidPath may still be making the bills` });
+      else loose.forEach(l => flags.push({ kind: 'notBilled', blocking: true, lotNo: l.lotNo, lots: [String(l.lotNo)], amount: num(l.price),
+        text: `Lot ${l.lotNo} is marked sold for ${money(l.price)}, but ${l.invoiceStatus ? 'the buyer’s bill was canceled' : 'it isn’t on any buyer’s bill'}` }));
+      // $1 lines are placeholders, not sales.
+      lots.filter(l => !l.billOk && !has[String(l.lotNo)] && String(l.status).toUpperCase() !== 'SOLD' && l.invoiceStatus && l.invoiceStatus !== 'CANCELED' && num(l.invoicePrice) > 1).forEach(l => flags.push({
+        kind: 'billedUnsold', blocking: true, lotNo: l.lotNo, lots: [String(l.lotNo)], amount: num(l.invoicePrice),
+        text: `Lot ${l.lotNo} was billed to a buyer for ${money(l.invoicePrice)}, but BidPath doesn’t have it marked sold` }));
+    }
     payees.filter(p => p.rate !== 'house').forEach(p => p.fees.filter(f => f.status === 'open' && f.amount > 0).forEach(f => flags.push({
-      kind: 'fee', blocking: true, payee: p.key,
+      kind: 'fee', blocking: true, payee: p.key, amount: f.amount,
       text: `${f.label}, ${money(f.amount)}${sale.type === 'consignment' ? ` for ${p.name}` : ''}: charge it or waive it`,
     })));
     payees.forEach(p => p.deposits.filter(d => d.status === 'open').forEach(d => flags.push({
-      kind: 'deposit', blocking: true, payee: p.key, id: d.id,
+      kind: 'deposit', blocking: true, payee: p.key, id: d.id, amount: num(d.amount),
       text: `${money(d.amount)} deposit received${sale.type === 'consignment' ? ` from ${p.name}` : ''}: apply it to the payout, or say how it was used`,
     })));
     if (sale.needsSetup === 'yes') flags.push({ kind: 'setup', blocking: true,
       text: 'Added automatically when the auction closed. Confirm the sale type and the client before paying out.' });
     adjs.filter(a => a.status !== 'classified').forEach(a => flags.push({
-      kind: 'refund', blocking: true, lotNo: a.lotNo,
+      kind: 'refund', blocking: true, lotNo: a.lotNo, amount: adjAmount(a),
       text: `Lot ${a.lotNo}: ${a.kind === 'partial' ? 'price lowered' : 'refunded in full'}, needs a reason`,
     }));
     adjs.filter(a => a.status === 'classified' && a.reason !== 'unpaid' && adjAmount(a) >= HIGH_VALUE && !truthy(a.highValueOk)).forEach(a => flags.push({
-      kind: 'highValue', blocking: true, lotNo: a.lotNo,
+      kind: 'highValue', blocking: true, lotNo: a.lotNo, amount: adjAmount(a),
       text: `Lot ${a.lotNo}: ${money(adjAmount(a))} refund, confirm who gets paid`,
     }));
     if (sale.type === 'consignment') {

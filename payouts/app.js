@@ -135,10 +135,31 @@
   const cleanoutDay = s => String(s.cleanoutDate || '').slice(0, 10);
   const cleanoutChip = s => hasCleanout(s) ? ` <span class="chip warn">Cleanout${cleanoutDay(s) ? ' ' + fmtShort(cleanoutDay(s) + 'T12:00:00') : ''}</span>` : '';
   const payeeHref = (id, key) => `#sale/${esc(id)}/${encodeURIComponent(key)}`;
+  // What the check found on one auction, in words, and when it last ran.
+  const many = n => `${n} thing${n === 1 ? '' : 's'} to look at`;
+  function checkLine(at, missed, n) {
+    if (!at) return `<span class="chip plain">${n ? many(n) + ', not fully checked yet' : 'Not checked yet'}</span> <span class="meta">Use Refresh from BidPath to run the check.</span>`;
+    const gap = String(missed || '').split(',').map(k => ({ bills: 'the buyers’ bills', initials: 'the Consignor # on each lot' })[k]).filter(Boolean).join(' or ');
+    return `<span class="chip ${n || gap ? 'warn' : 'ok'}">${n ? many(n) : gap ? 'Partly checked' : 'Checked, all clear'}</span> <span class="meta">Checked ${stampAt(at)}.${gap ? ` BidPath wouldn’t show ${gap}, so that part wasn’t checked.` : ''}</span>`;
+  }
+  // Everything to settle, across every auction waiting to be paid out.
+  function decisionsHtml(list) {
+    if (!list) return '';
+    const busy = list.filter(d => d.items.length), clear = list.filter(d => !d.items.length && d.checkedAt && !d.missed), rest = list.filter(d => !d.items.length && !clear.includes(d)), n = busy.reduce((t, d) => t + d.items.length, 0);
+    const line = d => f => `<li><div><b>${esc(f.text)}</b>${f.payeeName && f.kind !== 'mismatch' ? `<div class="meta">${esc(f.payeeName)}</div>` : ''}${f.holds ? '' : '<div class="meta">Doesn’t hold up the payout</div>'}</div>
+      <div class="amt">${f.amount === '' ? '' : money(f.amount)}</div><a class="btn small" href="${f.payee && f.kind !== 'mismatch' && f.holds ? payeeHref(d.auctionId, f.payee) : `#sale/${esc(d.auctionId)}`}" data-jump="decide">Open</a></li>`;
+    return `<section class="panel" id="needs"><div class="head"><h2 style="margin:0">Needs a decision${n ? ` (${n})` : ''}</h2>${list.length ? '<button class="btn small" data-act="check-all">Check every auction now</button>' : ''}</div>
+      <p class="meta" style="margin:4px 0 0">Refunds and anything that looks off, from every auction waiting to be paid. Checked each morning.</p>
+      ${busy.map(d => `<div class="needs"><div class="row"><a href="#sale/${esc(d.auctionId)}"><b>${esc(d.name)}</b></a>${checkLine(d.checkedAt, d.missed, d.items.length)}</div>
+        <ul>${d.items.slice(0, 6).map(line(d)).join('')}</ul>${d.items.length > 6 ? `<details><summary>${d.items.length - 6} more</summary><ul>${d.items.slice(6).map(line(d)).join('')}</ul></details>` : ''}</div>`).join('')}
+      ${rest.map(d => `<div class="needs"><div class="row"><a href="#sale/${esc(d.auctionId)}"><b>${esc(d.name)}</b></a>${checkLine(d.checkedAt, d.missed, 0)}</div></div>`).join('')}
+      ${clear.length ? `<div class="needs"><span class="chip ok">Checked, all clear</span> ${clear.map(d => `<a href="#sale/${esc(d.auctionId)}">${esc(d.name)}</a> <span class="meta">${stampAt(d.checkedAt)}</span>`).join(', ')}</div>` : ''}
+      ${list.length ? '' : '<p class="empty">No auctions are waiting on a payout.</p>'}</section>`;
+  }
   async function renderPayouts() {
     loading('Loading payouts…');
-    let data;
-    try { data = await api('/overview'); } catch (e) { return fail(e); }
+    let data, asks;
+    try { [data, asks] = await Promise.all([api('/overview'), api('/decisions').catch(e => { if (e.status === 401) throw e; return null; })]); } catch (e) { return fail(e); }
     const sales = data.Sales.filter(s => window.Scorecard.phaseOf(s) === 'payout');
     let total = 0, late = 0, lateN = 0, soon = 0, soonN = 0, owed = 0, open = 0, checks = 0;
     // One line for each consignor on a consignment auction. BNA's own items don't get one.
@@ -172,8 +193,9 @@
         <div class="stat ${late ? 'bad' : ''}"><div class="label">Past due</div><div class="v">${money(late)}</div><div class="n">${lateN} sale${lateN === 1 ? '' : 's'}</div></div>
         <div class="stat"><div class="label">Due in 7 days</div><div class="v">${money(soon)}</div><div class="n">${soonN} sale${soonN === 1 ? '' : 's'}</div></div>
         <div class="stat ${owed ? 'bad' : ''}"><div class="label">Still owed by buyers</div><div class="v">${money(owed)}</div><div class="n">Collect before paying out</div></div>
-        <div class="stat"><div class="label">Open decisions</div><div class="v">${open}</div><div class="n">Refunds, tags and rates</div></div>
+        <div class="stat"><div class="label">Decisions to make</div><div class="v">${open}</div><div class="n">Holding up a payout</div></div>
       </section>
+      ${decisionsHtml(asks)}
       <section class="panel" style="padding:12px 0 0"><h2 style="padding:0 16px">Pending payouts</h2><div class="tbl"><table>
         <thead><tr><th>Sale</th><th>Closed</th><th class="r">Sold for</th><th class="r">Owed by buyers</th><th class="r">Est. payout</th><th class="r">Checks</th><th>Mail by</th><th>Stage</th></tr></thead>
         <tbody>${rows.map(r => r.html).join('') || '<tr><td colspan="8" class="empty" style="padding:16px">No closed sales waiting on a payout.</td></tr>'}</tbody>
@@ -331,7 +353,7 @@
         <div class="stat ${blocking ? 'bad' : ''}"><div class="label">Needs a decision</div><div class="v">${blocking}</div><div class="n">${blocking ? 'Resolve before close-out' : 'All clear'}</div></div>
       </section>
       ${sale.type !== 'consignment' ? `<section class="panel" id="client-check">${clientCheckHtml(sale)}</section>` : ''}
-      <section class="panel"><h2>Needs a decision</h2>${flagsHtml()}</section>
+      <section class="panel" id="decide"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Needs a decision</h2>${S.only ? '' : checkLine(sale.checkedAt, sale.checksMissed, S.result.flags.length + S.result.looks.length)}</div>${flagsHtml()}</section>
       ${cons ? '' : `<section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
       <section class="panel" id="fee-check">${feeCheckHtml()}</section>`}
       <section class="panel" id="who"><h2>${cons ? 'Consignors' : 'Who gets paid'}</h2>${cons ? consignorsDone() : ''}${payeesHtml()}</section>
@@ -370,7 +392,7 @@
         <div class="stat ${n ? 'bad' : ''}"><div class="label">Needs a decision</div><div class="v">${n}</div><div class="n">${n ? 'Before this check goes out' : 'All clear'}</div></div>
       </section>
       ${nobody || house ? '' : `<section class="panel" id="client-check">${consignorCheckHtml(p)}</section>`}
-      <section class="panel"><h2>Needs a decision</h2>${flagsHtml()}</section>
+      <section class="panel" id="decide"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Needs a decision</h2>${S.only ? '' : checkLine(sale.checkedAt, sale.checksMissed, S.result.flags.length + S.result.looks.length)}</div>${flagsHtml()}</section>
       <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
       ${nobody || house ? '' : `<section class="panel" id="fee-check">${feeCheckHtml()}</section>
       <section class="panel" id="closeout">${closeoutHtml(key)}</section>`}
@@ -438,7 +460,10 @@
     const mine = S.only && myPayees()[0], fl = mine ? (mine.key === 'UNASSIGNED' ? S.result.flags.filter(f => mine.holds.includes(f)) : mine.holds) : S.result.flags;
     const apart = !S.only && S.data.Sales[0].type === 'consignment' && isClosedSale(S.data.Sales[0]); // fees are decided on each consignor's page
     const info = S.result.pending.filter(x => !S.only || x.payee === S.only).map(x => `<div class="warnbox">${esc(x.text)}</div>`).join('');
-    if (!fl.length) return info + `<p class="empty">${S.only ? 'Nothing to decide for this consignor.' : 'Nothing to decide. This sale is ready to close out.'}</p>`;
+    // The buyer paid too much. The client's payout is the same either way, so it doesn't hold the check.
+    const looks = S.only || !S.result.looks.length ? '' : `<div class="flag" style="border-left-color:var(--rule);margin-top:10px">${S.result.looks.map(f => `<div class="t">${esc(f.text)}</div>`).join('')}<div class="meta">This doesn’t hold up the payout. If one was a refund on an item, add it under Refunds on this sale. Otherwise note what you found.</div>
+      <form id="overpaid-form" class="row"><label class="field" for="op-note" style="flex:1;min-width:200px">What you found<input type="text" id="op-note" required placeholder="e.g. Paid twice, refunded through Stripe"></label><button class="btn small primary" type="submit">Mark looked at</button></form></div>`;
+    if (!fl.length) return info + looks + `<p class="empty">${S.only ? 'Nothing to decide for this consignor.' : 'Nothing to decide. This sale is ready to close out.'}</p>`;
     return info + `<div class="flags">${fl.map((f, i) => {
       if (f.kind === 'refund' || f.kind === 'highValue') return refundEditor(adjFor(f.lotNo), 'sale');
       if (f.kind === 'setup') return `<div class="flag"><div class="t">Needs setup</div><div class="meta">${esc(f.text)} Check the type, client name and email in the box above, and switch to Consignment if it was a consignment sale.</div>
@@ -446,7 +471,11 @@
       if (f.payee && f.payee !== S.only && ['deposit', 'fee'].includes(f.kind) && (apart || S.only)) return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><a class="btn small primary" href="${payeeHref(S.id, f.payee)}" data-jump="${f.kind === 'fee' ? 'fees' : 'fee-check'}">Decide on their page</a></div></div>`;
       if (f.kind === 'deposit') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-check">Decide in the fee check</button></div></div>`;
       if (f.kind === 'fee') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-fees">Decide under Fees</button></div></div>`;
-      const l = lotRow(f.lotNo) || {};
+      const l = lotRow(f.lotNo) || {}, at = S.result.flags.indexOf(f);
+      if (f.kind === 'mismatch') { const who = k => esc((S.result.payees.find(p => p.key === k) || {}).name || k); return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${f.lots.length} lot${f.lots.length === 1 ? '' : 's'}, sold for ${money(f.amount)}. Whoever you pick gets paid for ${f.lots.length === 1 ? 'it' : 'them'}. This changes the payout here, not BidPath.</div>
+        <div class="row"><button class="btn small" data-mm="${at}" data-to="${esc(f.to)}">They belong to ${who(f.to)}</button><button class="btn small" data-mm="${at}" data-to="${esc(f.from)}">They belong to ${who(f.from)}</button></div></div>`; }
+      if (f.kind === 'billedUnsold' || f.kind === 'notBilled') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${f.many ? 'Give BidPath time to finish, then refresh.' : `${esc(l.name)}. ${f.kind === 'billedUnsold' ? 'The client isn’t being paid for it. If it sold, mark it sold in BidPath, then refresh.' : 'The client is being paid for it. If the sale fell through, fix it in BidPath, then refresh.'}`}</div>
+        <div class="row"><button class="btn small primary" data-act="sync">Refresh from BidPath</button><button class="btn small" data-bill-ok="${at}">It’s right as it is</button></div></div>`;
       if (f.kind === 'metal') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${esc(l.name)} · ${money(l.price)}</div>
         <div class="row"><button class="btn small primary" data-lot-set="${esc(f.lotNo)}" data-field="lotRate" data-val="gs">Pay at 65% (Gold & Silver)</button>
         <button class="btn small" data-lot-set="${esc(f.lotNo)}" data-field="lotRate" data-val="general">Not gold or sterling, regular rate</button></div></div>`;
@@ -466,7 +495,7 @@
           <datalist id="payee-keys">${keys.map(k => `<option value="${esc(k)}">`).join('')}</datalist></div>`;
       }
       return `<div class="flag"><div class="t">${esc(f.text)}</div></div>`;
-    }).join('')}</div>`;
+    }).join('')}</div>` + looks;
   }
 
   // Shared refund editor. where = 'sale' | 'refunds'
@@ -488,7 +517,7 @@
     const showFix = (r || M.REASONS[sel] || {}).g === 'ours';
     return `<div class="flag ${decided && !(hv && !truthy(a.highValueOk)) ? 'done' : ''}" data-adj="${id}">
       <div class="t">Lot ${esc(a.lotNo)} · ${esc(a.itemName)}${where === 'refunds' ? ` <span class="meta">· ${esc(a.saleName)}</span>` : ''}</div>
-      <div class="meta">${a.kind === 'partial' ? `Price lowered from ${money(a.origPrice)} to ${money(a.newPrice)}` : `Refunded in full, sold for ${money(a.origPrice)}`} · ${money(amt)} refunded${hv ? ' · <b>High value: confirm who gets paid</b>' : ''}${decided ? ` · decided by ${esc(a.decidedBy)}` : ''}</div>
+      <div class="meta">${a.kind === 'partial' ? `Price lowered from ${money(a.origPrice)} to ${money(a.newPrice)}` : `Refunded in full, sold for ${money(a.origPrice)}`} · ${money(amt)} refunded${a.source === 'hand' ? ` · added by ${esc(a.addedBy)}, not in BidPath` : ''}${hv ? ' · <b>High value: confirm who gets paid</b>' : ''}${decided ? ` · decided by ${esc(a.decidedBy)}` : ''}</div>
       ${a.invoiceNote ? `<div class="note">Invoice note: ${esc(a.invoiceNote)}</div>` : ''}
       <div class="row">
         <label class="field" for="rs-${id}">Reason<select id="rs-${id}" data-adj-field="reason"><option value="">Choose a reason…</option>${opts}</select></label>
@@ -499,7 +528,7 @@
         ${showFix ? `<label class="field" for="fx-${id}" style="flex:1;min-width:220px">What should change on our end?<input type="text" id="fx-${id}" data-adj-field="fix" value="${esc(a.fix)}" placeholder="e.g. Double-box glass over 8 inches"></label>` : ''}
       </div>
       ${hv ? `<label><input type="checkbox" id="hv-${id}" data-adj-field="highValueOk" ${truthy(a.highValueOk) ? 'checked' : ''}> I checked who gets paid on this ${money(amt)} refund</label>` : ''}
-      <div class="row"><button class="btn small primary" data-adj-save="${id}">${decided ? 'Update' : 'Save decision'}</button>${suggested && !a.reason ? `<span class="meta">Reason suggested from the invoice note.</span>` : ''}</div>
+      <div class="row"><button class="btn small primary" data-adj-save="${id}">${decided ? 'Update' : 'Save decision'}</button>${suggested && !a.reason ? `<span class="meta">Reason suggested from the invoice note.</span>` : ''}${a.source === 'hand' && where === 'sale' && !decided ? `<button class="btn small link" data-refund-remove="${esc(a.lotNo)}">Added by mistake</button>` : ''}</div>
     </div>`;
   }
   async function saveAdj(id, container) {
@@ -640,12 +669,17 @@
   function saleRefundsHtml() {
     const nos = S.only && new Set(myPayees().flatMap(p => p.lots.map(l => String(l.lot.lotNo))));
     const adjs = S.data.Adjustments.filter(a => a.status === 'classified' && (!nos || nos.has(String(a.lotNo))));
-    if (!adjs.length) return '<p class="empty">No decided refunds. Open ones appear under Needs a decision.</p>';
+    const add = `<details class="add-refund" id="add-refund"><summary>Add a refund BidPath doesn’t show</summary>
+      <p class="meta">For money given back another way, like cash or a card refund that never changed the invoice. It goes to Needs a decision, where you choose whether the client still gets paid.</p>
+      <form id="refund-form" class="row"><label class="field" for="rf-lot">Lot number<input type="text" id="rf-lot" required style="width:110px"></label>
+        <label class="field" for="rf-amt">Refunded, before premium and tax<input type="number" id="rf-amt" min="0.01" step="0.01" required style="width:150px"></label>
+        <label class="field" for="rf-note" style="flex:1;min-width:200px">What happened<input type="text" id="rf-note" required maxlength="500"></label><button class="btn primary" type="submit">Add refund</button></form></details>`;
+    if (!adjs.length) return '<p class="empty">No decided refunds. Open ones appear under Needs a decision.</p>' + add;
     return `<div class="tbl"><table><tbody>${adjs.map(a => {
       const r = M.REASONS[a.reason] || {}; const cp = M.clientPaid(a);
       return `<tr><td>Lot ${esc(a.lotNo)} · ${esc(a.itemName)}<div class="meta">${esc(r.name || '')}${a.text ? ': ' + esc(a.text) : ''}</div></td><td class="r">${money(M.adjAmount(a))}</td>
         <td>${a.kind === 'partial' ? (cp ? 'Paid on original' : 'Paid on reduced') : (cp ? 'Client paid' : 'Client not paid')}</td></tr>`;
-    }).join('')}</tbody></table></div>`;
+    }).join('')}</tbody></table></div>` + add;
   }
 
   // ----- lots -----
@@ -1537,7 +1571,7 @@
     else if (words.length) lots = lots.filter(l => has([l.name, l.room, l.category, l.about, l.buyer == null ? l.was : d.buyers[l.buyer].name].join(' ')));
     if (!b && !isNo && (words.length || P.show === 'owed')) buyers = d.buyers.map((x, i) => [x, i]).filter(([x]) => has(x.name) && (P.show !== 'owed' || x.paid !== 'yes')).sort((x, y) => x[0].name.localeCompare(y[0].name));
     if (P.show === 'unsold') buyers = [];
-    const max = P.more ? 2000 : 60, warn = d.noInvoices === 'denied' ? 'Your BidPath login can’t see invoices, so buyers and payments are missing here. Ask Katie to turn that on for you in BidPath.' : d.noInvoices ? 'BidPath didn’t send the invoices, so buyers and payments are missing. Try Refresh.' : '';
+    const max = P.more ? 2000 : 60, warn = d.noInvoices === 'denied' ? 'Your BidPath login can’t see invoices, so buyers and payments are missing here. Ask a BidPath admin to turn that on for you.' : d.noInvoices ? 'BidPath didn’t send the invoices, so buyers and payments are missing. Try Refresh.' : '';
     box.innerHTML = `${warn ? `<div class="warnbox">${warn}</div>` : ''}
       <div class="row look-line"><span class="meta">${lots.length} of ${d.lots.length} items. From BidPath at ${new Date(d.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span><button class="btn small" data-pk="refresh">Refresh</button></div>
       ${b ? `<section class="panel buyer-on"><div><h2>${esc(b.name)}</h2><div class="pay-${b.paid}">${payText(b)}</div><div class="meta">${count(P.buyer)}${b.invoices.length ? `, invoice ${esc(b.invoices.join(', '))}` : ''}</div></div><button class="btn" data-pk="everyone">Show everyone</button></section>` : ''}
@@ -2193,7 +2227,7 @@
           ${due.map((p, i) => `<div class="row"><span style="min-width:180px;flex:1"><b>${esc(p.name)}</b><div class="meta">Portal estimate ${money(p.payout)}</div></span>
             <label class="field" for="po-chk-${i}">Check number<input type="text" id="po-chk-${i}" style="width:120px"></label>
             <label class="field" for="po-date-${i}">Mailed on<input type="date" id="po-date-${i}"></label></div>`).join('') || '<p class="empty">No unpaid payees on this sale.</p>'}
-          <label class="field" for="po-note">Note<input type="text" id="po-note" placeholder="e.g. Paid by Sue from the spreadsheet, Oct 30"></label>
+          <label class="field" for="po-note">Note<input type="text" id="po-note" placeholder="e.g. Paid from the spreadsheet, Oct 30"></label>
           <div class="row"><button class="btn primary" type="submit">Mark paid</button><button class="btn" type="button" data-act="paid-outside-cancel">Cancel</button></div>
         </form></section>`;
       document.getElementById('po-form').addEventListener('submit', async ev => {
@@ -2235,6 +2269,38 @@
       const b = t.closest('button'); b.disabled = true; b.textContent = 'Pulling from BidPath…';
       try { const id = S.id; const r = await api('/sync', { auctionId: id }); S = null; await loadSale(id); toast(`Pulled ${r.synced} lots${r.newRefunds ? `, found ${r.newRefunds} refund${r.newRefunds === 1 ? '' : 's'} to review` : ''}${r.neverPaid ? `, ${r.neverPaid} lot${r.neverPaid === 1 ? '' : 's'} on canceled invoices` : ''}.`); rerender(); }
       catch (err) { toast(err.message, true); b.disabled = false; b.textContent = 'Refresh from BidPath'; }
+      return;
+    }
+    // Pull every auction waiting on a payout, one at a time so BidPath isn't flooded.
+    if (act === 'check-all') {
+      const b = t.closest('button'), missed = []; b.disabled = true; b.textContent = 'Checking…';
+      try {
+        const list = await api('/decisions');
+        for (let i = 0; i < list.length; i++) {
+          if (!document.contains(b)) return; // they moved on
+          b.textContent = `Checking ${i + 1} of ${list.length}…`;
+          try { await api('/sync', { auctionId: list[i].auctionId }); } catch (err) { if (err.status === 401) throw err; missed.push(list[i].name); }
+        }
+        if (!document.contains(b)) return;
+        await renderPayouts(); toast(missed.length ? `Couldn’t check ${missed.join(', ')}. Try again in a minute.` : 'Every auction is checked.', !!missed.length);
+      } catch (err) { b.disabled = false; b.textContent = 'Check every auction now'; toast(err.message, true); }
+      return;
+    }
+    const mm = t.closest('[data-mm]');
+    if (mm) {
+      const f = S.result.flags[mm.dataset.mm], rows = f.lots.map(no => ({ auctionId: S.id, lotNo: no, payeeOverride: mm.dataset.to })); mm.disabled = true;
+      try { await save('Lots', rows); rows.forEach(x => { lotRow(x.lotNo).payeeOverride = x.payeeOverride; }); toast('Saved.'); rerender(); } catch (err) { mm.disabled = false; toast(err.message, true); }
+      return;
+    }
+    const bo = t.closest('[data-bill-ok]');
+    if (bo) {
+      const f = S.result.flags[bo.dataset.billOk], rows = f.lots.map(no => ({ auctionId: S.id, lotNo: no, billOk: `${me.name}, ${stampAt(new Date())}` })); bo.disabled = true;
+      try { await save('Lots', rows); rows.forEach(x => { lotRow(x.lotNo).billOk = x.billOk; }); toast('Saved.'); rerender(); } catch (err) { bo.disabled = false; toast(err.message, true); }
+      return;
+    }
+    const rr = t.closest('[data-refund-remove]');
+    if (rr) {
+      try { await api('/refund', { auctionId: S.id, lotNo: rr.dataset.refundRemove, remove: true }); adjFor(rr.dataset.refundRemove).status = 'void'; toast('Removed.'); rerender(); } catch (err) { toast(err.message, true); }
       return;
     }
     const ls = t.closest('[data-lot-set]');
@@ -2334,6 +2400,21 @@
     }
   });
 
+  app.addEventListener('submit', async e => {
+    if (!['refund-form', 'overpaid-form'].includes(e.target.id)) return;
+    e.preventDefault();
+    const b = e.target.querySelector('[type=submit]'), val = k => document.getElementById(k).value.trim(); b.disabled = true;
+    try {
+      if (e.target.id === 'refund-form') {
+        const row = await api('/refund', { auctionId: S.id, lotNo: val('rf-lot'), amount: val('rf-amt'), note: val('rf-note') });
+        S.data.Adjustments = S.data.Adjustments.filter(a => a.id !== row.id).concat(row); jump = 'decide'; toast('Added. Now choose the reason.');
+      } else {
+        const sale = S.data.Sales[0], row = { auctionId: S.id, overpaidOk: sale.overpaid, overpaidNote: val('op-note'), overpaidBy: me.name, overpaidAt: nowIso() };
+        await save('Sales', [row]); Object.assign(sale, row); toast('Saved.');
+      }
+      rerender();
+    } catch (err) { b.disabled = false; toast(err.message, true); }
+  });
   app.addEventListener('submit', async e => {
     const form = e.target;
     if (!form.dataset.waiveForm && !['fee-form', 'removal-form', 'cleanout-fee'].includes(form.id)) return;

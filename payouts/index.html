@@ -74,6 +74,11 @@ textarea{width:100%;min-height:60px}
 .flag{border:1px solid var(--rule);border-left:4px solid var(--warn);border-radius:12px;padding:12px 14px;display:grid;gap:8px;background:var(--panel)}
 .flag.done{border-left-color:var(--ok)}
 .flag .t{font-weight:600}
+.needs{border-top:1px solid var(--rule);margin-top:12px;padding-top:12px}
+.needs ul{list-style:none;margin:6px 0 0;padding:0}
+.needs li{display:grid;grid-template-columns:1fr auto auto;gap:14px;align-items:center;padding:8px 0;border-top:1px solid var(--rule)} .needs li b{font-weight:500}
+.needs li:first-child{border-top:none} .needs .amt{font-weight:600;font-variant-numeric:tabular-nums}
+.needs summary,.add-refund summary{cursor:pointer;font-weight:600;padding:6px 0} .add-refund{margin-top:10px} .add-refund summary{font-weight:400;font-size:13px;color:var(--muted)}
 .note{background:var(--tint);border-radius:4px;padding:8px 10px;font-size:13px;white-space:pre-wrap}
 .clean{background:var(--warn-bg);border:1px solid var(--warn);border-radius:6px;padding:16px 20px;display:grid;gap:12px}.clean h2{color:var(--warn)}
 [hidden]{display:none!important}
