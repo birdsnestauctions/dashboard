@@ -5,7 +5,9 @@
 //                  Gold & Silver sales count toward the $10,000 mark first.
 //   Consignment:   client gets 50% of general sales, no tiers.
 //   Gold & Silver: client gets 65% from the first dollar, both sale types.
-//   Staff:         100%.   BNA house items: 0%.
+//   Staff:         100% on sales before January 1, 2027. From then on 70% of everything they sell. BNA house items: 0%.
+//   Per-lot fee:   from January 1, 2027, $3 for every consigned lot, sold or not, unless it is waived for that consignor.
+//                  Staff don't pay it unless we do the listing for them, which someone ticks on that sale.
 //   Vehicles/equipment: 90% to the client plus a $250 listing fee per vehicle, sold or not.
 //   Every class counts toward the estate $10,000 mark; special classes are paid on their own lines.
 //   Fees (contract): sorting $800/day unless another rate was agreed (kept in the fee's amount); item removal $150 (10-19), $300 (20-29), $500 (30+);
@@ -97,9 +99,21 @@
     reserve:  { name: 'Reserve item fee' },
     access:   { name: 'Access/schedule fee', unit: 250, qtyLabel: 'missed appointments' },
     cancel:   { name: 'Cancellation fee' },
+    perLot:   { name: 'Consignment lot fee', unit: 3, qtyLabel: 'lots' },
     other:    { name: 'Other fee' },
   };
   // The daily sorting rate on a fee: whatever was agreed, or the usual one.
+  // Consignment terms that started on January 1, 2027. Goes by the day the auction closes, Eastern time.
+  const NEW_TERMS = '2027-01-01';
+  function newTerms(sale) {
+    if (!sale || !sale.closeDate) return false;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(sale.closeDate)) return sale.closeDate >= NEW_TERMS;
+    const c = new Date(sale.closeDate);
+    return !isNaN(c) && new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(c) >= NEW_TERMS;
+  }
+  const staffRate = sale => newTerms(sale) ? 0.70 : 1;
+  // Each consignor has one per-lot fee row at most, so two people waiving it can't make two.
+  const lotFeeId = (sale, key) => `perlot-${sale.auctionId}-${key}`;
   function sortRate(f) { const n = num((f || {}).amount); return n > 0 ? n : FEES.sort.unit; }
   // A waived fee with no reason is still open: nobody has explained it yet.
   function feeStatus(f) {
@@ -195,7 +209,7 @@
       ['general', 'gs', 'vehicle', 'custom', 'customShare'].forEach(k => { p[k] = r2(p[k]); });
       p.special = r2(p.gs + p.vehicle + p.custom);
       if (rate === 'house') { p.generalShare = p.gsShare = p.vehicleShare = p.customShare = 0; }
-      else if (rate === 'staff') { p.generalShare = p.general; p.gsShare = p.gs; p.vehicleShare = p.vehicle; p.customShare = p.custom; }
+      else if (rate === 'staff') { const s = staffRate(sale); p.generalShare = r2(p.general * s); p.gsShare = r2(p.gs * s); p.vehicleShare = r2(p.vehicle * s); p.customShare = r2(p.custom * s); }
       else {
         p.gsShare = r2(p.gs * CLASS_RATE.gs);
         p.vehicleShare = r2(p.vehicle * CLASS_RATE.vehicle);
@@ -218,6 +232,7 @@
     // Fees: each stored row becomes a fee line; removal counts are totalled into one tiered fee.
     const pending = [];
     feeRows.forEach(f => {
+      if (f.kind === 'perLot') return; // read below, from the lots themselves
       const key = f.payeeKey ? String(f.payeeKey) : (sale.type === 'consignment' ? 'UNASSIGNED' : 'CLIENT');
       const p = ensure(key);
       const kind = FEES[f.kind] ? f.kind : 'other';
@@ -247,6 +262,11 @@
         const fee = removalFee(p.removed);
         p.fees.push({ kind: 'removal', row: p.removals[0], ids: p.removals.map(f => f.id), label: FEES.removal.name, amount: fee, status: groupStatus(p.removals),
           detail: `${p.removed} item${p.removed === 1 ? '' : 's'} removed${fee ? '' : ', under 10 so no fee'}` });
+      }
+      if (sale.type === 'consignment' && newTerms(sale) && p.lots.length && p.key !== 'UNASSIGNED' && p.rate !== 'house') {
+        const n = p.lots.length, id = lotFeeId(sale, p.key), row = feeRows.find(f => String(f.id) === id) || {};
+        if (p.rate !== 'staff' || row.status === 'charged') p.fees.push({ kind: 'perLot', row, ids: [id], label: FEES.perLot.name, amount: n * FEES.perLot.unit, status: feeStatus(row) === 'waived' ? 'waived' : 'charged',
+          detail: `${n} lot${n === 1 ? '' : 's'} × $${FEES.perLot.unit}, sold or not` });
       }
       p.vehicleLots.forEach(l => p.fees.push({ kind: 'vehicleListing', label: 'Vehicle listing fee', detail: `Lot ${l.lotNo} ${l.name || ''}`.trim(), amount: 250, auto: true, status: 'charged' }));
       p.fees.forEach(f => {
@@ -363,6 +383,6 @@
     return '';
   }
 
-  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, sortRate, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
+  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, newTerms, staffRate, lotFeeId, sortRate, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
     money, parseRefundNotes, suggestReason, r2, truthy };
 });
