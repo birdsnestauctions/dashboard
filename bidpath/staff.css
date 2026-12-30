@@ -14,12 +14,18 @@ body, #main, #content-wrapper { background: #f7faf9 !important; }
 #main { font-size: 16px; line-height: 1.5; color: #1d2f2d; }
 #content h1, #content .headlines h1 { color: #16403d !important; }
 
-#tab-sub-menu, #side-menu { background: #eaf3f1 !important; }
+/* Left menu (auction pages, Settings): teal so it stands apart from the page and the dark top bar.
+   BidPath paints the list inside white, so color that too. */
+#tab-sub-menu, #tab-sub-menu ul { background: #456a6b !important; }
+#side-menu { background: #eaf3f1 !important; }
 #tab-sub-menu a {
-  background: transparent !important; color: #16403d !important;
-  border-bottom: 1px solid #d3e4e0 !important; font-size: 16px !important;
+  background: transparent !important; color: #fff !important;
+  border-bottom: 1px solid #5f8384 !important; font-size: 16px !important;
 }
-#tab-sub-menu a:hover { background: #d9ede7 !important; }
+#tab-sub-menu a:hover, #tab-sub-menu a:focus-visible { background: #16403d !important; }
+/* The page you are on */
+#tab-sub-menu li.selected { border-left: 6px solid #f08f78 !important; }
+#tab-sub-menu li.selected > a { background: #d9ede7 !important; color: #16403d !important; font-weight: 700 !important; }
 
 /* Tables: larger print, left aligned, room around each cell */
 #main table.datagrid { border-color: #d3e4e0 !important; }
