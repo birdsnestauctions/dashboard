@@ -849,16 +849,64 @@
     const day = { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }, ok = d => d && !isNaN(new Date(d));
     return ok(a.closingStart) ? `starts closing ${new Date(a.closingStart).toLocaleString('en-US', { ...day, hour: 'numeric', minute: '2-digit' })}` : ok(a.closeDate) ? `closes ${new Date(a.closeDate).toLocaleDateString('en-US', day)}` : 'closes on a date BidPath didn’t give';
   };
-  // Bids and lot counts straight from BidPath.
+  // Auctions on Home, straight from BidPath: running ones with their bids, closed ones with what they brought in.
+  let aucTab = 'active', closedShown = 5, homeSales = [];
+  const closedTotals = {}; // by auction id: totals, or { error }. Kept while the page is open
+  const fromBidPath = at => `<p class="meta" style="margin:8px 0 0">From BidPath at ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</p>`;
+  const aucName = a => homeSales.some(s => String(s.auctionId) === String(a.id)) ? `<a href="#card/${esc(a.id)}"><b>${esc(a.name)}</b></a>` : `<b>${esc(a.name)}</b>`;
+  function showAuctions() {
+    const el = document.getElementById('live-now'); if (!el) return;
+    el.innerHTML = `<div class="head" style="margin-bottom:10px"><h2 style="margin:0">Auctions</h2><div class="taps" role="group" aria-label="Which auctions" style="margin:0">${[['active', 'Active'], ['closed', 'Closed']].map(([k, t]) => `<button type="button" data-auc-tab="${k}" aria-pressed="${aucTab === k}">${t}</button>`).join('')}</div></div><div id="auc-list"><p class="empty">Checking BidPath…</p></div>`;
+    return aucTab === 'closed' ? showClosed() : showLive();
+  }
   async function showLive() {
     let r, err; try { r = await api('/live'); } catch (e) { err = e.message; }
-    const el = document.getElementById('live-now'); if (!el) return;
-    if (err) { el.innerHTML = `<h2>Live auctions</h2><p class="empty">${esc(err)}</p>`; return; }
+    const el = document.getElementById('auc-list'); if (!el || aucTab !== 'active') return;
+    if (err) { el.innerHTML = `<p class="empty">${esc(err)}</p>`; return; }
     const total = r.auctions.reduce((t, a) => t + (a.bids || 0), 0);
-    el.innerHTML = `<div class="head" style="margin-bottom:6px"><h2 style="margin:0">Live auctions</h2></div>
-      ${r.auctions.length ? `<p style="margin:0 0 6px"><b>${money(total)}</b> in current bids across ${r.auctions.length} auction${r.auctions.length === 1 ? '' : 's'}.</p>${r.auctions.map(a => `<div class="fee-line"><div><b>${esc(a.name)}</b><div class="meta">${esc(a.lots)} lots, ${closesAt(a)}</div></div><div class="r"><b>${a.bids == null ? '—' : money(a.bids)}</b></div></div>`).join('')}
-      <p class="meta" style="margin:8px 0 0">From BidPath at ${new Date(r.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</p>` : '<p class="empty">No auctions are live right now.</p>'}`;
+    el.innerHTML = r.auctions.length ? `<p style="margin:0 0 6px"><b>${money(total)}</b> in current bids across ${r.auctions.length} auction${r.auctions.length === 1 ? '' : 's'}.</p>${r.auctions.map(a => `<div class="fee-line"><div>${aucName(a)}<div class="meta">${esc(a.lots)} lots, ${closesAt(a)}</div></div><div class="r"><b>${a.bids == null ? '—' : money(a.bids)}</b></div></div>`).join('')}
+      ${fromBidPath(r.at)}` : '<p class="empty">No auctions are live right now.</p>';
   }
+  function closedRow(a) {
+    const t = closedTotals[a.id], day = a.closeDate && !isNaN(new Date(a.closeDate)) ? 'Closed ' + new Date(a.closeDate).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' }) : '';
+    const n = (k, v, bad) => `<div><span class="meta">${k}</span><b${bad ? ' class="short"' : ''}>${v}</b></div>`;
+    const more = !t ? '<p class="meta">Adding it up…</p>' : t.error ? `<p class="meta">${esc(t.error)} <button type="button" class="btn small link" data-auc-again="${esc(a.id)}">Try again</button></p>`
+      : t.noInvoices ? `<p class="meta">${t.noInvoices === 'denied' ? 'Your BidPath login can’t see invoices, so what buyers paid isn’t shown.' : 'BidPath didn’t send the invoices, so what buyers paid isn’t shown.'}</p>`
+      : !t.invoices ? '<p class="meta">No invoices in BidPath yet.</p>'
+      : `<div class="auc-nums">${n('Billed to buyers', money(t.billed))}${n('Paid', money(t.paid))}${n('Still owed', money(t.owed), t.owed > 0)}${n('Buyers', esc(t.buyers))}</div>`;
+    return `<div class="auc" data-auc="${esc(a.id)}"><div class="auc-top"><div>${aucName(a)}<div class="meta">${[day, t && !t.error ? `${t.soldLots} of ${t.lots} lots sold` : ''].filter(Boolean).join(', ')}</div></div><div class="r">${t && !t.error ? `<b class="auc-sold">${money(t.soldFor)}</b><div class="meta">Sold for</div>` : ''}</div></div>${more}</div>`;
+  }
+  async function closedNumbers(list) {
+    const todo = list.filter(a => !closedTotals[a.id]);
+    const next = async () => {
+      for (let a; (a = todo.shift());) {
+        if (aucTab !== 'closed' || !document.getElementById('auc-list')) return; // they moved on, so stop asking BidPath
+        try { closedTotals[a.id] = await api('/closed/' + a.id); } catch (e) { closedTotals[a.id] = { error: e.message }; }
+        const row = document.querySelector(`[data-auc="${CSS.escape(String(a.id))}"]`); if (row) row.outerHTML = closedRow(a);
+      }
+    };
+    await Promise.all([next(), next()]);
+  }
+  let closedAll = [];
+  function drawClosed() {
+    const el = document.getElementById('auc-list'), shown = closedAll.slice(0, closedShown), left = closedAll.length - shown.length; if (!el) return;
+    el.innerHTML = shown.length ? `${shown.map(closedRow).join('')}${left ? `<button type="button" class="btn small" data-auc-more style="margin-top:10px">Show ${Math.min(5, left)} more</button>` : ''}
+      <p class="meta" style="margin:10px 0 0">Sold for is the total of winning bids, after refunds. Billed adds the buyer’s premium, tax and any shipping.</p>` : '<p class="empty">No closed auctions in BidPath.</p>';
+    closedNumbers(shown);
+  }
+  async function showClosed() {
+    let r, err; try { r = await api('/closed'); } catch (e) { err = e.message; }
+    const el = document.getElementById('auc-list'); if (!el || aucTab !== 'closed') return;
+    if (err) { el.innerHTML = `<p class="empty">${esc(err)}</p>`; return; }
+    closedAll = r; Object.keys(closedTotals).forEach(k => { const t = closedTotals[k]; if (t.error || t.noInvoices || Date.now() - Date.parse(t.at) > 600000) delete closedTotals[k]; });
+    drawClosed();
+  }
+  app.addEventListener('click', e => {
+    const tab = e.target.closest('[data-auc-tab]'), again = e.target.closest('[data-auc-again]');
+    if (tab) { aucTab = tab.dataset.aucTab; closedShown = 5; showAuctions(); const on = document.querySelector(`[data-auc-tab=${aucTab}]`); if (on) on.focus(); }
+    else if (e.target.closest('[data-auc-more]')) { closedShown += 5; drawClosed(); }
+    else if (again) { delete closedTotals[again.dataset.aucAgain]; drawClosed(); }
+  });
 
   // ---------- home ----------
   // Links anyone may see. Private ones, like the SOP notebook, are added on the page and kept in the payout sheet, because this file is public.
@@ -946,10 +994,10 @@
       ${pickLate}
       <section class="stats phases">${tile('quotes', count('quotes'), unsigned ? `${unsigned} waiting on a signature` : 'None waiting')}${tile('cards', active, `Active, ${count('live')} live now`)}${tile('cleanout', count('cleanout'), 'After the auction closes')}${tile('payout', count('payout'), pay.length ? `About ${money(owed)} to pay out` : 'Nothing to pay out')}</section>
       <div class="two"><section class="panel" id="todo"><h2>Needs attention</h2>${shown.map(x => `<a class="todo" href="${esc(x.to)}"><b>${esc(x.s.name)}</b><span class="${x.rank < 2 ? 'late' : ''}">${esc(x.text)}</span>${x.fix ? `<span class="btn small">${x.fix}</span>` : ''}</a>`).join('') || '<p class="empty">Nothing right now.</p>'}${todo.length > shown.length ? `<button class="btn small" data-act="all-todo" style="margin-top:10px">Show ${todo.length - shown.length} more</button>` : ''}</section>
-        <div style="display:grid;gap:18px;align-content:start"><section class="panel" id="live-now"><h2>Live auctions</h2><p class="empty">Checking BidPath…</p></section>
+        <div style="display:grid;gap:18px;align-content:start"><section class="panel" id="live-now"><h2>Auctions</h2><p class="empty">Checking BidPath…</p></section>
         <section class="panel"><h2>Next 7 days</h2>${soon.map(([d, k, s]) => `<a class="todo" href="#card/${esc(s.auctionId)}"><b>${weekday(d)}</b><span>${C.DATES[k]}, ${esc(s.name)}</span></a>`).join('') || '<p class="empty">Nothing scheduled.</p>'}</section></div></div>
       <section class="panel" id="tools"><h2>Tools and links</h2><div id="tool-list">${toolsHtml()}</div></section></div>`;
-    showLive();
+    homeSales = data.Sales; showAuctions();
   }
   function filterCards(q) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
