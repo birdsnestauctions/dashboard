@@ -290,7 +290,6 @@
         <div class="stat ${blocking ? 'bad' : ''}"><div class="label">Needs a decision</div><div class="v">${blocking}</div><div class="n">${blocking ? 'Resolve before close-out' : 'All clear'}</div></div>
       </section>
       <section class="panel"><h2>Needs a decision</h2>${flagsHtml()}</section>
-      <section class="panel"><h2>Removed items</h2>${removedHtml()}</section>
       <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
       <section class="panel" id="fee-check">${feeCheckHtml()}</section>
       <section class="panel"><h2>Who gets paid</h2>${payeesHtml()}</section>
@@ -298,7 +297,6 @@
         <div class="stat"><div class="label">Fees logged</div><div class="v">${money(r.feeTotal)}</div><div class="n">Deducted from the payout</div></div>
         ${pre ? '' : `<div class="stat"><div class="label">Current bids</div><div class="v">${money(r.soldTotal)}</div><div class="n">Not final until the auction closes</div></div>`}
       </section>
-      <section class="panel"><h2>Removed items</h2>${removedHtml()}</section>
       <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>`}
       ${closed ? `<section class="panel"><h2>Refunds on this sale</h2>${saleRefundsHtml()}</section>` : ''}
       ${pre ? '' : `<section class="panel"><h2>Lots</h2>${lotsHtml()}</section>`}
@@ -465,13 +463,13 @@
         <span class="meta">Entered by ${esc(last.addedBy)}, ${stampAt(last.addedAt)}.${last.note ? ' ' + esc(last.note) : ''}</span></p>`;
     }).join('');
     const only = isEst ? list.find(p => p.key === 'CLIENT') : null, row = only && only.removals[only.removals.length - 1];
-    return `<div class="with-chart"><div>${now || '<p class="empty">No removed items entered.</p>'}
+    return `${now || '<p class="empty">No removed items entered.</p>'}
       <form id="removal-form" style="margin-top:8px;display:grid;gap:8px"><div class="row">
         ${isEst ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${list.map(p => `<option>${esc(p.key)}</option>`).join('')}</select></label>`}
         <label class="field" for="rm-qty">Removed items to charge for<input type="number" id="rm-qty" min="0" step="1" required value="${row ? esc(only.removed) : ''}" style="width:130px"></label>
         <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" value="${row ? esc(row.note) : ''}" placeholder="Optional"></label>
         <button class="btn" type="submit">${now ? 'Update' : 'Save'}</button></div>
-        <span class="meta">Enter the total for the whole job. You decide which items count. Saving a new number replaces the old one, and 0 clears it.</span></form></div>${removalChart()}</div>`;
+        <span class="meta">Enter the total for the whole job. You decide which items count. Saving a new number replaces the old one, and 0 clears it.</span></form>`;
   }
 
   // Charge, waive or undo. Automatic lines (vehicle listing) and fees with nothing to charge have no buttons.
@@ -495,9 +493,25 @@
       waiving = null; toast({ charged: 'Fee charged.', waived: 'Fee waived.', open: 'Fee reopened.' }[status]); rerender();
     } catch (err) { toast(err.message, true); }
   }
+  function addFeeHtml() {
+    const isEst = S.data.Sales[0].type !== 'consignment', keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
+    const ff = FEE_FORM[feeKind];
+    const field = (n) => ({
+      qty: `<label class="field" for="fee-qty">${ff.qty}<input type="number" id="fee-qty" min="1" step="1" required style="width:110px"></label>`,
+      rate: `<label class="field" for="fee-rate">Fee per day ($)<input type="number" id="fee-rate" min="0" step="0.01" required value="${M.FEES.sort.unit}" style="width:120px"></label>`,
+      note: `<label class="field" for="fee-note" style="flex:1;min-width:200px">Note<input type="text" id="fee-note" placeholder="Optional"></label>`,
+      amount: `<label class="field" for="fee-amt">Amount<input type="number" id="fee-amt" min="0" step="0.01" required style="width:120px"></label>`,
+      label: `<label class="field" for="fee-label">Fee name<input type="text" id="fee-label" required></label>`,
+    }[n]);
+    return `<form id="fee-form" style="display:grid;gap:8px">
+        <div class="row"><label class="field" for="fee-kind">Add<select id="fee-kind">${Object.entries(FEE_FORM).map(([k, v]) => `<option value="${k}" ${k === feeKind ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+        ${isEst ? '' : `<label class="field" for="fee-payee">Payee<select id="fee-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
+        ${ff.fields.map(field).join('')}<label class="tick"><input type="checkbox" id="fee-agreed"> Agreed in the contract</label><button class="btn" type="submit">Add</button></div>
+        <span class="meta">${esc(ff.help)}</span></form>`;
+  }
+  // Everything about fees in one place: decide on each one, count the removed items next to the one chart, add any other.
   function feesHtml() {
     const fees = S.data.Fees.filter(f => !['removal', 'perLot'].includes(f.kind));
-    const keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
     const isEst = S.data.Sales[0].type !== 'consignment';
     const lines = feeLines();
     const desc = f => {
@@ -507,14 +521,6 @@
       if (k === 'access') return `${f.qty} missed appointment${Number(f.qty) === 1 ? '' : 's'}`;
       return `${f.label || M.FEES[k].name}: ${money(f.amount)}`;
     };
-    const ff = FEE_FORM[feeKind];
-    const field = (n) => ({
-      qty: `<label class="field" for="fee-qty">${ff.qty}<input type="number" id="fee-qty" min="1" step="1" required style="width:110px"></label>`,
-      rate: `<label class="field" for="fee-rate">Fee per day ($)<input type="number" id="fee-rate" min="0" step="0.01" required value="${M.FEES.sort.unit}" style="width:120px"></label>`,
-      note: `<label class="field" for="fee-note" style="flex:1;min-width:200px">Note<input type="text" id="fee-note" placeholder="Optional"></label>`,
-      amount: `<label class="field" for="fee-amt">Amount<input type="number" id="fee-amt" min="0" step="0.01" required style="width:120px"></label>`,
-      label: `<label class="field" for="fee-label">Fee name<input type="text" id="fee-label" required></label>`,
-    }[n]);
     return `<div class="two"><div>
       <h3>Charge or waive</h3><p class="meta" style="margin:0 0 4px">Every fee needs a decision before the payout can be marked paid. Waived fees stay off the client’s statement.</p>
       ${lines.length ? `<div class="tbl"><table><tbody>${lines.map(f => `<tr><td><b>${esc(f.label)}</b>${!isEst ? ` <span class="meta">· ${esc(f.payee.name)}</span>` : ''}<div class="meta">${esc(f.detail)}</div>${f.status === 'waived' ? `<div class="meta">Waived by ${esc(f.row.decidedBy)}: ${esc(f.waiveReason)}</div>` : ''}</td>
@@ -524,11 +530,8 @@
       ${fees.length ? `<div class="tbl"><table><tbody>${fees.map(f => `<tr><td>${esc(desc(f))}${!isEst ? ` <span class="meta">· ${esc(f.payeeKey)}</span>` : ''}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}<div class="meta">${esc(f.addedBy)}, ${fmtShort(f.addedAt)}</div></td>
         <td><button class="btn small link" data-fee-del="${esc(f.id)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing logged.</p>'}
       </div></div>
-      <div class="with-chart" style="margin-top:14px;border-top:1px solid var(--rule);padding-top:12px"><form id="fee-form" style="display:grid;gap:8px">
-        <div class="row"><label class="field" for="fee-kind">Add<select id="fee-kind">${Object.entries(FEE_FORM).map(([k, v]) => `<option value="${k}" ${k === feeKind ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
-        ${isEst ? '' : `<label class="field" for="fee-payee">Payee<select id="fee-payee">${keys.map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`}
-        ${ff.fields.map(field).join('')}<label class="tick"><input type="checkbox" id="fee-agreed"> Agreed in the contract</label><button class="btn" type="submit">Add</button></div>
-        <span class="meta">${esc(ff.help)} The removal fee has its own box, “Removed items,” and is priced from the chart.</span></form>${removalChart()}</div>`;
+      <div class="with-chart" data-part="removed" style="margin-top:14px;border-top:1px solid var(--rule);padding-top:12px"><div><h3>Removed items</h3>${removedHtml()}</div>${removalChart()}</div>
+      <div style="margin-top:14px;border-top:1px solid var(--rule);padding-top:12px"><h3>Add another fee</h3><div id="fee-add">${addFeeHtml()}</div></div>`;
   }
 
   function saleRefundsHtml() {
@@ -640,6 +643,8 @@
     const lessAdj = M.r2(b.share - p.share);
     const lots = b.lots.filter(l => l.counted).sort((x, y) => (parseInt(x.lot.lotNo, 10) || 0) - (parseInt(y.lot.lotNo, 10) || 0));
     const gen = lots.filter(l => l.cls === 'general'), gs = lots.filter(l => l.cls === 'gs'), veh = lots.filter(l => l.cls === 'vehicle'), cust = lots.filter(l => l.cls === 'custom');
+    const soldFor = M.r2(lots.reduce((t, l) => t + l.price, 0)); // every lot in the list, vehicles and special rates too
+    const owes = p.payout < 0; // the fees came to more than their share
     const staff = p.rate === 'staff';
     const calc = [];
     calc.push(`<tr><td>General lots, ${gen.length} sold</td><td>${money(b.general)}</td></tr>`);
@@ -655,18 +660,19 @@
     p.fees.filter(f => f.amount > 0).forEach(f => calc.push(`<tr class="less"><td>Less ${esc(f.label)}<div style="font-size:12px;color:#5d6b67">${esc(f.detail)}</div></td><td>−${money(f.amount)}</td></tr>`));
     if (lessAdj > 0) calc.push(`<tr class="less"><td>Less adjustments</td><td>−${money(lessAdj)}</td></tr>`);
     if (p.depositTotal > 0) calc.push(`<tr><td>Plus the deposit you paid</td><td>${money(p.depositTotal)}</td></tr>`);
-    calc.push(`<tr class="total"><td>Balance due</td><td>${money(p.payout)}</td></tr>`);
+    calc.push(`<tr class="total"><td>${owes ? 'Balance you owe' : 'Balance due to you'}</td><td>${money(Math.abs(p.payout))}</td></tr>`);
     const adjRows = p.lots.filter(l => l.adj).map(l => {
       const a = l.adj, r = M.REASONS[a.reason] || {}, cp = M.clientPaid(a);
       return `<tr><td>${esc(a.lotNo)}</td><td>${esc(a.itemName)}<div style="font-size:12px;color:#5d6b67">${a.status === 'classified' ? esc(r.name || '') + (a.text ? ': ' + esc(a.text) : '') : '<b>Not decided yet</b>'}</div></td>
         <td>${a.kind === 'partial' ? `${money(a.origPrice)} → ${money(a.newPrice)}` : 'Full refund'}</td><td>${a.status !== 'classified' ? '—' : a.kind === 'partial' ? (cp ? 'Paid on original' : 'Paid on reduced') : (cp ? 'Client paid' : 'Not paid')}</td></tr>`;
     }).join('');
     const pending = S.result.flags.length;
+    document.title = `Settlement Statement, ${sale.name}${isEst ? '' : ', ' + p.name}${internal ? ' (internal)' : ''}`; // the browser names the saved PDF after this
     app.innerHTML = nav() + `<div class="wrap">
       <div class="stmt-bar noprint"><a href="#sale/${esc(S.id)}" data-jump="closeout" class="meta">← Back to the sale</a>
         <div class="row"><a class="btn ${internal ? '' : 'primary'}" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}">Client copy</a>
         <a class="btn ${internal ? 'primary' : ''}" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}/internal">Internal view</a>
-        <button class="btn primary" data-act="print">Print</button></div></div>
+        <button class="btn primary" data-act="print">Print or save as PDF</button></div></div>
       ${pending ? `<div class="badbox noprint">${pending} decision${pending === 1 ? '' : 's'} still open on this sale, so this statement is a draft.</div>` : ''}
       <div class="sheet">
         <header class="band"><img src="logo.webp" alt="Bird’s Nest Auctions">
@@ -678,8 +684,8 @@
             <div><div class="label">Auction closed</div><div>${fmtDate(sale.closeDate)}</div></div>
           </section>
           <section class="top">
-            <div class="bal"><div class="label">Balance due to you</div><div class="big">${money(p.payout)}</div>
-              <p style="margin:8px 0 0;font-size:13px;color:#5d6b67">${lots.length} lots sold · ${money(b.general + b.gs)} in total sales</p></div>
+            <div class="bal"><div class="label">${owes ? 'Balance you owe' : 'Balance due to you'}</div><div class="big">${money(Math.abs(p.payout))}</div>
+              <p style="margin:8px 0 0;font-size:13px;color:#5d6b67">${lots.length} lots sold · ${money(soldFor)} in total sales</p></div>
             <div><h2>How your payout was calculated</h2><table class="calc">${calc.join('')}</table>
               <p class="note2">${staff ? `Staff consignments are paid at ${staffPct(sale)}%.` : isEst ? 'Sales above $10,000 pay 65% to you. Gold and sterling (65%) and vehicles (90%) are paid at their own rates and count toward the $10,000.' : 'Gold and sterling pay 65% from the first dollar.'}</p></div>
           </section>
@@ -689,7 +695,7 @@
             ${p.fees.some(f => f.status === 'waived') ? `<p style="margin:10px 0 0">Fees waived: ${p.fees.filter(f => f.status === 'waived').map(f => `${esc(f.label)} ${money(f.waivedAmount)}, ${esc(f.waiveReason)} (${esc(f.row.decidedBy)})`).join('; ')}</p>` : ''}</section>` : ''}
           <section><h2>Lots sold</h2><div class="tbl"><table class="ledger"><thead><tr><th>Lot</th><th>Description</th><th class="r">Sold for</th></tr></thead>
             <tbody>${lots.map(l => `<tr><td>${esc(l.lot.lotNo)}</td><td>${esc(l.lot.name)}${l.cls !== 'general' ? ` <span style="font-size:11px;color:#3d6061;font-weight:600">· ${esc(M.CLASS_NAME[l.cls])}</span>` : ''}</td><td class="r">${money(l.price)}</td></tr>`).join('')}</tbody>
-            <tfoot><tr><td></td><td>Total, ${lots.length} lots</td><td class="r">${money(b.general + b.gs)}</td></tr></tfoot></table></div>
+            <tfoot><tr><td></td><td>Total, ${lots.length} lots</td><td class="r">${money(soldFor)}</td></tr></tfoot></table></div>
             <p class="note2">Lots not listed did not sell or were withdrawn.</p></section>
           <footer><span>Questions about this statement? Contact us at ${CONTACT}.<br>${WEBSITE}</span><span>Thank you for trusting us with your sale.</span></footer>
         </div></div></div>`;
@@ -1035,8 +1041,7 @@
       ${job ? stage('planning', planTitle(), visitHtml() + profileHtml() + planHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning') || C.anyAnswer(S.data.Answers, 'prep')) + stage('house', 'Photo day', `${walkHtml('walkphoto')}${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) + stage('pickup', 'Pickup day', lookupHtml(s) + walkHtml('walkpickup'), C.isDay(C.pickupDay(s)) && C.pickupDay(s) <= today()) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
       ${stage('card-fees', feesTitle(s, est || lost), `${cardFeesHtml(s, est)}
-        ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div data-fees-box>${feesHtml()}</div></div>`}
-        ${est || lost ? '' : `<div class="part" data-part="removed"><h3>Removed items</h3>${removedHtml()}</div>`}
+        ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div>${feesHtml()}</div></div>`}
         ${lost ? '' : `<div class="part" data-part="deposit"><h3>Deposit</h3><div id="deposits">${depositHtml(s)}</div></div>`}${est && s.type !== 'consignment' ? '<div class="part row" style="align-items:center"><button class="btn primary" data-act="card-signed">Contract signed</button><span class="meta">Moves this to Projects, with everything carried over.</span></div>' : ''}`, est || lost || ['payout', 'paid'].includes(C.phaseOf(s)))}
     </div>`;
     const old = S.follow && S.follow.at && Date.now() - new Date(S.follow.at) > 300000;
@@ -1953,6 +1958,7 @@
   let profitPage = null; // profit.js. The server decides who may load it
   function rerender() { route(true); }
   function route(keep) {
+    document.title = 'Projects · Bird’s Nest Auctions';
     if (!session) return renderLogin();
     const h = decodeURIComponent(location.hash.slice(1));
     const parts = h.split('/');
@@ -2085,7 +2091,7 @@
 
   app.addEventListener('change', async e => {
     const t = e.target;
-    if (t.id === 'fee-kind') { feeKind = t.value; const fb = t.closest('[data-fees-box]'); if (fb) fb.innerHTML = feesHtml(); else t.closest('section').innerHTML = '<h2>Fees</h2>' + feesHtml(); return; }
+    if (t.id === 'fee-kind') { feeKind = t.value; document.getElementById('fee-add').innerHTML = addFeeHtml(); return; }
     if (t.dataset.lotrate) {
       let v = t.value;
       if (v === 'custom') {

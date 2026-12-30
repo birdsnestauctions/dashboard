@@ -109,7 +109,7 @@ a.stat{color:var(--ink);text-decoration:none}a.stat:hover{border-color:var(--tea
 .bar-row{margin-top:10px;display:grid;gap:5px}.track-bar{display:flex;gap:4px}.track-bar i{flex:1;height:11px;border-radius:9px;background:var(--panel)}.track-bar .on,.track-bar .now{background:var(--teal)}.stuck .now{background:var(--bad)}.stuck .why{color:var(--bad);font-weight:600}
 .top-two{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}@media (max-width:900px){.top-two{grid-template-columns:minmax(0,1fr)}}
 #note-list{max-height:420px;overflow-y:auto}#note-list>.btn{position:sticky;bottom:0;margin:4px 0 2px 2px}
-[data-part=fees] .with-chart .chart{display:none}
+
 .part{border-top:1px solid var(--rule);margin-top:18px;padding-top:14px}.part>h3{margin-bottom:8px;font-size:16px}
 .inner{border-top:1px solid var(--rule);margin-top:12px}.inner+.inner{margin-top:0}.inner>summary{cursor:pointer;padding:11px 0;font-weight:600;color:var(--teal-ink)}.inner>div{padding-bottom:14px}.inner:last-child>summary{padding-bottom:0}.inner[open]:last-child>summary{padding-bottom:11px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -173,7 +173,7 @@ a.stat{color:var(--ink);text-decoration:none}a.stat:hover{border-color:var(--tea
 .sheet .meta4{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px 24px}
 .sheet .label{color:#5d6b67}
 .sheet .top{display:grid;grid-template-columns:1fr 1fr;gap:22px}
-.sheet .bal{background:#f2f9f7;border:1px solid #d5e4df;border-radius:4px;padding:20px 22px}
+.sheet .bal{align-self:start;background:#f2f9f7;border:1px solid #d5e4df;border-radius:4px;padding:20px 22px}
 .sheet .big{font-variant-numeric:lining-nums;font-variation-settings:'SOFT' 100;font-family:var(--display);font-weight:600;font-size:46px;color:#16403d;line-height:1.05}
 .sheet h2{color:#16403d}
 .sheet .calc td{padding:6px 0;border-bottom:1px solid #d5e4df}
@@ -181,7 +181,7 @@ a.stat{color:var(--ink);text-decoration:none}a.stat:hover{border-color:var(--tea
 .sheet .calc .less td:first-child{padding-left:14px}.sheet .calc .less td:last-child{color:#a24a37}
 .sheet .calc .sub td{font-weight:600}
 .sheet .calc .total td{border-bottom:none;border-top:2px solid #567a7b;font-weight:600;font-size:16.5px;padding-top:9px}
-.sheet .ledger{font-size:13px}
+.sheet .ledger{font-size:13px}.sheet .ledger th:first-child{width:64px}
 .sheet .ledger th{color:#5d6b67;border-bottom-color:#567a7b}
 .sheet .ledger td{padding:5px 8px;border-bottom:1px solid #d5e4df}
 .sheet .ledger tbody tr:nth-child(even) td{background:#f2f9f7}
@@ -191,11 +191,15 @@ a.stat{color:var(--ink);text-decoration:none}a.stat:hover{border-color:var(--tea
 .sheet .int{background:#fdf1e6;border:1px dashed #f0c99d;border-radius:4px;padding:12px 16px;font-size:13px;color:#5b3a12}
 @media (max-width:640px){.sheet .top{grid-template-columns:1fr}.sheet .band,.sheet .inner{padding-left:18px;padding-right:18px}}
 @media print{
-  @page{margin:12mm}
-  body{background:#fff}
+  /* No page margin, so the browser has nowhere to print the web address and date. The sheet brings its own, on every page. */
+  @page{margin:0;size:letter}
+  body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   nav.top,.stmt-bar,.toast,.noprint{display:none!important}
   .wrap{padding:0;max-width:none}
-  .sheet{box-shadow:none;border-radius:0;max-width:none}
+  .sheet{box-shadow:none;border-radius:0;max-width:none;overflow:visible;padding:12mm;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+  .sheet .band{padding:0 0 14px}.sheet .inner{padding:20px 0 0;display:block}.sheet .inner>*{margin-bottom:22px}.sheet .top{grid-template-columns:1fr 1.25fr}
+  .sheet .top,.sheet .meta4,.sheet footer,.sheet .int{break-inside:avoid}.sheet .tbl{overflow:visible}.sheet h2{break-after:avoid}
+  .sheet .ledger tfoot{display:table-row-group}
   .sheet .ledger tr{break-inside:avoid}
 }
 </style>
