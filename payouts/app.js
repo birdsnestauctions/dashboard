@@ -38,12 +38,14 @@
       body: body ? JSON.stringify(body) : undefined,
     }).catch(() => { throw new Error('Can’t reach the portal server. It may be waking up; try again in a minute.'); });
     const json = await r.json().catch(() => ({}));
+    if (r.status === 401 && json.bidpath && session) { bidpathBar(); throw new Error('BidPath needs you to sign in again.'); }
+    if (r.status === 401 && path === '/login') throw new Error(json.error || 'BidPath did not accept that username and password.');
     if (r.status === 401) { signOut(json.error || 'Please sign in again.'); throw Object.assign(new Error(json.error || 'Signed out'), { status: 401 }); }
     if (!r.ok) throw Object.assign(new Error(json.error || `Request failed (${r.status})`), { status: r.status });
     return json;
   }
   const save = (tab, rows) => api('/save', { tab, rows });
-  function signOut(msg) { session = null; me = null; P = null; if (profitPage) profitPage.clear(); store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
+  function signOut(msg) { document.querySelectorAll('.bp-bar,.bp-again').forEach(x => x.remove()); session = null; me = null; P = null; if (profitPage) profitPage.clear(); store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
   function loading(text) { app.innerHTML = nav() + `<div class="wrap"><p class="sub">${esc(text || 'Loading…')}</p></div>`; }
   function fail(e) { if (e.status === 401 && !session) return; // the sign-in form is already showing
     app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div><p><button class="btn" data-act="reload">Try again</button></p></div>`; }
@@ -66,19 +68,45 @@
     app.innerHTML = `<div class="wrap"><div class="login panel"><img src="logo.webp" alt="Bird’s Nest Auctions">
       <h1>Bird’s Nest Project Tracker</h1><p class="sub">Sign in with your BidPath login.</p>
       ${msg ? `<div class="warnbox">${esc(msg)}</div>` : ''}
-      <form id="login-form"><label class="field" for="lg-user">BidPath username<input type="text" id="lg-user" autocomplete="username" required></label>
+      ${loginForm}</div></div>`;
+    wireLogin(app, () => route());
+  }
+  const loginForm = `<form class="login-form" id="login-form"><label class="field" for="lg-user">BidPath username<input type="text" id="lg-user" autocomplete="username" required></label>
       <label class="field" for="lg-pass">Password<input type="password" id="lg-pass" autocomplete="current-password" required></label>
-      <button class="btn primary" type="submit" id="lg-btn">Sign in</button></form></div></div>`;
-    document.getElementById('login-form').addEventListener('submit', async e => {
+      <button class="btn primary" type="submit" id="lg-btn">Sign in</button></form>`;
+  function wireLogin(box, then) {
+    const find = id => box.querySelector('#' + id);
+    box.querySelector('.login-form').addEventListener('submit', async e => {
       e.preventDefault();
-      const btn = document.getElementById('lg-btn'); btn.disabled = true; btn.textContent = 'Signing in…';
+      const btn = find('lg-btn'); btn.disabled = true; btn.textContent = 'Signing in…';
       try {
-        const r = await api('/login', { username: document.getElementById('lg-user').value.trim(), password: document.getElementById('lg-pass').value });
+        const r = await api('/login', { username: find('lg-user').value.trim(), password: find('lg-pass').value });
         session = r.session; me = r.user;
         store.set('bna_payout_session', session); store.set('bna_payout_user', JSON.stringify(me));
-        route();
+        then();
       } catch (err) { btn.disabled = false; btn.textContent = 'Sign in'; toast(err.message, true); }
     });
+  }
+  // Only BidPath's part ran out. The page stays as it is, so nothing typed on it is lost.
+  function bidpathBar() {
+    if (document.querySelector('.bp-bar')) return;
+    const bar = document.createElement('div'); bar.className = 'bp-bar noprint'; bar.setAttribute('role', 'status');
+    bar.innerHTML = '<span>BidPath needs you to sign in again. Notes, checklists and fees still work.</span> <button type="button" class="btn small">Sign in to BidPath</button>';
+    bar.querySelector('button').addEventListener('click', () => {
+      const d = document.createElement('dialog'); d.className = 'bp-again'; d.setAttribute('aria-label', 'Sign in to BidPath');
+      d.innerHTML = `<h2>Sign in to BidPath</h2><p class="sub">Your page stays the way you left it.</p>${loginForm}<button type="button" class="btn small link" data-close>Not now</button>`;
+      const was = me && me.name;
+      d.addEventListener('close', () => d.remove());
+      d.querySelector('[data-close]').addEventListener('click', () => d.close());
+      document.body.appendChild(d); d.showModal();
+      wireLogin(d, () => {
+        d.close(); bar.remove();
+        if (me.name !== was) return route(); // someone else took over, so show their page
+        toast('You’re signed in.');
+        if (document.getElementById('auc-list')) showAuctions();
+      });
+    });
+    document.body.prepend(bar);
   }
 
   // ---------- shared: sale state ----------
