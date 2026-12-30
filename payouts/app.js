@@ -469,10 +469,12 @@
   // ----- fees -----
   const FEE_FORM = {
     sort: { label: 'Sorting fee', fields: ['qty', 'rate'], qty: 'Sort days', help: `$${M.FEES.sort.unit} per day worked, unless you agreed on something else.` },
+    pickup: { label: 'Pickup fee', as: 'other', fields: ['amount', 'note'], help: 'A dollar amount for picking up items, taken out of the payout.' },
     cancel: { label: 'Cancellation fee', fields: ['amount', 'note'], help: 'Per the contract’s cancellation terms.' },
     other: { label: 'Other fee', fields: ['label', 'amount', 'note'], help: 'For anything else, in the contract or agreed along the way. Name the fee so the client knows what it’s for.' },
   };
   let feeKind = 'sort';
+  const MANY_REMOVED = 100;
   let waiving = null; // the fee whose waive form is open
   const feeKey = f => f.kind === 'removal' ? 'removal:' + f.payee.key : f.ids[0];
   const feeLines = () => S.result.payees.flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
@@ -495,10 +497,11 @@
     return `${now || '<p class="empty">No removed items entered.</p>'}
       <form id="removal-form" style="margin-top:8px;display:grid;gap:8px"><div class="row">
         ${isEst ? '' : `<label class="field" for="rm-payee">Consignor<select id="rm-payee">${list.map(p => `<option>${esc(p.key)}</option>`).join('')}</select></label>`}
-        <label class="field" for="rm-qty">Removed items to charge for<input type="number" id="rm-qty" min="0" step="1" required value="${row ? esc(only.removed) : ''}" style="width:130px"></label>
+        <label class="field" for="rm-qty">How many items were removed?<input type="number" id="rm-qty" min="0" step="1" required inputmode="numeric" placeholder="Number of items" value="${row ? esc(only.removed) : ''}" style="width:170px"></label>
         <label class="field" for="rm-note" style="flex:1;min-width:200px">Note<input type="text" id="rm-note" value="${row ? esc(row.note) : ''}" placeholder="Optional"></label>
         <button class="btn" type="submit">${now ? 'Update' : 'Save'}</button></div>
-        <span class="meta">Enter the total for the whole job. You decide which items count. Saving a new number replaces the old one, and 0 clears it.</span></form>`;
+        <span class="meta">This is a count of items, not dollars. The chart sets the fee. To take off a dollar amount, use <button type="button" class="btn small link" data-act="add-fee" style="padding:0">Add another fee</button> below.<br>Enter the total for the whole job. You decide which items count. Saving a new number replaces the old one, and 0 clears it.</span>
+        <div id="rm-sure"></div></form>`;
   }
 
   // Charge, waive or undo. Automatic lines (vehicle listing) and fees with nothing to charge have no buttons.
@@ -510,7 +513,7 @@
     if (f.status === 'open' || (lotFee && !paid)) return waiving === feeKey(f)
       ? `<form class="row" data-waive-form="${k}"><label class="field" for="waive-why">Why waive it?<input type="text" id="waive-why" required></label><button class="btn small primary" type="submit">Waive</button><button class="btn small link" type="button" data-act="waive-cancel">Cancel</button></form>`
       : `<div class="row"><button class="btn small primary" data-fee-set="charged" data-fee-key="${k}">Charge</button><button class="btn small" data-fee-waive="${k}">Waive</button></div>`;
-    return `<div class="row" style="align-items:center"><span class="chip ${f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'charged' ? 'Charged' : 'Waived'}</span>${(f.payee.row || {}).paidAt ? '' : `<button class="btn small link" data-fee-set="open" data-fee-key="${k}">Undo</button>`}</div>`;
+    return `<div class="row" style="align-items:center"><span class="chip ${f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'charged' ? 'Charged' : 'Waived'}</span>${(f.payee.row || {}).paidAt ? '' : `<button class="btn small link" data-fee-set="open" data-fee-key="${k}">Undo</button>${f.kind === 'removal' && f.status === 'waived' ? `<button class="btn small link" data-removal-del="${esc(f.payee.key)}">Remove</button>` : ''}`}</div>`;
   }
   async function decideFee(key, status, waiveReason) {
     const line = feeLines().find(f => !f.auto && feeKey(f) === key); if (!line) return;
@@ -2045,6 +2048,11 @@
     if (act === 'go-fees') return document.getElementById('fees').scrollIntoView({ behavior: 'smooth' });
     if (act === 'go-check') return document.getElementById('fee-check').scrollIntoView({ behavior: 'smooth' });
     if (act === 'waive-cancel') { waiving = null; return rerender(); }
+    if (act === 'rm-sure') { const f = document.getElementById('removal-form'); f.dataset.sure = String(Number(document.getElementById('rm-qty').value)); return f.requestSubmit(); }
+    if (act === 'add-fee') {
+      if (t.closest('#rm-sure')) { document.getElementById('removal-form').reset(); document.getElementById('rm-sure').innerHTML = ''; feeKind = 'pickup'; document.getElementById('fee-add').innerHTML = addFeeHtml(); }
+      const pick = document.getElementById('fee-kind'); pick.scrollIntoView({ block: 'center' }); return pick.focus();
+    }
     if (act === 'check-same') {
       const s = S.data.Sales[0]; if (!s.clientName && !s.address) return toast('No client name or project address is entered yet.', true);
       document.getElementById('ck-to').value = s.clientName || ''; document.getElementById('ck-addr').value = s.address || '';
@@ -2141,6 +2149,12 @@
       }
       return;
     }
+    const rd = t.closest('[data-removal-del]');
+    if (rd) {
+      const p = S.result.payees.find(x => x.key === rd.dataset.removalDel); rd.disabled = true;
+      try { for (const old of p ? [...p.removals] : []) { await api('/remove', { tab: 'Fees', row: { id: old.id } }); S.data.Fees = S.data.Fees.filter(f => f.id !== old.id); } toast('Removal fee cleared.'); } catch (err) { toast(err.message, true); }
+      return rerender();
+    }
     const fd = t.closest('[data-fee-del]');
     if (fd) { try { await api('/remove', { tab: 'Fees', row: { id: fd.dataset.feeDel } }); S.data.Fees = S.data.Fees.filter(f => f.id !== fd.dataset.feeDel); toast('Fee removed.'); rerender(); } catch (err) { toast(err.message, true); } return; }
     const rf = t.closest('[data-rfilter]'); if (rf) { refundFilter = rf.dataset.rfilter; drawRefunds(); return; }
@@ -2218,6 +2232,12 @@
     if (form.id === 'removal-form') {
       const qty = Number(val('rm-qty'));
       if (val('rm-qty') === '' || !(Number.isInteger(qty) && qty >= 0)) return toast('Enter how many items, or 0 for none.', true);
+      // Someone typed a dollar amount here once, so a very high count gets a second look.
+      if (qty > MANY_REMOVED && form.dataset.sure !== String(qty)) {
+        document.getElementById('rm-sure').innerHTML = `<div class="warnbox" role="alert"><p style="margin:0 0 8px"><b>Were ${qty} items removed?</b> This box is a count of items, not dollars. Saving this charges the ${money(M.removalFee(qty))} removal fee.</p>
+          <div class="row"><button class="btn small" type="button" data-act="rm-sure">Yes, ${qty} items</button><button class="btn small" type="button" data-act="add-fee">No, I meant a dollar amount</button></div></div>`;
+        return document.querySelector('#rm-sure button').focus();
+      }
       const payeeKey = isEst ? 'CLIENT' : val('rm-payee'), p = S.result.payees.find(x => x.key === payeeKey);
       if (p && (p.row || {}).paidAt) return toast('This one is already marked paid, so the count can’t change.', true);
       const rows = p ? p.removals : [], keep = rows[0], same = p && p.removed === qty;
@@ -2231,11 +2251,11 @@
       } catch (err) { toast(err.message, true); rerender(); }
       return;
     }
-    const fee = { ...base, payeeKey: isEst ? 'CLIENT' : val('fee-payee'), kind: feeKind, ...(document.getElementById('fee-agreed').checked ? { agreed: 'yes' } : {}),
+    const fee = { ...base, payeeKey: isEst ? 'CLIENT' : val('fee-payee'), kind: FEE_FORM[feeKind].as || feeKind, ...(document.getElementById('fee-agreed').checked ? { agreed: 'yes' } : {}),
       label: feeKind === 'other' ? val('fee-label') : FEE_FORM[feeKind].label, qty: val('fee-qty'), amount: feeKind === 'sort' ? val('fee-rate') : val('fee-amt'), note: val('fee-note') };
     if (feeKind === 'sort' && !(Number(fee.qty) > 0)) return toast('Enter how many.', true);
     if (feeKind === 'sort' && !(Number(fee.amount) > 0)) return toast('Enter the fee per day.', true);
-    if (['cancel', 'other'].includes(feeKind) && !(Number(fee.amount) > 0)) return toast('Enter the amount.', true);
+    if (feeKind !== 'sort' && !(Number(fee.amount) > 0)) return toast('Enter the amount.', true);
     if (feeKind === 'other' && !fee.label) return toast('Give the fee a name.', true);
     return add(fee);
   });
