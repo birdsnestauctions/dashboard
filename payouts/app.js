@@ -695,7 +695,7 @@
           <section><h2>Lots sold</h2><div class="tbl"><table class="ledger"><thead><tr><th>Lot</th><th>Title</th><th class="r">Sold for</th></tr></thead>
             <tbody>${lots.map(l => `<tr><td>${esc(l.lot.lotNo)}</td><td>${esc(l.lot.name)}${l.cls !== 'general' ? ` <span style="font-size:11px;color:#3d6061;font-weight:600">· ${esc(M.CLASS_NAME[l.cls])}</span>` : ''}</td><td class="r">${money(l.price)}</td></tr>`).join('')}</tbody>
             <tfoot><tr><td></td><td>Total, ${lots.length} lots</td><td class="r">${money(soldFor)}</td></tr></tfoot></table></div></section>
-          <footer><p class="bye">We are delighted you chose us to help - thank you for your trust.<br>Wishing you all the best in the days ahead.</p>
+          <footer><p class="bye">We are delighted you chose us to help - thank you for your trust.<br>Please don’t hesitate to reach out if you need us for anything!</p>
             <div class="contact"><div class="ask-us">Questions about your statement?</div><div>Call or text <b>${PHONE}</b></div><div>Email <b>${CONTACT}</b></div></div></footer>
         </div></div></div>`;
   }
