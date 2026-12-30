@@ -311,6 +311,7 @@
       <div class="row" id="link-row"><button class="btn" data-act="load-link">Find the BidPath auction</button></div></section>`;
   }
 
+  const staffPct = sale => Math.round(M.staffRate(sale) * 100);
   function saleSettings(sale) {
     const est = sale.type !== 'consignment';
     return `<section class="panel"><div class="row">
@@ -319,7 +320,7 @@
       <label class="field" for="st-email">Client email<input type="email" id="st-email" data-sale="clientEmail" value="${esc(sale.clientEmail)}"></label>` : ''}
       <label class="field" for="st-sname">Sale name<input type="text" id="st-sname" data-sale="name" value="${esc(sale.name)}"></label>
       ${hasCleanout(sale) ? '' : '<button class="btn" data-act="add-cleanout">Add a cleanout</button>'}
-      <span class="meta">${est ? 'Client gets 50% up to $10,000 of sales and 65% above. Gold & Silver 65%, vehicles 90%; both count toward the $10,000.' : '50% to each consignor, Gold & Silver 65%, vehicles 90%, staff 100%.'}</span></div></section>`;
+      <span class="meta">${est ? 'Client gets 50% up to $10,000 of sales and 65% above. Gold & Silver 65%, vehicles 90%; both count toward the $10,000.' : `50% to each consignor, Gold & Silver 65%, vehicles 90%, staff ${staffPct(sale)}%.${M.newTerms(sale) ? ` $${M.FEES.perLot.unit} for every lot, sold or not, unless it’s waived for that consignor. Staff pay it only if we list their items for them.` : ''}`}</span></div></section>`;
   }
 
   // ----- cleanout -----
@@ -430,7 +431,7 @@
       return `<tr><td><b>${esc(p.name)}</b>${p.email && p.email !== p.name ? `<div class="meta">${esc(p.email)}</div>` : ''}${p.key !== p.name && p.key !== 'CLIENT' ? `<div class="meta">${esc(p.key)}</div>` : ''}</td>
         <td class="r">${p.soldCount}</td><td class="r">${money(p.general)}</td><td class="r">${p.special ? money(p.special) : '—'}</td>
         <td>${p.key === 'CLIENT' ? '<span class="meta">Estate rates</span>' : `<select id="rate-${esc(p.key)}" data-rate="${esc(p.key)}" aria-label="Pay ${esc(p.name)} as">
-          <option value="client" ${p.rate === 'client' ? 'selected' : ''}>Consignor 50/50</option><option value="staff" ${p.rate === 'staff' ? 'selected' : ''}>Staff 100%</option><option value="house" ${p.rate === 'house' ? 'selected' : ''}>BNA house</option></select>`}</td>
+          <option value="client" ${p.rate === 'client' ? 'selected' : ''}>Consignor 50/50</option><option value="staff" ${p.rate === 'staff' ? 'selected' : ''}>Staff ${staffPct(S.data.Sales[0])}%</option><option value="house" ${p.rate === 'house' ? 'selected' : ''}>BNA house</option></select>${p.rate === 'staff' && p.lots.length && M.newTerms(S.data.Sales[0]) ? `<label class="tick" style="margin-top:4px"><input type="checkbox" data-lotfee="${esc(p.key)}" ${p.fees.some(f => f.kind === 'perLot') ? 'checked' : ''} ${row.paidAt ? 'disabled' : ''}> We list it for them ($${M.FEES.perLot.unit} a lot)</label>` : ''}`}</td>
         <td class="r">${p.feeTotal ? '−' + money(p.feeTotal) : '—'}${p.depositTotal ? `<div class="meta">+${money(p.depositTotal)} deposit</div>` : ''}</td><td class="r"><b>${money(p.payout)}</b></td><td>${p.rate === 'house' ? '' : status}</td>
         <td>${p.rate === 'house' || p.key === 'UNASSIGNED' ? '' : `<button class="btn small ${S.selected === p.key ? 'primary' : ''}" data-select="${esc(p.key)}">Close out</button>`}</td></tr>`;
     }).join('');
@@ -476,23 +477,26 @@
   // Charge, waive or undo. Automatic lines (vehicle listing) and fees with nothing to charge have no buttons.
   function feeActions(f) {
     if (f.auto || !(f.amount || f.waivedAmount)) return '';
-    const k = esc(feeKey(f));
-    if (f.status === 'open') return waiving === feeKey(f)
+    const k = esc(feeKey(f)), lotFee = f.kind === 'perLot', paid = (f.payee.row || {}).paidAt;
+    // The per-lot fee is charged unless someone waives it, so there is no "open" step.
+    if (lotFee && !paid && waiving !== feeKey(f)) return `<div class="row" style="align-items:center"><span class="chip ${f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'charged' ? 'Charged' : 'Waived'}</span>${f.status === 'charged' ? `<button class="btn small" data-fee-waive="${k}">Waive</button>` : `<button class="btn small link" data-fee-del="${k}">Undo</button>`}</div>`;
+    if (f.status === 'open' || (lotFee && !paid)) return waiving === feeKey(f)
       ? `<form class="row" data-waive-form="${k}"><label class="field" for="waive-why">Why waive it?<input type="text" id="waive-why" required></label><button class="btn small primary" type="submit">Waive</button><button class="btn small link" type="button" data-act="waive-cancel">Cancel</button></form>`
       : `<div class="row"><button class="btn small primary" data-fee-set="charged" data-fee-key="${k}">Charge</button><button class="btn small" data-fee-waive="${k}">Waive</button></div>`;
     return `<div class="row" style="align-items:center"><span class="chip ${f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'charged' ? 'Charged' : 'Waived'}</span>${(f.payee.row || {}).paidAt ? '' : `<button class="btn small link" data-fee-set="open" data-fee-key="${k}">Undo</button>`}</div>`;
   }
   async function decideFee(key, status, waiveReason) {
     const line = feeLines().find(f => !f.auto && feeKey(f) === key); if (!line) return;
-    const rows = line.ids.map(id => ({ id, auctionId: S.id, status, waiveReason: waiveReason || '', decidedBy: status === 'open' ? '' : me.name, decidedAt: status === 'open' ? '' : nowIso() }));
+    const extra = line.kind === 'perLot' ? { payeeKey: line.payee.key, kind: 'perLot', label: line.label, ...(line.row.id ? {} : { addedBy: me.name, addedAt: nowIso() }) } : {};
+    const rows = line.ids.map(id => ({ id, auctionId: S.id, ...extra, status, waiveReason: waiveReason || '', decidedBy: status === 'open' ? '' : me.name, decidedAt: status === 'open' ? '' : nowIso() }));
     try {
       await save('Fees', rows);
-      rows.forEach(r => Object.assign(S.data.Fees.find(f => f.id === r.id), r));
+      rows.forEach(r => { const old = S.data.Fees.find(f => f.id === r.id); old ? Object.assign(old, r) : S.data.Fees.push(r); });
       waiving = null; toast({ charged: 'Fee charged.', waived: 'Fee waived.', open: 'Fee reopened.' }[status]); rerender();
     } catch (err) { toast(err.message, true); }
   }
   function feesHtml() {
-    const fees = S.data.Fees.filter(f => f.kind !== 'removal');
+    const fees = S.data.Fees.filter(f => !['removal', 'perLot'].includes(f.kind));
     const keys = S.result.payees.filter(p => p.rate !== 'house').map(p => p.key);
     const isEst = S.data.Sales[0].type !== 'consignment';
     const lines = feeLines();
@@ -546,7 +550,7 @@
     const shown = all.filter(x => !q || String(x.lot.lotNo).toLowerCase() === q || (x.lot.name || '').toLowerCase().includes(q) || x.payee.key.toLowerCase() === q)
       .sort((a, b) => (parseInt(a.lot.lotNo, 10) || 0) - (parseInt(b.lot.lotNo, 10) || 0));
     const rows = shown.slice(0, 400).map(x => {
-      const l = x.lot, rate = x.payee.rate === 'staff' ? 1 : x.payee.rate === 'house' ? 0 : x.cls === 'gs' ? 0.65 : x.cls === 'vehicle' ? 0.9 : x.cls === 'custom' ? Number(l.lotRate) / 100 : 0.5;
+      const l = x.lot, rate = x.payee.rate === 'staff' ? M.staffRate(S.data.Sales[0]) : x.payee.rate === 'house' ? 0 : x.cls === 'gs' ? 0.65 : x.cls === 'vehicle' ? 0.9 : x.cls === 'custom' ? Number(l.lotRate) / 100 : 0.5;
       const snap = l.closeStatus !== '' && l.closeStatus != null;
       const changed = snap && (Number(l.closePrice) !== Number(l.price) || l.closeStatus !== l.status);
       return `<tr><td>${esc(l.lotNo)}</td><td>${esc(l.name)}${x.pending ? ' <span class="chip warn">Refund to review</span>' : ''}</td>
@@ -639,13 +643,13 @@
     const staff = p.rate === 'staff';
     const calc = [];
     calc.push(`<tr><td>General lots, ${gen.length} sold</td><td>${money(b.general)}</td></tr>`);
-    if (staff) calc.push(`<tr><td>Your share at 100%</td><td>${money(b.generalShare)}</td></tr>`);
+    if (staff) calc.push(`<tr><td>Your share at ${staffPct(sale)}%</td><td>${money(b.generalShare)}</td></tr>`);
     else if (isEst) {
       calc.push(`<tr><td>Your share at 50%${b.tierHigh > 0 ? ` on ${money(b.tierLow)}` : ''} (sales up to $10,000)</td><td>${money(b.tierLow * 0.5)}</td></tr>`);
       if (b.tierHigh > 0) calc.push(`<tr><td>Your share at 65% on ${money(b.tierHigh)} (sales above $10,000)</td><td>${money(b.tierHigh * 0.65)}</td></tr>`);
     } else calc.push(`<tr><td>Your share at 50%</td><td>${money(b.generalShare)}</td></tr>`);
-    if (gs.length) calc.push(`<tr><td>Gold &amp; sterling lots, ${gs.length} sold, ${money(b.gs)} · paid at ${staff ? '100' : '65'}%</td><td>${money(b.gsShare)}</td></tr>`);
-    if (veh.length) calc.push(`<tr><td>Vehicles &amp; equipment, ${veh.length} sold, ${money(b.vehicle)} · paid at ${staff ? '100' : '90'}%</td><td>${money(b.vehicleShare)}</td></tr>`);
+    if (gs.length) calc.push(`<tr><td>Gold &amp; sterling lots, ${gs.length} sold, ${money(b.gs)} · paid at ${staff ? staffPct(sale) : '65'}%</td><td>${money(b.gsShare)}</td></tr>`);
+    if (veh.length) calc.push(`<tr><td>Vehicles &amp; equipment, ${veh.length} sold, ${money(b.vehicle)} · paid at ${staff ? staffPct(sale) : '90'}%</td><td>${money(b.vehicleShare)}</td></tr>`);
     if (cust.length) calc.push(`<tr><td>Special-rate lots, ${cust.length} sold, ${money(b.custom)}</td><td>${money(b.customShare)}</td></tr>`);
     calc.push(`<tr class="sub"><td>Subtotal before fees</td><td>${money(b.share)}</td></tr>`);
     p.fees.filter(f => f.amount > 0).forEach(f => calc.push(`<tr class="less"><td>Less ${esc(f.label)}<div style="font-size:12px;color:#5d6b67">${esc(f.detail)}</div></td><td>−${money(f.amount)}</td></tr>`));
@@ -677,11 +681,11 @@
             <div class="bal"><div class="label">Balance due to you</div><div class="big">${money(p.payout)}</div>
               <p style="margin:8px 0 0;font-size:13px;color:#5d6b67">${lots.length} lots sold · ${money(b.general + b.gs)} in total sales</p></div>
             <div><h2>How your payout was calculated</h2><table class="calc">${calc.join('')}</table>
-              <p class="note2">${staff ? 'Staff consignments are paid at 100%.' : isEst ? 'Sales above $10,000 pay 65% to you. Gold and sterling (65%) and vehicles (90%) are paid at their own rates and count toward the $10,000.' : 'Gold and sterling pay 65% from the first dollar.'}</p></div>
+              <p class="note2">${staff ? `Staff consignments are paid at ${staffPct(sale)}%.` : isEst ? 'Sales above $10,000 pay 65% to you. Gold and sterling (65%) and vehicles (90%) are paid at their own rates and count toward the $10,000.' : 'Gold and sterling pay 65% from the first dollar.'}</p></div>
           </section>
           ${internal ? `<section class="int"><h2 style="margin:0 0 8px;color:#8a4b12">Refunds &amp; adjustments (internal only)</h2>
             ${adjRows ? `<table class="ledger"><thead><tr><th>Lot</th><th>Item</th><th>Change</th><th>Payout</th></tr></thead><tbody>${adjRows}</tbody></table>` : '<p style="margin:0">No refunds or adjustments on these lots.</p>'}
-            ${S.data.Fees.length ? `<p style="margin:10px 0 0">Fees logged: ${S.data.Fees.filter(f => !f.payeeKey || f.payeeKey === key).map(f => `${esc(M.FEES[f.kind] ? M.FEES[f.kind].name : (f.label || 'Fee'))}${f.qty ? ' ×' + esc(f.qty) : ''}${f.note ? ' (' + esc(f.note) + ')' : ''}, ${esc(f.addedBy)} ${fmtShort(f.addedAt)}`).join('; ')}</p>` : ''}
+            ${S.data.Fees.length ? `<p style="margin:10px 0 0">Fees logged: ${S.data.Fees.filter(f => f.kind !== 'perLot' && (!f.payeeKey || f.payeeKey === key)).map(f => `${esc(M.FEES[f.kind] ? M.FEES[f.kind].name : (f.label || 'Fee'))}${f.qty ? ' ×' + esc(f.qty) : ''}${f.note ? ' (' + esc(f.note) + ')' : ''}, ${esc(f.addedBy)} ${fmtShort(f.addedAt)}`).join('; ')}</p>` : ''}
             ${p.fees.some(f => f.status === 'waived') ? `<p style="margin:10px 0 0">Fees waived: ${p.fees.filter(f => f.status === 'waived').map(f => `${esc(f.label)} ${money(f.waivedAmount)}, ${esc(f.waiveReason)} (${esc(f.row.decidedBy)})`).join('; ')}</p>` : ''}</section>` : ''}
           <section><h2>Lots sold</h2><div class="tbl"><table class="ledger"><thead><tr><th>Lot</th><th>Description</th><th class="r">Sold for</th></tr></thead>
             <tbody>${lots.map(l => `<tr><td>${esc(l.lot.lotNo)}</td><td>${esc(l.lot.name)}${l.cls !== 'general' ? ` <span style="font-size:11px;color:#3d6061;font-weight:600">· ${esc(M.CLASS_NAME[l.cls])}</span>` : ''}</td><td class="r">${money(l.price)}</td></tr>`).join('')}</tbody>
@@ -1638,7 +1642,7 @@
     const cons = S.data.Sales[0].type === 'consignment', quote = ['estimate', 'lost'].includes(S.data.Sales[0].stage), min = Number(S.data.Sales[0].minFee);
     const li = f => {
       const rows = f.kind === 'removal' ? S.data.Fees.filter(x => (f.ids || []).includes(x.id)) : [f.row || {}];
-      const who = f.auto ? 'Added automatically' : [...new Set(rows.map(x => `${x.addedBy}, ${stampAt(x.addedAt)}`))].map(esc).join('; ');
+      const who = f.auto || f.kind === 'perLot' ? 'Added automatically' : [...new Set(rows.map(x => `${x.addedBy}, ${stampAt(x.addedAt)}`))].map(esc).join('; ');
       return `<div class="fee-line"><div><b>${esc(f.label)}</b>${cons ? ` <span class="meta">${esc(f.payee.name)}</span>` : ''}${f.detail ? `<div class="meta">${esc(f.detail)}</div>` : ''}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}${f.status === 'waived' ? `<div class="meta">Waived by ${esc(f.row.decidedBy)}: ${esc(f.waiveReason)}</div>` : ''}<div class="meta">${who}</div></div>
         <div class="r"><b>${f.status === 'waived' ? `<s>${money(f.waivedAmount)}</s>` : money(f.amount)}</b><div>${quote || f.auto || !(f.amount || f.waivedAmount) ? '' : `<span class="chip ${f.status === 'open' ? 'warn' : f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'open' ? 'Not charged yet' : f.status === 'charged' ? 'Charged' : 'Waived'}</span>`}</div></div></div>`;
     };
@@ -2050,6 +2054,15 @@
         return;
       }
       try { await save('Lots', [{ auctionId: S.id, lotNo: t.dataset.lotrate, lotRate: v, gsOverride: '' }]); Object.assign(lotRow(t.dataset.lotrate), { lotRate: v, gsOverride: '' }); toast('Saved.'); rerender(); } catch (err) { toast(err.message, true); }
+      return;
+    }
+    if (t.dataset.lotfee) {
+      const key = t.dataset.lotfee, id = M.lotFeeId(S.data.Sales[0], key), rest = () => S.data.Fees.filter(f => f.id !== id);
+      const fee = { id, auctionId: S.id, payeeKey: key, kind: 'perLot', label: M.FEES.perLot.name, status: 'charged', waiveReason: '', addedBy: me.name, addedAt: nowIso(), decidedBy: me.name, decidedAt: nowIso() };
+      try {
+        if (t.checked) { await save('Fees', [fee]); S.data.Fees = [...rest(), fee]; } else { await api('/remove', { tab: 'Fees', row: { id } }); S.data.Fees = rest(); }
+        toast('Saved.'); rerender();
+      } catch (err) { t.checked = !t.checked; toast(err.message, true); }
       return;
     }
     if (t.dataset.rate) {
