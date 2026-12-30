@@ -1128,7 +1128,7 @@
   async function renderCard(id) {
     if (!S || S.id !== String(id)) { loading('Loading project…'); try { await loadSale(id); } catch (e) { return fail(e); } }
     else recompute();
-    if (noteDraft.id !== S.id) { noteDraft = { id: S.id, text: '', kind: '' }; sorting = usingDeposit = null; editingNote = null; cardOpen = {}; }
+    if (noteDraft.id !== S.id) { noteDraft = { id: S.id, text: '', kind: '' }; sorting = usingDeposit = null; editingNote = null; editContact = null; newSigner = false; cardOpen = {}; }
     const s = S.data.Sales[0], est = s.stage === 'estimate', lost = s.stage === 'lost', step = C.stepOf(s), job = !est && !lost && s.type !== 'consignment';
     app.innerHTML = nav() + `<div class="wrap">
       <div><a href="#${(cameFrom || tabOf(s))[0]}" class="meta">← ${(cameFrom || tabOf(s))[1]}</a>
@@ -1138,7 +1138,7 @@
       ${contractHtml(s)}
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
       <div class="top-two"><section class="panel"><div id="glance">${glanceHtml(s)}</div>${job ? `<div id="leads" class="leads">${leadsHtml(s)}</div>` : ''}
-        ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}${s.type !== 'consignment' && s.stage !== 'estimate' ? inner('check', `Who the check goes to${s.checkTo && s.checkAddress ? '' : ' <span class="chip plain">Not entered</span>'}`, checkHtml(s)) : ''}</section>
+        ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}${s.type !== 'consignment' && s.stage !== 'estimate' ? inner('check', `Who the check goes to${s.checkTo && s.checkAddress ? '' : ' <span class="chip plain">Not entered</span>'}`, checkHtml(s)) : ''}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
       ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${visitHtml(true)}${profileHtml()}</section>${estimateHtml()}` : ''}
@@ -1637,16 +1637,25 @@
   }
   document.addEventListener('click', e => { const m = e.target.closest('.modal-bg'); if (m && m.querySelector('#qn-title') && (e.target === m || e.target.closest('[data-close]'))) m.remove(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { const m = document.getElementById('qn-title'); if (m) m.closest('.modal-bg').remove(); } });
+  const roleChips = (p, all) => `${p.signer ? ' <span class="chip ok">Signed the contract</span>' : ''}${p.main && all.length > 1 ? ' <span class="chip ok">Main contact</span>' : ''}`;
+  // The signer's email is the one that goes in BidPath and the naming tool, so there's never a question about which to use.
+  function signerHtml(s) {
+    if (s.type === 'consignment' || s.stage === 'estimate' || s.stage === 'lost') return '';
+    const all = C.people(s, S.data.Contacts), who = all.find(p => p.signer);
+    if (!who) return `<div class="signer"><b>Who signed the contract?</b><div class="row">${all.filter(p => p.name || p.email).map(p => `<button class="btn small" data-role-signer="${esc(p.id)}">${esc(p.name || p.email)}</button>`).join('')}<button class="btn small link" data-act="signer-new">Someone else</button></div></div>`;
+    return `<div class="signer"><span class="label">Email for BidPath and the naming tool</span>${who.email ? `<div class="row" style="align-items:center"><b style="overflow-wrap:anywhere">${esc(who.email)}</b><button class="btn small" data-copy-text="${esc(who.email)}">Copy</button></div>` : `<div><b>No email for ${esc(who.name || 'the signer')} yet.</b> <button class="btn small link" data-act="signer-email">Add it</button></div>`}<div class="meta">${esc(who.name)} signed the contract. Marked by ${esc(s.signerBy)}, ${stampAt(s.signerAt)}. <button class="btn small link" data-act="signer-change">Change</button></div></div>`;
+  }
   function glanceHtml(s) {
+    const folks = C.people(s, S.data.Contacts);
     const tel = String(s.clientPhone || '').replace(/[^\d+]/g, ''), map = s.address ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.address) : '';
     const next = nextDate(s), slackDay = C.dayOf(s.closePlan), realDay = C.closeDay(s);
     const show = CARD_DATES.filter(k => k !== 'cleanoutDate' || hasCleanout(s));
     return `<div class="glance">
-        <div><div class="label">Client</div><b>${esc(s.clientName) || '<span class="meta">Not entered</span>'}</b>
+        <div><div class="label">Client</div><b>${esc(s.clientName) || '<span class="meta">Not entered</span>'}</b>${roleChips(folks[0], folks)}
           ${tel ? `<div><a href="tel:${esc(tel)}">${esc(s.clientPhone)}</a></div>` : ''}${s.clientEmail ? `<div style="overflow-wrap:anywhere"><a href="mailto:${esc(s.clientEmail)}">${esc(s.clientEmail)}</a></div>` : ''}
           ${map ? `<div style="margin-top:6px"><a href="${esc(map)}" target="_blank" rel="noopener">${esc(s.address)}</a></div>` : '<div class="meta">No address yet</div>'}
-          ${C.liveContacts(S.data.Contacts).map(c => `<div class="also"><b>${esc(c.name)}</b>${c.relation ? ` <span class="meta">${esc(c.relation)}</span>` : ''}${c.cc === 'yes' && c.email ? ' <span class="chip ok">CC</span>' : ''}${c.phone ? `<div><a href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></div>` : ''}${c.email ? `<div style="overflow-wrap:anywhere"><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></div>` : ''}</div>`).join('')}
-          ${C.ccList(S.data.Contacts).length ? '<button class="btn small link" style="padding-left:0" data-act="copy-emails">Copy all emails</button>' : ''}</div>
+          ${folks.slice(1).map(c => `<div class="also"><b>${esc(c.name)}</b>${c.relation ? ` <span class="meta">${esc(c.relation)}</span>` : ''}${roleChips(c, folks)}${c.cc === 'yes' && c.email ? ' <span class="chip plain">CC</span>' : ''}${c.phone ? `<div><a href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a></div>` : ''}${c.email ? `<div style="overflow-wrap:anywhere"><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></div>` : ''}</div>`).join('')}
+          ${C.ccList(S.data.Contacts).length ? '<button class="btn small link" style="padding-left:0" data-act="copy-emails">Copy all emails</button>' : ''}${signerHtml(s)}</div>
         <div class="dates">${show.map(k => { const d = cardDate(s, k), n = next && next[0] === k;
           const end = k === 'photoDate' && C.isDay(C.dayOf(s.photoEnd)) && C.dayOf(s.photoEnd) !== d ? ' to ' + weekday(C.dayOf(s.photoEnd)) : '';
           const said = { photoDate: 'talkPhotos', pickupDate: 'talkPickup' }[k], talk = !C.isDay(d) && said ? C.answerOf(S.data.Answers, said).note : '';
@@ -1761,14 +1770,24 @@
   }
 
   // ----- extra contacts -----
+  let editContact = null, newSigner = false;
   function contactsHtml() {
-    const list = C.liveContacts(S.data.Contacts);
-    return `<p class="meta" style="margin:0 0 6px">A spouse, sibling or anyone else who needs updates. People marked CC are copied on the payment email the portal drafts, and “Copy all emails” gives you the whole list for anything you write yourself.</p>
-      ${list.map(c => `<div class="fee-line"><div><b>${esc(c.name)}</b>${c.relation ? ` <span class="meta">${esc(c.relation)}</span>` : ''}<div class="meta">${esc([c.email, c.phone].filter(Boolean).join(', '))}</div><div class="meta">Added by ${esc(c.addedBy)}, ${stampAt(c.addedAt)}</div></div>
-        <div class="row" style="align-items:center">${c.email ? `<label class="tick"><input type="checkbox" data-contact-cc="${esc(c.id)}" ${c.cc === 'yes' ? 'checked' : ''}> CC</label>` : ''}<button class="btn small link" data-contact-del="${esc(c.id)}">Remove</button></div></div>`).join('')}
-      <form id="contact-form" style="display:grid;gap:10px;margin-top:12px"><div class="grid"><label class="field">Name<input type="text" id="ct-name" required></label><label class="field">Who are they?<input type="text" id="ct-rel" placeholder="Spouse, sister, attorney…"></label>
-        <label class="field">Email<input type="email" id="ct-email"></label><label class="field">Phone<input type="tel" id="ct-phone"></label></div>
-        <div class="row" style="align-items:center"><label class="tick"><input type="checkbox" id="ct-cc" checked> CC on client emails</label><button class="btn primary" type="submit">Add contact</button></div></form>`;
+    const s = S.data.Sales[0], all = C.people(s, S.data.Contacts), signs = s.type !== 'consignment', c0 = all.find(p => p.id === editContact) || {};
+    return `<p class="meta" style="margin:0 0 6px">Mark who signed the contract and who we talk to most. It can be the same person. People marked CC are copied on the payment email the portal drafts.</p>
+      ${all.map(c => `<div class="fee-line"><div><b>${esc(c.name) || 'Client'}</b>${c.id === 'client' ? ' <span class="meta">Client</span>' : c.relation ? ` <span class="meta">${esc(c.relation)}</span>` : ''}<div class="meta">${esc([c.email, c.phone].filter(Boolean).join(', '))}</div>
+        <div class="row" style="align-items:center;margin-top:4px">${signs ? `<label class="tick"><input type="radio" name="role-signer" data-role-signer="${esc(c.id)}" ${c.signer ? 'checked' : ''}> Signed the contract</label>` : ''}<label class="tick"><input type="radio" name="role-main" data-role-main="${esc(c.id)}" ${c.main ? 'checked' : ''}> Main contact</label>${c.id !== 'client' && c.email ? `<label class="tick"><input type="checkbox" data-contact-cc="${esc(c.id)}" ${c.cc === 'yes' ? 'checked' : ''}> CC</label>` : ''}</div></div>
+        ${c.id === 'client' ? '' : `<div class="row" style="align-items:center"><button class="btn small link" data-contact-edit="${esc(c.id)}">Edit</button><button class="btn small link" data-contact-del="${esc(c.id)}">Remove</button></div>`}</div>`).join('')}
+      <form id="contact-form" style="display:grid;gap:10px;margin-top:12px"><b>${c0.id ? `Edit ${esc(c0.name)}` : 'Add someone'}</b><div class="grid"><label class="field">Name<input type="text" id="ct-name" value="${esc(c0.name)}" required></label><label class="field">Who are they?<input type="text" id="ct-rel" value="${esc(c0.relation)}" placeholder="Spouse, sister, attorney…"></label>
+        <label class="field">Email<input type="email" id="ct-email" value="${esc(c0.email)}"></label><label class="field">Phone<input type="tel" id="ct-phone" value="${esc(c0.phone)}"></label></div>
+        <div class="row" style="align-items:center">${c0.id ? '' : `${signs ? `<label class="tick"><input type="checkbox" id="ct-signer" ${newSigner ? 'checked' : ''}> Signed the contract</label>` : ''}<label class="tick"><input type="checkbox" id="ct-main"> Main contact</label><label class="tick"><input type="checkbox" id="ct-cc" checked> CC on client emails</label>`}<button class="btn primary" type="submit">${c0.id ? 'Save' : 'Add contact'}</button>${c0.id ? '<button class="btn" type="button" data-act="contact-cancel">Cancel</button>' : ''}</div></form>`;
+  }
+  // Who signed and who the main contact is live on the project, one of each.
+  async function saveRole(row, msg) {
+    const full = row.signer !== undefined ? { ...row, signerBy: me.name, signerAt: nowIso() } : row;
+    try { await save('Sales', [{ auctionId: S.id, ...full }]); Object.assign(S.data.Sales[0], full); newSigner = false; toast(msg); rerender(); } catch (err) { toast(err.message, true); rerender(); }
+  }
+  function openContacts(focus) {
+    cardOpen.contacts = true; rerender(); const el = document.getElementById(focus); if (el) { el.closest('form').scrollIntoView({ block: 'center' }); el.focus(); }
   }
 
   // ----- emails, texts and calls: read live from Missive and Quo, never saved here -----
@@ -1948,6 +1967,8 @@
     if (e.target.id === 'card-q') filterCards(e.target.value);
     if (e.target.matches('[data-note-text]') && !e.target.closest('form').dataset.noteForm) noteDraft.text = e.target.value;
     if (e.target.matches('[data-note-kind]') && !e.target.closest('form').dataset.noteForm) noteDraft.kind = e.target.value;
+    if (e.target.dataset.roleSigner && e.target.checked) return saveRole({ signer: e.target.dataset.roleSigner }, 'Marked as the signer.');
+    if (e.target.dataset.roleMain && e.target.checked) return saveRole({ mainContact: e.target.dataset.roleMain }, 'Marked as the main contact.');
     if (e.target.dataset.contactCc) saveContact(e.target.dataset.contactCc, { cc: e.target.checked ? 'yes' : '' }, 'Saved.');
   });
   app.addEventListener('click', async e => {
@@ -1990,11 +2011,18 @@
     if (act === 'dep-cancel') { usingDeposit = null; return rerender(); }
     if (act === 'all-notes') { S.allNotes = !S.allNotes; editingNote = null; const l = document.getElementById('note-list'); l.innerHTML = noteListHtml(); l.scrollTop = 0; l.querySelector('[data-act=all-notes]').focus({ preventScroll: true }); return; }
     if (act === 'all-msgs') { S.allMsgs = true; document.getElementById('message-list').innerHTML = messagesHtml(); return; }
+    if (act === 'signer-new') { editContact = null; newSigner = true; return openContacts('ct-name'); }
+    if (act === 'signer-change') { editContact = null; return openContacts('ct-name'); }
+    if (act === 'contact-cancel') { editContact = null; return rerender(); }
+    if (act === 'signer-email') { const w = C.signerOf(S.data.Sales[0], S.data.Contacts); if (w && w.id !== 'client') { editContact = w.id; return openContacts('ct-email'); } cardOpen.details = true; rerender(); const el = document.querySelector('#card-details input[type=email]'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } return; }
     if (act === 'copy-emails') { const all = [S.data.Sales[0].clientEmail, ...C.ccList(S.data.Contacts)].filter(Boolean).join(', '); try { await navigator.clipboard.writeText(all); toast('Copied: ' + all); } catch (err) { toast(all, true); } return; }
     const so = t.closest('[data-note-sort]'); if (so) { sorting = so.dataset.noteSort; rerender(); document.getElementById('sort-how').focus(); return; }
     const ro = t.closest('[data-note-reopen]'); if (ro) return sortNote(ro.dataset.noteReopen, 'no', '');
     const du = t.closest('[data-dep-use],[data-dep-undo]'); if (du) { const undo = !du.dataset.depUse; return saveDeposit(du.dataset.depUse || du.dataset.depUndo, { use: undo ? '' : 'applied', reason: '', decidedBy: undo ? '' : me.name, decidedAt: undo ? '' : nowIso() }, undo ? 'Undone.' : 'Deposit applied to the payout.'); }
     const dw = t.closest('[data-dep-why]'); if (dw) { usingDeposit = dw.dataset.depWhy; return rerender(); }
+    const rs = t.closest('button[data-role-signer]'); if (rs) return saveRole({ signer: rs.dataset.roleSigner }, 'Marked as the signer.');
+    const ce = t.closest('[data-contact-edit]'); if (ce) { editContact = ce.dataset.contactEdit; return openContacts('ct-name'); }
+    const ct = t.closest('[data-copy-text]'); if (ct) { try { await navigator.clipboard.writeText(ct.dataset.copyText); toast('Copied: ' + ct.dataset.copyText); } catch (err) { toast(ct.dataset.copyText); } return; }
     const gone = t.closest('[data-dep-del],[data-contact-del]');
     if (gone) {
       if (!gone.dataset.sure) { gone.dataset.sure = 1; gone.textContent = 'Tap again to remove'; return; }
@@ -2031,7 +2059,12 @@
       e.preventDefault();
       const v = id => document.getElementById(id).value.trim();
       if (!v('ct-email') && !v('ct-phone')) return toast('Add an email or a phone number.', true);
-      return saveContact(`K${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, { name: v('ct-name'), relation: v('ct-rel'), email: v('ct-email').toLowerCase(), phone: v('ct-phone'), cc: document.getElementById('ct-cc').checked && v('ct-email') ? 'yes' : '', addedBy: me.name, addedAt: nowIso() }, 'Contact added.');
+      const who = { name: v('ct-name'), relation: v('ct-rel'), email: v('ct-email').toLowerCase(), phone: v('ct-phone') };
+      if (editContact && S.data.Contacts.some(c => c.id === editContact)) { const id = editContact; editContact = null; return saveContact(id, who, 'Saved.'); }
+      const id = `K${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, on = x => (document.getElementById(x) || {}).checked, roles = { ...(on('ct-signer') ? { signer: id } : {}), ...(on('ct-main') ? { mainContact: id } : {}) };
+      await saveContact(id, { ...who, cc: document.getElementById('ct-cc').checked && v('ct-email') ? 'yes' : '', addedBy: me.name, addedAt: nowIso() }, 'Contact added.');
+      if (Object.keys(roles).length && S.data.Contacts.some(c => c.id === id)) await saveRole(roles, 'Contact added.');
+      return;
     }
     if (f.dataset.noteForm !== undefined) {
       e.preventDefault();

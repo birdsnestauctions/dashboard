@@ -282,6 +282,14 @@
   const NOTE_KINDS = { '': 'Note', issue: 'Problem', client: 'Client request', catalog: 'Catalog follow-up' };
   const openItems = notes => liveNotes(notes).filter(n => n.kind && NOTE_KINDS[n.kind] && !n.resolvedAt);
   const liveContacts = list => (list || []).filter(c => c.removed !== 'yes');
+  // Everyone on the project, the client first. The sale names one signer and one main contact, so there can't be two of either.
+  // Nobody is assumed to be the signer: Dubsado only says who the client is.
+  function people(sale, contacts) {
+    const s = sale || {}, all = [{ id: 'client', name: s.clientName || '', email: s.clientEmail || '', phone: s.clientPhone || '' }, ...liveContacts(contacts)];
+    const known = id => all.some(p => String(p.id) === String(id));
+    return all.map(p => ({ ...p, signer: !!s.signer && String(p.id) === String(s.signer), main: String(p.id) === (s.mainContact && known(s.mainContact) ? String(s.mainContact) : 'client') }));
+  }
+  const signerOf = (sale, contacts) => people(sale, contacts).find(p => p.signer) || null;
   const ccList = list => [...new Set(liveContacts(list).filter(c => c.cc === 'yes' && c.email).map(c => c.email.toLowerCase()))];
 
   // ---------- what the project manager writes down ----------
@@ -502,5 +510,5 @@
     return out;
   }
 
-  return { payeeStamp, payeeFeeCheck, STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, namesIn, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { payeeStamp, payeeFeeCheck, STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, namesIn, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, people, signerOf, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
