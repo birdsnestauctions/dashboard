@@ -445,7 +445,7 @@
   // item with no lot. Item numbers and lot numbers are different things, so they're kept apart. Card details are never kept.
   function parseRefundNotes(text) {
     const out = [];
-    String(text || '').split(/\n+/).forEach(line => {
+    String(text || '').split(/[\r\n]+|<br\s*\/?>/i).forEach(line => { // BidPath sends Windows line endings
       const m = line.match(/refund\s+(lot|item)\s*#?\s*([A-Za-z0-9-]+)\s*(?:\$\s*([\d,]+(?:\.\d+)?))?(.*)$/i); if (!m) return;
       const rest = m[4].replace(/\b(Trans\.?|CC)\s*:.*$/i, ''), by = (rest.match(/\b([A-Z]{2,3}\s+\d{1,2}\/\d{1,2}\/\d{2,4})\s*$/) || [])[1] || '';
       const why = rest.replace(by, '').replace(/\brefund\b\.?\s*$/i, '').replace(/^[\s.,:-]+|[\s.,]+$/g, '').slice(0, 120);
