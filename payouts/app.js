@@ -317,6 +317,7 @@
         <div class="stat ${Number(sale.owedByBuyers) > 0 ? 'bad' : ''}"><div class="label">Still owed by buyers</div><div class="v">${sale.invoiceAccess === 'no' ? '—' : money(Math.max(0, Number(sale.owedByBuyers) || 0))}</div><div class="n">Unpaid invoices</div></div>
         <div class="stat ${blocking ? 'bad' : ''}"><div class="label">Needs a decision</div><div class="v">${blocking}</div><div class="n">${blocking ? 'Resolve before close-out' : 'All clear'}</div></div>
       </section>
+      ${sale.type !== 'consignment' ? `<section class="panel" id="client-check">${clientCheckHtml(sale)}</section>` : ''}
       <section class="panel"><h2>Needs a decision</h2>${flagsHtml()}</section>
       <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
       <section class="panel" id="fee-check">${feeCheckHtml()}</section>
@@ -634,6 +635,7 @@
         <button class="btn ${printed ? 'primary' : ''}" data-payee-toggle="printed">${printed ? 'Printed ✓' : 'Mark as printed'}</button></div></div></div>
       ${printed && !emailed ? `<div class="warnbox">Statement printed. Remember to send ${esc(p.name.split(/\s+/)[0])} the payment confirmation email with the review link.</div>` : ''}
       <div class="step ${checked ? 'done' : ''}"><div class="num">${checked ? '✓' : '2'}</div><div><h3>Record the check</h3>
+        ${p.key !== 'CLIENT' ? '' : ((s, miss) => `<p class="${miss ? 'warnbox' : 'meta'}" style="white-space:pre-line">${miss ? 'The check name or mailing address hasn’t been entered yet. Add it under “Client and check” above.' : `Make it out to <b>${esc(s.checkTo)}</b> and mail it to:\n${esc(s.checkAddress)}`}</p>`)(S.data.Sales[0], !S.data.Sales[0].checkTo || !S.data.Sales[0].checkAddress)}
         <div class="row"><label class="field" for="co-chk">Check number<input type="text" id="co-chk" data-payee-field="checkNo" value="${esc(row.checkNo)}" style="width:130px"></label>
         <label class="field" for="co-mail">Mailed on<input type="date" id="co-mail" data-payee-field="mailedOn" value="${esc(String(row.mailedOn || '').slice(0, 10))}"></label>
         <button class="btn" data-payee-save>Save</button></div></div></div>
@@ -1061,7 +1063,7 @@
       ${contractHtml(s)}
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
       <div class="top-two"><section class="panel"><div id="glance">${glanceHtml(s)}</div>${job ? `<div id="leads" class="leads">${leadsHtml(s)}</div>` : ''}
-        ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}</section>
+        ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Add contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}${s.type !== 'consignment' && s.stage !== 'estimate' ? inner('check', `Who the check goes to${s.checkTo && s.checkAddress ? '' : ' <span class="chip plain">Not entered</span>'}`, checkHtml(s)) : ''}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
       ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${visitHtml(true)}${profileHtml()}</section>${estimateHtml()}` : ''}
@@ -1754,6 +1756,24 @@
       <div class="row"><button class="btn primary" type="submit">Save details</button>${hasCleanout(s) ? '' : '<button class="btn" type="button" data-act="add-cleanout">Add a cleanout</button>'}</div></form>`;
   }
 
+  // ----- who the check goes to -----
+  // Typed in from the contract. The project address is often the estate, not where the client gets mail.
+  function checkHtml(s) {
+    return `<form id="check-form" style="display:grid;gap:12px"><p class="meta" style="margin:0">Type these in from the contract. The project address is often the estate, not where the client gets mail.</p>
+      <div class="grid" style="align-items:start"><label class="field">Make check payable to<input type="text" id="ck-to" value="${esc(s.checkTo)}" autocomplete="off"></label>
+      <label class="field">Mail the check to<textarea id="ck-addr" rows="3" autocomplete="off">${esc(s.checkAddress)}</textarea></label></div>
+      <div class="row"><button class="btn primary" type="submit">Save check details</button><button class="btn" type="button" data-act="check-same">Same as the client’s name and project address</button>
+      ${s.checkToBy && (s.checkTo || s.checkAddress) ? `<span class="meta">Entered by ${esc(s.checkToBy)}, ${stampAt(s.checkToAt)}</span>` : ''}</div></form>`;
+  }
+  // Everything needed to write and mail the check, in one place.
+  function clientCheckHtml(s) {
+    const tel = String(s.clientPhone || '').replace(/[^\d+]/g, ''), day = cardDate(s, 'pickupDate'), none = '<span class="meta">Not entered</span>';
+    const fact = (k, v) => `<div><span class="label">${k}</span><div style="overflow-wrap:anywhere">${v || none}</div></div>`;
+    return `<h2>Client and check</h2><div class="grid" style="margin-bottom:16px">
+      ${fact('Client', s.clientName && `<b>${esc(s.clientName)}</b>`)}${fact('Phone', tel && `<a href="tel:${esc(tel)}">${esc(s.clientPhone)}</a>`)}${fact('Email', s.clientEmail && `<a href="mailto:${esc(s.clientEmail)}">${esc(s.clientEmail)}</a>`)}
+      ${fact('Project address', esc(s.address))}${fact('Pickup', C.isDay(day) ? weekday(day) : '')}${fact('Auction title', esc(s.name))}${fact('Sold for, after refunds', money(S.result.soldTotal))}</div>${checkHtml(s)}`;
+  }
+
   // ----- the last look before money goes out -----
   function feeCheckHtml() {
     const s = S.data.Sales[0], state = C.feeCheck(s, S.result), gaps = C.feeGaps(s, S.result, money), notes = C.payoutNotes([...S.data.Notes, ...S.data.Answers.filter(x => C.ASKED[x.key]).map(x => ({ ...x, text: x.note, label: x.key === 'scope' ? 'Scope changes' : '', step: [...C.QUESTIONS.profile, ...C.QUESTIONS.planning].some(q => q[0] === x.key) ? 'planning' : C.QUESTIONS.house.some(q => q[0] === x.key) ? 'photos' : 'cleanout' }))]);
@@ -1952,6 +1972,11 @@
       if (row.name === '') return toast('The project needs a name.', true);
       if (!Object.keys(row).length) return toast('Nothing changed.');
       cardOpen.details = false; await saveSale(row);
+    } else if (f.id === 'check-form') {
+      e.preventDefault();
+      const s = S.data.Sales[0], row = { checkTo: document.getElementById('ck-to').value.trim(), checkAddress: document.getElementById('ck-addr').value.trim() };
+      if (row.checkTo === (s.checkTo || '') && row.checkAddress === (s.checkAddress || '')) return toast('Nothing changed.');
+      cardOpen.check = false; await saveSale({ ...row, checkToBy: me.name, checkToAt: nowIso() }, 'Check details saved.');
     } else if (f.id === 'extra-form') {
       e.preventDefault(); const what = document.getElementById('cl-what').value.trim();
       const row = { id: `${S.id}-${Date.now().toString(36)}x`, auctionId: S.id, payeeKey: 'CLIENT', kind: 'other', label: what ? `Extra cleanout: ${what}` : 'Extra cleanout cost', amount: document.getElementById('cl-extra').value, status: 'open', addedBy: me.name, addedAt: nowIso() };
@@ -2020,6 +2045,11 @@
     if (act === 'go-fees') return document.getElementById('fees').scrollIntoView({ behavior: 'smooth' });
     if (act === 'go-check') return document.getElementById('fee-check').scrollIntoView({ behavior: 'smooth' });
     if (act === 'waive-cancel') { waiving = null; return rerender(); }
+    if (act === 'check-same') {
+      const s = S.data.Sales[0]; if (!s.clientName && !s.address) return toast('No client name or project address is entered yet.', true);
+      document.getElementById('ck-to').value = s.clientName || ''; document.getElementById('ck-addr').value = s.address || '';
+      return toast('Filled in. Check it against the contract, then save.');
+    }
     if (act === 'add-cleanout' || act === 'remove-cleanout') {
       const row = { auctionId: S.id, cleanout: act === 'add-cleanout' ? 'yes' : '' };
       const left = act === 'remove-cleanout' && S.data.Fees.some(isCleanoutFee);
@@ -2153,7 +2183,7 @@
     }
     if (t.dataset.sale) {
       const f = t.dataset.sale;
-      try { await save('Sales', [{ auctionId: S.id, [f]: t.value.trim() }]); S.data.Sales[0][f] = t.value.trim(); toast('Saved.'); if (f === 'type' || f === 'name') rerender(); } catch (err) { toast(err.message, true); }
+      try { await save('Sales', [{ auctionId: S.id, [f]: t.value.trim() }]); S.data.Sales[0][f] = t.value.trim(); toast('Saved.'); if (['type', 'name', 'clientName', 'clientEmail'].includes(f)) rerender(); } catch (err) { toast(err.message, true); }
       return;
     }
     if (t.dataset.fixdone) {
