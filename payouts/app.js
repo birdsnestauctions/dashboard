@@ -1970,18 +1970,18 @@
     cardOpen.contacts = true; rerender(); const el = document.getElementById(focus); if (el) { el.closest('form').scrollIntoView({ block: 'center' }); el.focus(); }
   }
 
-  // ----- emails, texts and calls: read live from Missive and Quo, never saved here -----
+  // ----- emails, texts and calls: read live from the help@ inbox and Quo, never saved here -----
   function messagesHtml() {
     const m = S.msgs;
     if (!m || m.loading) return '<p class="empty">Looking for messages…</p>';
     if (m.error) return `<p class="empty">${esc(m.error)}</p>`;
-    if (!m.on.missive && !m.on.quo) return '<p class="empty">Missive and Quo aren’t connected yet. Once they are, this client’s emails, texts and calls show up here.</p>';
+    if (!m.on.email && !m.on.quo) return '<p class="empty">Email and Quo aren’t connected yet. Once they are, this client’s emails, texts and calls show up here.</p>';
     const icon = { email: 'Email', text: 'Text', call: 'Call' }, all = S.allMsgs, items = all ? m.items : m.items.slice(0, 6);
-    const off = [!m.on.missive && 'Missive', !m.on.quo && 'Quo'].filter(Boolean);
+    const off = [!m.on.email && 'Email', !m.on.quo && 'Quo'].filter(Boolean);
     return `${m.problems.map(p => `<div class="warnbox">${esc(p)}</div>`).join('')}${items.map(x => `<div class="entry"><div class="entry-text">${safeLink(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.text)}</a>` : esc(x.text)}</div>
       <div class="meta"><span class="chip plain">${icon[x.kind]}</span> ${esc(x.who)}, ${stampAt(x.at)}${x.count > 1 ? `, ${x.count} messages` : ''}</div></div>`).join('') || `<p class="empty">${m.emails || m.phones ? 'Nothing found for this client’s email or phone.' : 'Add the client’s email or phone to find their messages.'}</p>`}
       ${!all && m.items.length > 6 ? `<button class="btn small" data-act="all-msgs">Show ${m.items.length - 6} more</button>` : ''}
-      ${off.length ? `<p class="meta">${off[0]} isn’t connected yet.</p>` : ''}`;
+      ${m.items.some(x => x.kind === 'email') ? '<p class="meta">Emails are the ones to and from help@ and thenest@. Open Missive to read them.</p>' : ''}${off.length ? `<p class="meta">${off[0]} isn’t connected yet.</p>` : ''}`;
   }
   async function loadMessages() {
     const at = S; at.msgs = { loading: true };
