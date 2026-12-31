@@ -81,7 +81,7 @@
   const FONT = "font-family:'Open Sans','Source Sans 3',Arial,sans-serif";
   // cal(what, app) gives the link behind a calendar button.
   // skip leaves out rows that are old news in that email.
-  function card({ sale, answers, today, manager, cal, only, skip = [] }) {
+  function card({ sale, answers, today, manager, lead, cal, only, skip = [] }) {
     const f = facts(sale, answers), past = d => d < today, rows = [];
     const add = (label, value, more, d, what) => rows.push({ label, value, more, done: past(d), what: past(d) ? '' : what });
     if (!only) {
@@ -93,12 +93,13 @@
     if (f.check) add('Your check will be in the mail by', day(f.check), 'At the latest', f.check);
     const btn = (what, app, text) => `<a href="${html(cal(what, app))}" style="display:inline-block;margin:6px 8px 0 0;padding:8px 14px;border:1.5px solid #567a7b;border-radius:20px;background:#ffffff;${FONT};font-size:13px;font-weight:bold;color:#16403d;text-decoration:none">${text}</a>`;
     const line = r => `<tr><td style="padding:12px 20px;border-top:1px solid #b9d3cc;${FONT};color:#1c2726"><div style="font-size:13px;color:#3d5a56">${html(r.label)}</div><div style="font-size:18px;line-height:1.35;font-weight:bold;color:#16403d">${html(r.value)}</div>${r.more ? `<div style="font-size:15px;line-height:1.4">${html(r.more)}</div>` : ''}${r.what && cal ? `<div style="font-size:13px;color:#3d5a56;margin-top:8px">Add it to your calendar:</div><div>${btn(r.what, 'google', 'Google Calendar')}${btn(r.what, 'ics', 'Apple or Outlook')}</div>` : ''}</td></tr>`;
-    const who = manager ? `<div style="font-size:15px">Your project manager: <strong>${html(manager)}</strong></div>` : '';
+    const people = lead && lead === manager ? [['Your project manager and pickup manager', lead]] : [['Your pickup manager', lead], ['Your project manager', manager]].filter(p => p[1]);
+    const who = people.map(([job, name]) => `<div style="font-size:15px">${job}: <strong>${html(name)}</strong></div>`).join('');
     return { rows, html: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 20px;background:#d9ede7;border-radius:14px;border-collapse:separate">
 <tr><td style="padding:16px 20px 12px"><div style="font-family:Georgia,'Times New Roman',serif;font-size:21px;font-weight:bold;color:#16403d">${only ? 'What’s next' : 'Your project card'}</div><div style="${FONT};font-size:14px;color:#3d5a56">${html(only ? sale.name : sale.address || sale.name)}</div></td></tr>
 ${rows.map(line).join('\n')}
 <tr><td style="padding:12px 20px 16px;border-top:1px solid #b9d3cc;${FONT};color:#1c2726"><div style="font-size:13px;color:#3d5a56">Questions? Call or text us</div><div style="font-size:18px;font-weight:bold"><a href="tel:+1${PHONE.replace(/\D/g, '')}" style="color:#16403d;text-decoration:none">${PHONE}</a></div><div style="font-size:15px"><a href="mailto:${CONTACT}" style="color:#2f5a59">${CONTACT}</a></div>${who}</td></tr></table>`,
-      say: `${only ? 'WHAT’S NEXT' : 'YOUR PROJECT CARD'}\n${rows.map(r => `${r.label}: ${r.value}${r.more ? ` (${r.more})` : ''}`).join('\n')}\nQuestions? Call or text ${PHONE}, or email ${CONTACT}${manager ? `\nYour project manager: ${manager}` : ''}` };
+      say: `${only ? 'WHAT’S NEXT' : 'YOUR PROJECT CARD'}\n${rows.map(r => `${r.label}: ${r.value}${r.more ? ` (${r.more})` : ''}`).join('\n')}\nQuestions? Call or text ${PHONE}, or email ${CONTACT}${people.map(p => `\n${p[0]}: ${p[1]}`).join('')}` };
   }
   // Each item is plain text, or [bold start, the rest, link, link text].
   const list = items => ({ list: items.filter(Boolean).map(x => Array.isArray(x) ? x.slice() : ['', x]) });
@@ -113,7 +114,7 @@ ${rows.map(line).join('\n')}
   const count = n => Number(n).toLocaleString('en-US');
   const pickupTips = (x, f) => [[11, 12, 1, 2, 3].includes(Number(f.pickup.slice(5, 7))) && ['If snow is in the forecast,', 'please have the driveway and walkways cleared of snow and ice.'],
     ['We bring the smaller items out.', 'Buyers only come inside for large pieces, and one of our team goes with them.'],
-    x.sale.cleanout === 'yes' ? ['Whatever is left', 'will be taken care of in your cleanout.'] : ['Anything unsold or not picked up stays at the property.', 'We can suggest local junk removal companies if you need one.']];
+    x.sale.cleanout === 'yes' ? ['Whatever is left', 'will be handled in your cleanout, the way we planned it with you.'] : ['Anything unsold or not picked up stays at the property,', 'unless other arrangements have been made. We can suggest local junk removal companies if you need one.']];
   // x: { sale, answers, who: { name }, today, manager, cal, note, still, results }
   const WRITE = {
     photo(x) {
@@ -173,19 +174,19 @@ ${rows.map(line).join('\n')}
         { text: 'Thank you for trusting us with your auction!' },
       ]];
     },
-    // From the team's "Pre Pickup Day Reminder Email" in Missive.
+    // From the team's "Pre Pickup Day Reminder Email" in Missive, with Katie's changes from 12/31/2026.
+    // Until a pickup manager is chosen on the project, it goes without a name.
     pickup(x) {
-      const f = facts(x.sale, x.answers);
+      const f = facts(x.sale, x.answers), lead = C.leadOf(x.sale, x.answers, 'walkpickup');
       return [`Pickup day reminder for ${day(f.pickup)}`, [
         { title: 'Pickup day is almost here!' },
         { text: hello(x.who.name) },
         { text: `Pickup at ${place(x.sale)} is ${day(f.pickup)}, from ${window_(f)}, and our team arrives at ${early(f)} to get everything ready.` },
         { text: 'Will you be there to let us in? If not, please reply or call us so we know how we’re getting in. You’re welcome to be there, but you don’t have to be.' },
+        ...(lead ? [{ text: `${lead} is our pickup manager and is in charge that day, so that’s who to talk to if you need anything.` }] : []),
         { head: 'Before we arrive' },
-        list([['Empty any furniture that’s in the auction,', 'like drawers and cabinets.'],
-          ['Unplug lamps and electronics', 'that are in the auction.'],
-          ['Leave doors, garages and sheds unlocked,', 'so our team can get to everything.'], ...pickupTips(x, f)]),
-        card({ ...x, skip: ['close', 'catalog'] }),
+        list([['Empty any furniture that’s in the auction,', 'like drawers and cabinets.'], ...pickupTips(x, f)]),
+        card({ ...x, lead, skip: ['close', 'catalog'] }),
         { text: `Questions before then? Call or text us at ${PHONE}. Thank you!` },
       ]];
     },

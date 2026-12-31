@@ -1902,7 +1902,7 @@
     const at = S, had = Mail.mark(S.data.Answers, kind, who), more = { ...(who ? { who } : {}), ...(still ? { still: '1' } : {}) };
     try { await loadNews(); if (myPending().length) await sendAnswers(); } catch (e) { return toast(e.message, true); } // the email is written from what's saved
     return openMail({ setup: newsSetup, path: `/client-mail/${encodeURIComponent(S.id)}/${kind}`, extra: more, post: '/client-mail', test: '/client-mail/test', preview: '/client-mail/preview', body: { auctionId: S.id, kind, ...more, ...(kind === 'closed' && had ? { again: true } : {}) }, title: Mail.KINDS[kind],
-      files: m => `${had && Mail.wasSent(had) ? `<div><dt>Heads up</dt><dd>This already went to ${esc(had.to)}, ${stampAt(had.at)}.</dd></div>` : ''}${m.link ? `<div><dt>Check first</dt><dd><a href="${esc(m.link)}" target="_blank" rel="noopener">Open the catalog the client will see</a></dd></div>` : ''}`,
+      files: m => `${had && Mail.wasSent(had) ? `<div><dt>Heads up</dt><dd>This already went to ${esc(had.to)}, ${stampAt(had.at)}.</dd></div>` : ''}${m.link ? `<div><dt>Check first</dt><dd><a href="${esc(m.link)}" target="_blank" rel="noopener">Open the catalog the client will see</a></dd></div>` : ''}${kind === 'pickup' && !C.leadOf(at.data.Sales[0], at.data.Answers, 'walkpickup') ? '<div><dt>Heads up</dt><dd>No pickup manager is chosen on this project yet, so the email doesn’t name one.</dd></div>' : ''}`,
       done: async r => { at.data.Answers = [...at.data.Answers.filter(a => a.key !== r.answer.key), r.answer]; toast('Saved.'); if (S === at) redrawNews(); } });
   }
   app.addEventListener('click', async e => {
