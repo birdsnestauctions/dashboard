@@ -755,17 +755,18 @@
     const stamp = (by, when) => `${by ? ` by ${esc(by)}` : ''}${when ? `, ${stampAt(when)}` : ''}`;
     if (row.paidAt) return `<div class="closeout">${head}<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Finished ${fmtDate(row.paidAt)}${row.paidBy ? ` by ${esc(row.paidBy)}` : ''}.${Steps.describe(row) ? ` ${esc(Steps.describe(row))}.` : ''}</div>
       ${[row.payNote && `Notes: ${esc(row.payNote)}`, row.sentTo && `The client was emailed at ${esc(row.sentTo)}${stamp(row.sentBy, row.sentAt)}.`, row.noEmailWhy && `No email was sent: ${esc(row.noEmailWhy)}`].filter(Boolean).map(t => `<p class="meta" style="margin:0">${t}</p>`).join('')}</div>`;
+    const noted = row.replyAt ? ` Noted${stamp(row.replyBy, row.replyAt)}.` : '';
     const step = (n, done, title, body) => `<div class="step ${done ? 'done' : ''}"><div class="num">${done ? '✓' : n}</div><div><h3>${title}</h3>${body}</div></div>`;
     const later = t => `<p class="meta" style="margin:0">${t}</p>`;
 
     const okd = row.clientReply === 'confirmed', agreed = okd || at.step === 'pay' || sent;
     const callFirst = `<div class="flag"><label class="tick"><input type="checkbox" id="ach-called"> I called them at ${sale.clientPhone && !cons ? `<b>${esc(sale.clientPhone)}</b>, ` : ''}the number we already had, and they want ACH</label><div class="row"><button class="btn small primary" data-reply="ach">Save</button><button class="btn small link" data-asking="">Cancel</button></div><p class="meta" style="margin:0">An email alone isn’t enough, because someone else could be writing from their account.</p></div>`;
     const replies = `<div class="row"><button class="btn small" data-reply="confirmed">${esc(Steps.REPLIES.confirmed)}</button><button class="btn small" data-reply="changed">${esc(Steps.REPLIES.changed)}</button>${mailSetup && mailSetup.ach ? `<button class="btn small" data-asking="ach">${esc(Steps.REPLIES.ach)}</button>` : ''}</div>`;
-    const first = sent ? later(okd ? `The client confirmed${stamp(row.replyBy, row.replyAt)}.` : row.confirmAt ? `Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}.` : 'Not asked.')
+    const first = sent ? later(okd ? `The client confirmed.${noted}` : row.clientReply === 'ach' ? `They asked for ACH, confirmed by phone.${noted}` : row.confirmAt ? `Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}.` : 'Not asked.')
       : `${hasTo ? `<p class="meta" style="white-space:pre-line">Check to <b>${esc(pays.checkTo)}</b>, mailed to:\n${esc(pays.checkAddress)}</p>` : `<p class="warnbox">The check name or mailing address hasn’t been entered yet. Add it under “${panel}” above.</p>`}
-        ${okd ? later(`The client confirmed this${stamp(row.replyBy, row.replyAt)}.`)
+        ${okd ? later(`The client confirmed this.${noted}`)
           : row.clientReply === 'changed' ? `<div class="warnbox">They asked for a change. Call them at the number we already have, then update “${panel}” above. When it’s right, tap “${esc(Steps.REPLIES.confirmed)}.”</div>${replies}`
-            : row.clientReply === 'ach' ? `<div class="warnbox">They want ACH, confirmed by phone${stamp(row.replyBy, row.replyAt)}. Send their secure link from the payment service, so they enter their own bank details there.</div>`
+            : row.clientReply === 'ach' ? `<div class="warnbox">They want ACH, confirmed by phone.${noted} Send their secure link from the payment service, so they enter their own bank details there.</div>`
               : row.confirmAt ? `${at.remind ? `<div class="warnbox">It’s been ${Steps.WAIT_DAYS + at.late} days with no answer. Go ahead and send the payment.</div>` : later(`Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}. If they don’t answer by ${fmtShort(at.day + 'T12:00:00')}, go ahead and send the payment.`)}<p style="margin:10px 0 6px"><b>What did they say?</b></p>${replies}`
                 : `${later('Send this a few days before the payment goes out. It doesn’t mention the amount, so it can go while small things are still being settled.')}`}
         ${asking === payeeId() + '|ach' ? callFirst : ''}
