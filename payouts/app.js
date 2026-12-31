@@ -1,7 +1,7 @@
 /* Bird's Nest Auctions — Payout Portal */
 (function () {
   'use strict';
-  const M = window.PayoutMath, Steps = window.PayoutSteps, Saved = window.SaveNote; // save-note.js: the "All changes saved" note
+  const M = window.PayoutMath, Steps = window.PayoutSteps, Mail = window.ClientEmails, Saved = window.SaveNote; // save-note.js: the "All changes saved" note
   const qs = new URLSearchParams(location.search);
   // Another server can only be named while testing on this computer, so a link can never send someone's password elsewhere.
   const API = (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && qs.get('api')) || 'https://bna-proxy.onrender.com/payouts/api';
@@ -338,6 +338,7 @@
     const cons = sale.type === 'consignment' && closed;
     if (cons && key) return renderConsignor(key, d);
     if (cons) S.selected = null; // each consignor is closed out on their own page
+    else if (closed && !S.selected) S.selected = onlyPayee(); // one client, so the payment steps are always showing
     const blocking = r.flags.length;
     const sub = pre ? `Not in BidPath yet${sale.photoDate ? ' · photo day ' + fmtDate(sale.photoDate + 'T12:00:00') : ''}`
       : !closed ? `Sale ${esc(sale.saleNo)} · ${sale.bidpathStatus === 'UPCOMING' ? 'upcoming' : 'live'} in BidPath · closes ${fmtDate(sale.closeDate)}`
@@ -350,6 +351,7 @@
       <div id="paid-outside"></div>
       ${hasCleanout(sale) ? cleanoutHtml(sale) : ''}
       ${pre ? linkHtml() : `<div class="meta">Last pulled from BidPath ${sale.lastSync ? new Date(sale.lastSync).toLocaleString() : 'never'}${sale.invoiceAccess === 'no' ? ' · <b>Invoices are blocked for your BidPath login</b>, so buyer balances and refunds made before this sale was added can’t be checked.' : ''}</div>`}
+      ${closed && !cons ? nextStepHtml(S.selected) : ''}
       ${saleSettings(sale)}
       ${closed ? `<section class="stats">
         <div class="stat lead"><div class="label">Estimated payout</div><div class="v">${money(r.payoutTotal)}</div><div class="n">${r.checks} check${r.checks === 1 ? '' : 's'}${blocking ? ' · not final yet' : ''}</div></div>
@@ -373,6 +375,20 @@
     land();
   }
 
+  const onlyPayee = () => { const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && p.payout > 0); return due.length === 1 ? due[0].key : null; };
+  // The next step to get this person paid, at the top of the page. The full list of steps is further down.
+  function nextStepHtml(key) {
+    const p = key && S.result.payees.find(x => x.key === key), row = (p && p.row) || {}, sale = S.data.Sales[0], cons = sale.type === 'consignment';
+    if (!p || row.paidAt || !(p.payout > 0) || (sale.stage === 'paid' && !cons)) return '';
+    const at = Steps.stepOf(row), ach = Steps.methodOf(row) === 'ach', n = { confirm: 0, wait: 0, pay: 1, print: 2, tell: ach ? 2 : 3 }[at.step], pays = cons ? row : sale, hasTo = !!(pays.checkTo && pays.checkAddress), ask = at.step === 'confirm' && !row.confirmAt;
+    const names = ['Email the client to confirm the check', 'Send the payment', ...(ach ? [] : ['Print a copy for the envelope']), 'Email the client that it was sent'];
+    const why = !ask ? '' : !hasTo ? 'First enter who the check goes to, in the next box down.' : !p.email ? 'There’s no email on file, so confirm by phone.' : '';
+    return `<section class="panel" id="next-step"><h2>Getting ${esc(p.name)} paid</h2>
+      <ol class="pay-path">${names.map((t, i) => `<li${i === n ? ' aria-current="step"' : ''}><span class="chip ${i < n ? 'ok' : i === n ? 'warn' : 'plain'}">${i < n ? 'Done' : i + 1}</span> ${t}</li>`).join('')}</ol>
+      ${ask ? '' : `<p style="margin:0 0 10px"><b>${esc(at.text)}.</b></p>`}${why ? `<p class="meta" style="margin:0 0 10px">${why}</p>` : ''}
+      <div class="row">${ask ? `<button class="btn primary" data-mail="confirm" ${why ? 'disabled' : ''}>Look over the email</button>` : ''}<button class="btn ${ask ? '' : 'primary'}" data-select="${esc(key)}">${ask ? 'See all the steps' : 'Go to this step'}</button></div></section>`;
+  }
+
   // Who's been paid on this auction and who hasn't, so nobody gets missed.
   function consignorsDone() {
     const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && p.payout > 0), left = due.filter(p => !(p.row || {}).paidAt);
@@ -390,6 +406,7 @@
         <div class="row">${nobody || house ? '' : `<a class="btn" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}">Print payout summary</a>`}<button class="btn" data-act="sync">Refresh from BidPath</button></div></div>
       ${row.paidAt ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid ${fmtDate(row.paidAt)} by ${esc(row.paidBy)}${Steps.describe(row) ? `. ${esc(Steps.describe(row))}` : ''}.</div>` : ''}
       ${house ? '<div class="warnbox">These are BNA’s own items, so nobody gets paid for them.</div>' : ''}
+      ${nobody || house ? '' : nextStepHtml(key)}
       <section class="stats">
         <div class="stat lead"><div class="label">Payout</div><div class="v">${money(p.payout)}</div><div class="n">${p.payout < 0 ? 'They owe us' : n ? 'Not final yet' : 'After fees'}</div></div>
         <div class="stat"><div class="label">Sold for</div><div class="v">${money(p.general + p.special)}</div><div class="n">${p.soldCount} of ${p.lots.length} lots, after refunds</div></div>
@@ -571,7 +588,7 @@
         <td class="r">${p.soldCount}</td><td class="r">${money(p.general)}</td><td class="r">${p.special ? money(p.special) : '—'}</td>
         <td>${p.key === 'CLIENT' ? '<span class="meta">Estate rates</span>' : payAsHtml(p)}</td>
         <td class="r">${p.feeTotal ? '−' + money(p.feeTotal) : '—'}${p.depositTotal ? `<div class="meta">+${money(p.depositTotal)} deposit</div>` : ''}</td><td class="r"><b>${money(p.payout)}</b></td><td>${p.rate === 'house' ? '' : status}</td>
-        <td>${p.rate === 'house' || p.key === 'UNASSIGNED' ? '' : S.data.Sales[0].type === 'consignment' ? `<div class="row" style="flex-wrap:nowrap"><a class="btn small" href="${payeeHref(S.id, p.key)}">Open</a><a class="btn small" href="#statement/${esc(S.id)}/${encodeURIComponent(p.key)}">Print summary</a></div>` : `<button class="btn small ${S.selected === p.key ? 'primary' : ''}" data-select="${esc(p.key)}">Close out</button>`}</td></tr>`;
+        <td>${p.rate === 'house' || p.key === 'UNASSIGNED' ? '' : S.data.Sales[0].type === 'consignment' ? `<div class="row" style="flex-wrap:nowrap"><a class="btn small" href="${payeeHref(S.id, p.key)}">Open</a><a class="btn small" href="#statement/${esc(S.id)}/${encodeURIComponent(p.key)}">Print summary</a></div>` : `<button class="btn small ${S.selected === p.key ? 'primary' : ''}" data-select="${esc(p.key)}">Payment steps</button>`}</td></tr>`;
     }).join('');
     return `<div class="tbl"><table><thead><tr><th>Payee</th><th class="r">Lots</th><th class="r">General</th><th class="r">Gold, silver, vehicles</th><th>Pay as</th><th class="r">Fees</th><th class="r">Payout</th><th>Status</th><th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot><tr><td colspan="6"><b>Total</b></td><td class="r"><b>${money(r.payoutTotal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`;
@@ -755,7 +772,7 @@
     const row = p.row || {}, sale = S.data.Sales[0], cons = sale.type === 'consignment', blocking = p.holds.length, at = Steps.stepOf(row), how = Steps.methodOf(row), ach = how === 'ach', sent = Steps.recorded(row), printed = truthy(row.printed);
     const feeState = cons ? C.payeeFeeCheck(p) : C.feeCheck(sale, S.result), cleaning = C.cleanoutLeft(sale), pays = cons ? row : sale, hasTo = !!(pays.checkTo && pays.checkAddress), panel = cons ? 'Consignor and check' : 'Client and check';
     const moved = sent && String(row.payAmount || '') !== '' && Math.abs(Number(row.payAmount) - p.payout) > 0.004, stop = blocking || cleaning || feeState !== 'ok' || moved || !(p.payout > 0);
-    const head = `<div class="head"><div><h2 style="margin:0">Close out: ${esc(p.name)}</h2><div class="sub">${money(p.payout)} · ${p.soldCount} lots${p.email ? ' · ' + esc(p.email) : ''}</div></div>${cons ? '' : '<button class="btn small" data-select="">Close</button>'}</div>`;
+    const head = `<div class="head"><div><h2 style="margin:0">Payment steps: ${esc(p.name)}</h2><div class="sub">${money(p.payout)} · ${p.soldCount} lots${p.email ? ' · ' + esc(p.email) : ''}</div></div>${cons || onlyPayee() === key ? '' : '<button class="btn small" data-select="">Close</button>'}</div>`;
     const stamp = (by, when) => `${by ? ` by ${esc(by)}` : ''}${when ? `, ${stampAt(when)}` : ''}`;
     if (row.paidAt) return `<div class="closeout">${head}<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Finished ${fmtDate(row.paidAt)}${row.paidBy ? ` by ${esc(row.paidBy)}` : ''}.${Steps.describe(row) ? ` ${esc(Steps.describe(row))}.` : ''}</div>
       ${[row.payNote && `Notes: ${esc(row.payNote)}`, row.sentTo && `The client was emailed at ${esc(row.sentTo)}${stamp(row.sentBy, row.sentAt)}.`, row.noEmailWhy && `No email was sent: ${esc(row.noEmailWhy)}`].filter(Boolean).map(t => `<p class="meta" style="margin:0">${t}</p>`).join('')}</div>`;
@@ -791,54 +808,75 @@
       ${cleaning ? '<div class="badbox">The payout has to wait until the cleanout is finished. <button class="btn small" data-act="cleanout-done">Cleanout finished</button></div>' : ''}
       ${feeState !== 'ok' ? `<div class="badbox">${feeState === 'changed' ? 'A fee changed after the fee check, so it needs another look.' : 'The fee check hasn’t been done yet.'} <button class="btn small" data-act="go-check">Go to the fee check</button></div>` : ''}
       ${moved ? `<div class="badbox">The payout is now ${money(p.payout)}, but ${money(Number(row.payAmount))} was recorded as sent. Find out why, then use Change to record what was really sent.</div>` : ''}
-      ${step(1, agreed, 'Ask the client to confirm', first)}
+      ${step(1, agreed, 'Email the client to confirm the check', first)}
       ${step(2, sent, 'Send the payment and write it down', second)}
       ${ach ? '' : step(3, sent && printed, 'Print a copy for the envelope', third)}
-      ${step(letter, false, 'Tell the client and finish', last)}</div>`;
+      ${step(letter, false, 'Email the client that it was sent, and finish', last)}</div>`;
   }
 
   // ----- looking over a client email before it goes -----
-  let mailSetup = null; // whether emails really send, are left as drafts, or are copied by hand
+  let mailSetup = null; // whether emails go to clients, only tests go out, or they're copied by hand
   async function loadMailSetup() { if (!mailSetup) { try { mailSetup = await api('/client-email'); } catch (e) { if (e.status === 401) throw e; } } }
   function saveFile(name, base64, type) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
   async function mailModal(kind) {
-    const sid = S.id, key = S.selected, at = S, path = `/client-email/${encodeURIComponent(sid)}/${encodeURIComponent(key)}/${kind}`, was = document.activeElement;
-    let mail; try { await loadMailSetup(); mail = await api(path); } catch (e) { return toast(e.message, true); }
-    if (!mailSetup) return toast('Couldn’t check how email is set up. Try again in a minute.', true);
-    const mode = mailSetup.mode, end = kind === 'sent', bg = document.createElement('div'); bg.className = 'modal-bg';
-    bg.innerHTML = `<div class="modal mail-look" role="dialog" aria-modal="true" aria-labelledby="ml-title"><h2 id="ml-title">${end ? 'Tell the client it was sent' : 'Ask the client to confirm'}</h2>
-      <div class="facts"><div><dt>To</dt><dd>${esc(mail.to)}</dd></div>${mail.cc.length ? `<div><dt>Copy to</dt><dd>${esc(mail.cc.join(', '))}</dd></div>` : ''}<div><dt>From</dt><dd>${esc(mail.from)}</dd></div><div><dt>Subject</dt><dd><b>${esc(mail.subject)}</b></dd></div>
-        ${end ? `<div><dt>Attached</dt><dd><button type="button" class="btn small link" data-m="pdf">Payout summary (PDF)</button> <a class="btn small link" href="thank-you-card.jpg" data-tool download="${esc(mail.files[1] || '')}" target="_blank" rel="noopener">Thank-you card</a></dd></div>` : ''}</div>
+    const sid = S.id, key = S.selected, at = S, end = kind === 'sent';
+    try { await loadMailSetup(); } catch (e) { return toast(e.message, true); }
+    return openMail({ setup: mailSetup, path: `/client-email/${encodeURIComponent(sid)}/${encodeURIComponent(key)}/${kind}`, post: '/client-email', test: '/client-email/test', body: { auctionId: sid, payeeKey: key, kind }, title: end ? 'Tell the client it was sent' : 'Ask the client to confirm',
+      send: end ? 'Send and finish' : 'Send', did: end ? 'I sent it, finish' : 'I sent it', attached: end,
+      files: mail => end ? `<div><dt>Attached</dt><dd><button type="button" class="btn small link" data-m="pdf">Payout summary (PDF)</button> <a class="btn small link" href="thank-you-card.jpg" data-tool download="${esc(mail.files[1] || '')}" target="_blank" rel="noopener">Thank-you card</a></dd></div>` : '',
+      pdf: () => api(`/statement-pdf/${encodeURIComponent(sid)}/${encodeURIComponent(key)}`), done: async r => { if (S === at) await payeeDone(r.row, end ? '' : 'Saved. We’ll remind you in 3 days if they don’t answer.'); } });
+  }
+  // Every client email is looked at here first, whoever it's for. o says which one it is, and what to do once it's gone.
+  async function openMail(o) {
+    const was = document.activeElement, url = n => { const q = new URLSearchParams({ ...(n ? { note: n } : {}), ...o.extra }).toString(); return o.path + (q ? '?' + q : ''); };
+    let mail; try { mail = await api(url('')); } catch (e) { return toast(e.message, true); }
+    if (!o.setup) return toast('Couldn’t check how email is set up. Try again in a minute.', true);
+    const mode = o.setup.mode, bg = document.createElement('div'); bg.className = 'modal-bg';
+    bg.innerHTML = `<div class="modal mail-look" role="dialog" aria-modal="true" aria-labelledby="ml-title"><h2 id="ml-title">${esc(o.title)}</h2>
+      <div class="facts"><div><dt>To</dt><dd>${esc(mail.to)}</dd></div>${mail.cc.length ? `<div><dt>Copy to</dt><dd>${esc(mail.cc.join(', '))}</dd></div>` : ''}<div><dt>From</dt><dd>${esc(mail.from)}</dd></div><div><dt>Subject</dt><dd><b data-edit="subject">${esc(mail.subject)}</b></dd></div>
+        ${o.files ? o.files(mail) : ''}</div>
+      ${mail.fields ? `<div class="row" style="margin-top:12px;align-items:center"><button type="button" class="btn small" data-m="edit" aria-pressed="false">Edit the wording</button><button type="button" class="btn small link" data-m="undo" hidden>Undo my changes</button></div><p class="meta" data-ml-how hidden style="margin:8px 0 0">Click any outlined line, or the subject, and type. The dates and totals come from the project, so change those there.</p>` : ''}
       <div class="mail-body" tabindex="0" aria-label="The email"></div>
       <label class="field" style="margin-top:12px">Add a note of your own (optional)<textarea id="ml-note" rows="2" maxlength="1500"></textarea></label>
-      ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'draft' ? 'This leaves a draft in Missive. Send it from there, then come back and tap “I sent it.”' : 'Email isn’t connected yet. Copy this into a new email, attach the files, send it, then tap “I sent it.”'}</p>`}
-      <div class="row" style="margin-top:12px">${mode === 'send' ? `<button class="btn primary" data-m="email">${end ? 'Send and finish' : 'Send'}</button>` : mode === 'draft' ? '<button class="btn primary" data-m="email">Put a draft in Missive</button>' : '<button class="btn primary" data-m="copy">Copy the email</button>'}
-        <button class="btn${mode === 'send' ? ' link' : ''}" data-m="hand">${mode === 'send' ? 'I sent it myself' : `I sent it${end ? ', finish' : ''}`}</button>${mode === 'hand' ? '' : '<button class="btn link" data-m="test">Send me a test</button>'}<button class="btn link" data-m="close">Not yet</button></div></div>`;
+      ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'test' ? 'Sending to clients isn’t switched on yet, but you can send yourself a test.' : 'Email isn’t connected yet.'} Copy this into a new email, ${o.attached ? 'attach the files, ' : ''}send it, then tap “I sent it.”</p>`}
+      <div class="row" style="margin-top:12px">${mode === 'send' ? `<button class="btn primary" data-m="email">${esc(o.send || 'Send')}</button>` : '<button class="btn primary" data-m="copy">Copy the email</button>'}
+        <button class="btn${mode === 'send' ? ' link' : ''}" data-m="hand">${mode === 'send' ? 'I sent it myself' : esc(o.did || 'I sent it')}</button>${mode === 'hand' ? '' : '<button class="btn link" data-m="test">Send me a test</button>'}<button class="btn link" data-m="close">Not yet</button></div></div>`;
     document.body.appendChild(bg);
     const box = bg.querySelector('.mail-body').attachShadow({ mode: 'open' }), note = bg.querySelector('#ml-note'); // on its own, so the page's styles don't change how it looks
-    const show = () => { box.innerHTML = mail.html; box.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener'; }); }; show();
+    // Rewording: what someone types is kept line by line in edits, and the server writes it into the email.
+    const edits = {}; let editing = false;
+    const lines = () => mail.fields ? [bg.querySelector('[data-edit=subject]'), ...box.querySelectorAll('[data-edit]')] : [];
+    const paint = () => lines().forEach(el => { const k = el.dataset.edit; if (k in edits) el.innerText = edits[k]; el.contentEditable = editing ? 'true' : 'false'; if (editing) { el.setAttribute('role', 'textbox'); el.setAttribute('aria-label', 'Reword this line'); } else { el.removeAttribute('role'); el.removeAttribute('aria-label'); } });
+    const changes = () => Object.keys(edits).filter(k => k in mail.fields).map(key => ({ key, was: mail.fields[key], now: edits[key] })), sending = () => ({ ...o.body, note: note.value.trim(), ...(mail.fields ? { edits: changes() } : {}) });
+    const undo = () => { const u = bg.querySelector('[data-m=undo]'); if (u) u.hidden = !Object.keys(edits).length; };
+    const typed = e => { const el = e.target.closest && e.target.closest('[data-edit]'); if (!el || !editing) return; const k = el.dataset.edit, v = el.innerText.replace(/\u00a0/g, ' ').trim(); if (v === mail.fields[k]) delete edits[k]; else edits[k] = v; undo(); };
+    const pasted = e => { if (!editing || !e.target.closest || !e.target.closest('[data-edit]')) return; e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); }; // words only, no formatting
+    [box, bg].forEach(x => { x.addEventListener('input', typed); x.addEventListener('paste', pasted); });
+    const show = () => { box.innerHTML = (mail.draft || mail.html) + '<style>[contenteditable=true]{outline:2px dashed #8fb3ac;outline-offset:3px;border-radius:3px;cursor:text}[contenteditable=true]:focus{outline:2px solid #b4553f}[contenteditable=true]:empty{display:inline-block;min-width:120px;min-height:1em}</style>'; box.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener'; }); paint(); }; show();
     let asked = Promise.resolve(), told = '';
-    const refresh = () => { const n = note.value.trim(); if (n === told) return asked; told = n; asked = api(`${path}?note=${encodeURIComponent(n)}`).then(m => { if (told === n) { mail = m; show(); } }).catch(e => { told = null; throw e; }); return asked; };
+    const refresh = () => { const n = note.value.trim(); if (n === told) return asked; told = n; asked = api(url(n)).then(m => { if (told === n) { mail = m; show(); } }).catch(e => { told = null; throw e; }); return asked; };
     let timer; note.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => refresh().catch(() => {}), 500); });
-    const close = () => { clearTimeout(timer); document.removeEventListener('keydown', esc1); bg.remove(); if (was && document.contains(was)) was.focus(); }, esc1 = e => { if (e.key === 'Escape') close(); };
+    const close = () => { clearTimeout(timer); document.removeEventListener('keydown', esc1); bg.remove(); if (was && document.contains(was)) was.focus(); }, safe = () => { if (!Object.keys(edits).length) return close(); toast('You have changes in this email. Tap “Not yet” to close it without them.'); }, esc1 = e => { if (e.key === 'Escape') safe(); }; // a stray click doesn't lose what they typed
     document.addEventListener('keydown', esc1); bg.querySelector('[data-m=close]').focus();
     bg.addEventListener('click', async e => {
-      if (e.target === bg) return close();
+      if (e.target === bg) return safe();
       const b = e.target.closest('[data-m]'), what = b && b.dataset.m; if (!what) return; if (what === 'close') return close();
       b.disabled = true;
       try {
-        if (what === 'pdf') { const f = await api(`/statement-pdf/${encodeURIComponent(sid)}/${encodeURIComponent(key)}`); saveFile(f.name, f.base64, 'application/pdf'); b.disabled = false; return; }
+        if (what === 'pdf') { const f = await o.pdf(); saveFile(f.name, f.base64, 'application/pdf'); b.disabled = false; return; }
+        if (what === 'edit') { editing = !editing; b.disabled = false; b.textContent = editing ? 'Done editing' : 'Edit the wording'; b.setAttribute('aria-pressed', editing); bg.querySelector('[data-ml-how]').hidden = !editing; paint(); const at = editing && box.querySelector('[data-edit]'); if (at) at.focus(); return; }
+        if (what === 'undo') { Object.keys(edits).forEach(k => delete edits[k]); b.disabled = false; bg.querySelector('[data-edit=subject]').textContent = mail.subject; show(); undo(); return; }
         if (what === 'copy') {
           await refresh();
-          try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mail.html], { type: 'text/html' }), 'text/plain': new Blob([mail.text], { type: 'text/plain' }) })]); } catch (err) { await navigator.clipboard.writeText(mail.text); }
-          b.disabled = false; return toast(`Copied. Send it to ${mail.to}${mail.cc.length ? ', with a copy to ' + mail.cc.join(', ') : ''}. Subject: ${mail.subject}`);
+          let mail_ = mail; if (o.preview && changes().length) mail_ = await api(o.preview, sending());
+          try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mail_.html], { type: 'text/html' }), 'text/plain': new Blob([mail_.text], { type: 'text/plain' }) })]); } catch (err) { await navigator.clipboard.writeText(mail_.text); }
+          b.disabled = false; return toast(`Copied. Send it to ${mail.to}${mail.cc.length ? ', with a copy to ' + mail.cc.join(', ') : ''}. Subject: ${mail_.subject}`);
         }
-        if (what === 'test') { const t = await api('/client-email/test', { auctionId: sid, payeeKey: key, kind, note: note.value.trim() }); b.disabled = false; return toast(`Test sent to ${t.to}. The client didn’t get anything.`); }
-        const r = await api('/client-email', { auctionId: sid, payeeKey: key, kind, how: what, note: note.value.trim() });
-        if (r.drafted) { b.disabled = false; b.textContent = 'Draft is in Missive ✓'; return toast('The draft is in Missive. Nothing has been sent yet.'); }
-        close(); if (S !== at) return; await payeeDone(r.row, end ? '' : 'Saved. We’ll remind you in 3 days if they don’t answer.');
+        if (what === 'test') { const t = await api(o.test, sending()); b.disabled = false; return toast(`Test sent to ${t.to}. The client didn’t get anything.`); }
+        const r = await api(o.post, { ...sending(), how: what });
+        close(); await o.done(r);
       } catch (err) { b.disabled = false; toast(err.message, true); }
     });
   }
@@ -1181,6 +1219,16 @@
         else if (!w.done) add(0.5, s, w.ready ? `${cap(what)} was never signed off${whose}` : lead ? `${lead} hasn’t ${w.started ? `finished ${what}. ${cap(left)}` : `started ${what}`}` : `${cap(what)} ${w.started ? `isn’t finished. ${cap(left)}` : 'was never started'}${whose}`, to);
         else if (w.notDone) add(3, s, `${w.notDone} thing${w.notDone === 1 ? '' : 's'} marked not done on ${what}`, to);
       });
+      // Calls to make, and emails the client is waiting on.
+      if (s.type !== 'consignment' && ph !== 'quotes') {
+        const mine_ = (data.Answers || []).filter(mine), t = today(), at = Mail.callState(s, mine_, t), f = Mail.facts(s, mine_), done = Mail.mark(mine_, 'closed'), since = n => C.isoDay(new Date(Date.now() - n * DAY));
+        if (at.due) add(2, s, `Call the client before photo day on ${weekday(at.photo)}${s.manager ? `. Assigned to ${s.manager}` : ''}`, '', 'Log the call');
+        else if (at.email) add(1.5, s, 'We left the client a message. The what to expect email is ready to send', '', 'Open it');
+        if (Mail.outOfDate(s, mine_, t).length) add(1.5, s, 'A date changed since we last emailed the client', '', 'Send the new dates');
+        if (ph === 'prep' && linked(s) && f.catalog && f.catalog <= t && f.catalog >= since(2) && !Mail.wasSent(Mail.mark(mine_, 'catalog'))) add(2, s, `The catalog ${f.catalog === t ? 'is due to the client today' : 'was due to the client ' + weekday(f.catalog)}`, '', 'Email it');
+        const eve = Mail.mark(mine_, 'pickup'); if (s.type !== 'consignment' && f.pickup && f.pickup === C.isoDay(new Date(Date.now() + DAY)) && C.answerOf(mine_, 'pickupMail').answer !== 'hold' && !(Mail.wasSent(eve) && (eve.card || {}).pickup === f.pickup)) add(eve && !Mail.wasSent(eve) ? 0.5 : 2, s, eve && !Mail.wasSent(eve) ? 'The pickup reminder email didn’t go out' : 'Pickup is tomorrow, and the client hasn’t had their reminder', '', 'Open it');
+        if (s.bidpathStatus === 'CLOSED' && f.close && f.close < t && f.close >= since(3) && !Mail.wasSent(done)) add(done ? 0.5 : 2, s, done ? 'The auction results email didn’t go out' : 'The client hasn’t been emailed their auction results', '', 'Open it');
+      }
       if (s.type !== 'consignment' && ph !== 'quotes' && ph !== 'payout') {
         const answers = (data.Answers || []).filter(mine), pd = C.dayOf(s.photoDate), t = today();
         if (C.isDay(pd) && pd > t && pd <= C.isoDay(new Date(Date.now() + 7 * DAY)) && !C.anyAnswer(answers, 'planning')) add(4, s, `Photo day is ${weekday(pd)}, and there are no planning notes yet`);
@@ -1254,6 +1302,7 @@
         ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}${s.type !== 'consignment' && s.stage !== 'estimate' ? inner('check', `Who the check goes to${s.checkTo && s.checkAddress ? '' : ' <span class="chip plain">Not entered</span>'}`, checkHtml(s)) : ''}</section>
         <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
+      ${est || lost ? '' : clientMailHtml(s)}
       ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${visitHtml(true)}${profileHtml()}</section>${estimateHtml()}` : ''}
       ${job ? stage('planning', planTitle(), visitHtml() + profileHtml() + planHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning') || C.anyAnswer(S.data.Answers, 'prep')) + stage('house', 'Photo day', `${walkHtml('walkphoto')}${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) + stage('pickup', 'Pickup day', lookupHtml(s) + walkHtml('walkpickup'), C.isDay(C.pickupDay(s)) && C.pickupDay(s) <= today()) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
@@ -1708,6 +1757,7 @@
       const on = pick.getAttribute('aria-pressed') !== 'true';
       pick.parentElement.querySelectorAll('[data-pick]').forEach(b => b.setAttribute('aria-pressed', String(on && b === pick)));
       saveAnswer(pick.closest('[data-ask]').dataset.ask, { answer: on ? pick.dataset.pick : '' });
+      if (pick.closest('[data-ask=photoCall]')) return redrawNews();
       const line = document.querySelector('#planning > summary'); if (line) line.innerHTML = planTitle();
       const how = document.getElementById('strategy'); if (how) how.innerHTML = strategy();
       const more = pick.closest('[data-ask]').querySelector('[data-when]');
@@ -1805,12 +1855,64 @@
     (r.notes || []).forEach(n => { if (!at.data.Notes.some(x => x.id === n.id)) at.data.Notes.push(n); });
     const el = document.getElementById('glance'); if (S !== at || !el) return;
     const s = at.data.Sales[0], put = (id, html) => { const x = document.getElementById(id); if (x) x.innerHTML = html; };
-    el.innerHTML = glanceHtml(s); put('card-sub', cardSub(s)); put('progress', progressHtml(s));
+    el.innerHTML = glanceHtml(s); redrawNews(); put('card-sub', cardSub(s)); put('progress', progressHtml(s));
     if (!editingNote) put('note-list', noteListHtml());
     if (r.row && (r.row.clientEmail || r.row.clientPhone)) { at.msgs = null; if (cardOpen.messages) loadMessages(); }
     if (!app.contains(document.activeElement) || !document.activeElement.closest('#card-details')) Saved.keep(() => put('details-box', detailsHtml(s)));
     if (r.notes && r.notes.length) toast('Updated from Slack.');
   }
+  // ---------- the emails a client gets before their payout (client-emails.js has the wording and the rules) ----------
+  let newsSetup = null, newsPeople = null;
+  const autoLine = on => on ? 'This sends itself the evening the auction closes, once every item has closed.' : 'This doesn’t send itself yet. After the auction closes, come back here to send it.';
+  const eveLine = on => on ? 'This sends itself at 9 a.m. the day before pickup.' : 'This doesn’t send itself yet. Come back here the day before pickup to send it.';
+  async function loadNews() { if (!newsSetup) newsSetup = await api('/client-mail'); return newsSetup; }
+  const sentLine = m => !m ? '' : Mail.wasSent(m) ? `<span class="chip ok">Sent</span> <span class="meta">To ${esc(m.to)}, ${stampAt(m.at)}${m.by === 'Automatic' ? ', by itself' : ` by ${esc(m.by)}`}</span>` : m.unsure ? '<span class="chip bad">Not sure it went out</span> <span class="meta">Look in Missive first. If it isn’t there, send it again.</span>' : '<span class="chip bad">Didn’t go out</span> <span class="meta">You can send it again.</span>';
+  function clientMailHtml(s) {
+    const A = S.data.Answers, t = today(), cons = s.type === 'consignment', over = s.bidpathStatus === 'CLOSED', call = Mail.callState(s, A, t), f = Mail.facts(s, A), m = k => Mail.mark(A, k), sent = k => Mail.wasSent(m(k)), changed = cons ? [] : Mail.outOfDate(s, A, t);
+    const button = (kind, label, main, more = '') => `<button type="button" class="btn ${main ? 'primary' : ''}" data-news="${kind}" ${more}>${label}</button>`, step = (title, body) => body ? `<li><b>${title}</b>${body}</li>` : '', line = (...x) => x.join('') && `<div class="row" style="align-items:center">${x.join('')}</div>`; // a step that's behind us with nothing sent drops off
+    const next = changed.length ? 'The client has old dates' : call.due ? 'Call the client before photo day' : call.email ? 'The photo day email is ready to send' : over && !cons && !sent('closed') && f.pickup >= t ? 'Auction results not sent yet' : '';
+    const asked = C.answerOf(A, 'photoCall'), hour = (k, name, v) => `<label class="field" data-ask="${k}">${name}<input type="time" data-pickup-hour="${k}" value="${v}"></label>`, h = Mail.hours(A);
+    const photo = !f.photo ? '<p class="meta">There’s no photo day yet.</p>' : (f.photo >= t || asked.answer ? `<div data-ask="photoCall" role="group" aria-label="${C.ASKED.photoCall[1]}"><p class="meta">${C.ASKED.photoCall[1]} Photo day is ${weekday(f.photo)}.</p>${tapsHtml(C.ASKED.photoCall[3], asked)}<div class="meta" data-ask-stamp>${askStamp(asked)}</div></div>` : '')
+      + line(sentLine(m('photo')), f.photo >= t ? button('photo', sent('photo') ? 'Send it again' : 'See the what to expect email', call.email) : '');
+    const why = Mail.problem('catalog', { sale: s, answers: A, today: t });
+    const catalog = why && !m('catalog') ? `<p class="meta">${why}</p>` : line(sentLine(m('catalog')), over || why ? '' : button('catalog', sent('catalog') ? 'Send it again' : 'Email the catalog', !sent('catalog') && f.catalog && f.catalog <= t) + button('catalog', 'Email an early look', false, 'data-still="1"')) + (over || why ? '' : '<p class="meta">Choose the early look when we’re still checking titles and descriptions.</p>');
+    const results = (cons ? `<div id="news-people">${peopleHtml()}</div>` : line(sentLine(m('closed')), over ? button('closed', sent('closed') ? 'See it again' : 'See the results email', !sent('closed')) : ''))
+      + (over ? '' : `<p class="meta" id="news-auto">${newsSetup ? autoLine(newsSetup.auto) : ''}</p><label class="tick"><input type="checkbox" data-news-hold ${C.answerOf(A, 'closedMail').answer === 'hold' ? 'checked' : ''}> Don’t send this one automatically</label>`);
+    const reminder = cons || !f.pickup || (f.pickup < t && !m('pickup')) ? '' : line(sentLine(m('pickup')), f.pickup >= t ? button('pickup', sent('pickup') ? 'Send it again' : 'See the pickup reminder', false) : '')
+      + (f.pickup > t && !sent('pickup') ? `<p class="meta" id="news-eve">${newsSetup ? eveLine(newsSetup.pickup) : ''}</p><label class="tick"><input type="checkbox" data-news-hold="pickupMail" ${C.answerOf(A, 'pickupMail').answer === 'hold' ? 'checked' : ''}> Don’t send this one automatically</label>` : '');
+    if (!newsSetup) loadNews().then(n => { const el = document.getElementById('news-auto'); if (el) el.textContent = autoLine(n.auto); const eve = document.getElementById('news-eve'); if (eve) eve.textContent = eveLine(n.pickup); }).catch(() => {});
+    return stage('client-mail', `Client updates${next ? ` <span class="meta">${next}</span>` : ''}`, `${changed.length ? `<div class="warnbox" style="margin-bottom:14px">${changed.map(c => `${esc(c.name)} is now ${esc(c.now)}. ${c.was ? `We told the client ${esc(c.was)}.` : 'The client hasn’t been told yet.'}`).join('<br>')}<div class="row" style="margin-top:8px">${button('card', 'Send the updated project card', true)}</div></div>` : ''}
+      ${cons ? '' : '<p class="meta" style="margin:0 0 14px">Emails to the client, and the call before photo day. Any other call goes in Project notes.</p>'}<ol class="news">${cons ? '' : step('Before photo day', photo) + step('When the catalog is ready', catalog)}${step(cons ? 'Each consignor’s results, after the auction closes' : 'After the auction closes', results)}${step('The day before pickup', reminder)}</ol>
+      ${cons || (f.pickup && f.pickup < t) ? '' : `<div class="part"><h3>Pickup times on the project card</h3><div class="row">${hour('pickupFrom', 'Buyers arrive from', h.from)}${hour('pickupTo', 'Until', h.to)}</div><p class="meta">${h.set ? 'Set for this project.' : 'These are the usual times. Change them if this pickup is different.'} The card says our team arrives an hour before.</p></div>`}`, !!next);
+  }
+  function peopleHtml() {
+    const s = S.data.Sales[0], p = newsPeople && newsPeople.id === S.id ? newsPeople : null;
+    if (s.bidpathStatus !== 'CLOSED') return '';
+    if (!p) return '<button type="button" class="btn" data-act="news-people">Show each consignor’s results</button>';
+    return `${p.why ? `<div class="warnbox">${esc(p.why)}</div>` : ''}<ul class="items">${p.people.map(x => `<li><span><b>${esc(x.name)}</b> <span class="meta">${x.sold} of ${x.of} sold, ${money(x.total)}. ${x.email ? esc(x.email) : 'No email address on file'}</span></span><span class="row" style="align-items:center">${sentLine(Mail.mark(S.data.Answers, 'closed', x.key))}${x.email && x.sold && !p.why ? `<button type="button" class="btn small" data-news="closed" data-who="${esc(x.key)}">See the email</button>` : ''}</span></li>`).join('')}</ul>`;
+  }
+  function redrawNews() { const el = document.getElementById('client-mail'); if (!el || !S) return; const open = el.open; el.outerHTML = clientMailHtml(S.data.Sales[0]); document.getElementById('client-mail').open = open; }
+  async function newsModal(kind, who, still) {
+    const at = S, had = Mail.mark(S.data.Answers, kind, who), more = { ...(who ? { who } : {}), ...(still ? { still: '1' } : {}) };
+    try { await loadNews(); if (myPending().length) await sendAnswers(); } catch (e) { return toast(e.message, true); } // the email is written from what's saved
+    return openMail({ setup: newsSetup, path: `/client-mail/${encodeURIComponent(S.id)}/${kind}`, extra: more, post: '/client-mail', test: '/client-mail/test', preview: '/client-mail/preview', body: { auctionId: S.id, kind, ...more, ...(kind === 'closed' && had ? { again: true } : {}) }, title: Mail.KINDS[kind],
+      files: m => `${had && Mail.wasSent(had) ? `<div><dt>Heads up</dt><dd>This already went to ${esc(had.to)}, ${stampAt(had.at)}.</dd></div>` : ''}${m.link ? `<div><dt>Check first</dt><dd><a href="${esc(m.link)}" target="_blank" rel="noopener">Open the catalog the client will see</a></dd></div>` : ''}`,
+      done: async r => { at.data.Answers = [...at.data.Answers.filter(a => a.key !== r.answer.key), r.answer]; toast('Saved.'); if (S === at) redrawNews(); } });
+  }
+  app.addEventListener('click', async e => {
+    const b = e.target.closest('[data-news]'); if (b) { b.disabled = true; await newsModal(b.dataset.news, b.dataset.who || '', !!b.dataset.still); b.disabled = false; return; }
+    const p = e.target.closest('[data-act=news-people]'); if (!p) return;
+    const at = S; p.disabled = true;
+    try { const r = await api(`/client-mail/${encodeURIComponent(at.id)}/people`); if (S !== at) return; newsPeople = { id: at.id, ...r }; const el = document.getElementById('news-people'); if (el) el.innerHTML = peopleHtml(); } catch (err) { p.disabled = false; toast(err.message, true); }
+  });
+  app.addEventListener('change', e => {
+    if (e.target.matches('[data-news-hold]')) return saveAnswer(e.target.dataset.newsHold || 'closedMail', { answer: e.target.checked ? 'hold' : '' });
+    if (!e.target.matches('[data-pickup-hour]')) return;
+    const [a, b] = ['pickupFrom', 'pickupTo'].map(k => document.querySelector(`[data-pickup-hour=${k}]`).value);
+    if (!Mail.isTime(a) || !Mail.isTime(b) || b <= a) return toast('Pickup has to end after it starts.', true);
+    saveAnswer('pickupFrom', { note: a }); saveAnswer('pickupTo', { note: b }); redrawNews();
+  });
+
   // ---------- who's responsible: picked from the people in Slack, so a reminder can reach them ----------
   let people = null;
   async function loadPeople() { if (people) return; people = []; try { const r = await api('/people'); people = r.people; tellSet = r.tell || null; fillTell(); } catch (e) { people = null; return; }
@@ -1936,18 +2038,18 @@
     cardOpen.contacts = true; rerender(); const el = document.getElementById(focus); if (el) { el.closest('form').scrollIntoView({ block: 'center' }); el.focus(); }
   }
 
-  // ----- emails, texts and calls: read live from Missive and Quo, never saved here -----
+  // ----- emails, texts and calls: read live from the help@ inbox and Quo, never saved here -----
   function messagesHtml() {
     const m = S.msgs;
     if (!m || m.loading) return '<p class="empty">Looking for messages…</p>';
     if (m.error) return `<p class="empty">${esc(m.error)}</p>`;
-    if (!m.on.missive && !m.on.quo) return '<p class="empty">Missive and Quo aren’t connected yet. Once they are, this client’s emails, texts and calls show up here.</p>';
+    if (!m.on.email && !m.on.quo) return '<p class="empty">Email and Quo aren’t connected yet. Once they are, this client’s emails, texts and calls show up here.</p>';
     const icon = { email: 'Email', text: 'Text', call: 'Call' }, all = S.allMsgs, items = all ? m.items : m.items.slice(0, 6);
-    const off = [!m.on.missive && 'Missive', !m.on.quo && 'Quo'].filter(Boolean);
+    const off = [!m.on.email && 'Email', !m.on.quo && 'Quo'].filter(Boolean);
     return `${m.problems.map(p => `<div class="warnbox">${esc(p)}</div>`).join('')}${items.map(x => `<div class="entry"><div class="entry-text">${safeLink(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.text)}</a>` : esc(x.text)}</div>
       <div class="meta"><span class="chip plain">${icon[x.kind]}</span> ${esc(x.who)}, ${stampAt(x.at)}${x.count > 1 ? `, ${x.count} messages` : ''}</div></div>`).join('') || `<p class="empty">${m.emails || m.phones ? 'Nothing found for this client’s email or phone.' : 'Add the client’s email or phone to find their messages.'}</p>`}
       ${!all && m.items.length > 6 ? `<button class="btn small" data-act="all-msgs">Show ${m.items.length - 6} more</button>` : ''}
-      ${off.length ? `<p class="meta">${off[0]} isn’t connected yet.</p>` : ''}`;
+      ${m.items.some(x => x.kind === 'email') ? '<p class="meta">Emails are the ones to and from help@ and thenest@. Open Missive to read them.</p>' : ''}${off.length ? `<p class="meta">${off[0]} isn’t connected yet.</p>` : ''}`;
   }
   async function loadMessages() {
     const at = S; at.msgs = { loading: true };
