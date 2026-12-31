@@ -19,6 +19,7 @@
 //   Item removals: staff decide how many items count and type the number in. The tier turns it into one fee.
 //   Full refund:   client paid on the original price if "client paid" is on, otherwise nothing.
 //   Partial:       client paid on the reduced price unless "pay on original" is on.
+//   Since 12/31/2026 a person picks one of three for every refund: client paid, not paid, or partly, with the price to pay on (payOn).
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PayoutMath = factory();
@@ -61,6 +62,15 @@
   function clientPaid(adj) {
     if (adj.clientPaid !== '' && adj.clientPaid != null) return truthy(adj.clientPaid);
     return defaultClientPaid(adj);
+  }
+  // What a person decided about the client: 'yes' (the original price), 'no' (nothing) or 'part', and the price they're paid on.
+  // Decisions made before payOn existed still read the way they were made.
+  function clientChoice(adj) {
+    if (adj.status !== 'classified') return { pick: '', price: null };
+    const orig = num(adj.origPrice) || 0, on = num(adj.payOn), paid = clientPaid(adj);
+    if (on !== null && !isNaN(on)) return { pick: on > 0 ? 'part' : 'no', price: r2(Math.max(0, on)) };
+    if (paid) return { pick: 'yes', price: orig };
+    return adj.kind === 'partial' ? { pick: 'part', price: num(adj.newPrice) || 0 } : { pick: 'no', price: 0 };
   }
   function adjAmount(adj) {
     const o = num(adj.origPrice) || 0, n = num(adj.newPrice) || 0;
@@ -135,10 +145,8 @@
     const current = sold ? (num(lot.price) || 0) : 0;
     if (!adj) return { price: current, adj: null, counted: sold };
     if (adj.status !== 'classified') return { price: current, adj, counted: sold, pending: true };
-    const paid = clientPaid(adj);
-    const orig = num(adj.origPrice) || 0, now = num(adj.newPrice) || 0;
-    if (adj.kind === 'partial') return { price: paid ? orig : now, adj, counted: true };
-    return { price: paid ? orig : 0, adj, counted: paid };
+    const c = clientChoice(adj);
+    return { price: c.price, adj, counted: c.pick !== 'no' };
   }
 
   function rateFor(payee) {
@@ -398,7 +406,7 @@
       text: 'Added automatically when the auction closed. Confirm the sale type and the client before paying out.' });
     adjs.filter(a => a.status !== 'classified').forEach(a => flags.push({
       kind: 'refund', blocking: true, lotNo: a.lotNo, amount: adjAmount(a),
-      text: `Lot ${a.lotNo}: ${a.kind === 'partial' ? 'price lowered' : 'refunded in full'}, needs a reason`,
+      text: `Lot ${a.lotNo}: ${a.kind === 'partial' ? 'price lowered' : 'refunded in full'}. Is the client still paid?`,
     }));
     adjs.filter(a => a.status === 'classified' && a.reason !== 'unpaid' && adjAmount(a) >= HIGH_VALUE && !truthy(a.highValueOk)).forEach(a => flags.push({
       kind: 'highValue', blocking: true, lotNo: a.lotNo, amount: adjAmount(a),
@@ -481,6 +489,6 @@
     return '';
   }
 
-  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, newTerms, staffRate, lotFeeId, sortRate, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
+  return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, newTerms, staffRate, lotFeeId, sortRate, feeStatus, lotClass, defaultClientPaid, clientPaid, clientChoice, adjAmount, payeeKeyFor, isGS,
     money, parseRefundNotes, unreadRefundNotes, staffNote, refundNoteList, suggestReason, r2, truthy };
 });
