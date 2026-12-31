@@ -108,6 +108,11 @@ input[type=tel],input[type=url]{border:1px solid var(--rule);border-radius:9px;p
 .also{margin-top:8px;border-top:1px solid var(--rule);padding-top:6px}.field.inline{display:flex;align-items:center;gap:6px}.step-head{margin:18px 0 0;padding:5px 10px;background:var(--tint);border-radius:4px;color:var(--teal-ink)}.step-head+.entry{border-top:none;margin-top:0}
 .pick{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:center}.pick>input{width:auto}.pick>.meta{grid-column:2}
 @media (max-width:640px){.card-row,.glance{grid-template-columns:1fr}.dates{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}}
+/* Consignment */
+.cg-steps{grid-template-columns:repeat(auto-fit,minmax(165px,1fr))}.cg-steps .stat{text-align:left;cursor:pointer;display:block}.cg-steps .stat span{display:block}.cg-steps .stat:hover{border-color:var(--teal)}.cg-steps .stat[aria-pressed=true]{border-color:var(--button);background:var(--sel)}
+.cg-dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px 14px;margin:12px 0}.cg-dates .label,.cg-dates b{display:block}
+.cg-list,.cg-list>li{grid-template-columns:minmax(0,1fr)}.cg-list select{max-width:100%}.cg td{vertical-align:middle}.cg select{padding:4px 8px;font-size:14px}.cg-note{min-width:170px;font-size:14px}.cg-list .row{margin-top:6px}.cg-tick{color:var(--ok);margin-right:6px}.cg-list input[type=date]{width:150px}
+.cg-picks{border:1px solid var(--rule);border-radius:12px;padding:8px 14px;margin:0;max-height:240px;overflow:auto}a.cg-link{background:var(--panel);border-radius:18px;padding:12px 20px;border:none}
 a.stat{color:var(--ink);text-decoration:none}a.stat:hover{border-color:var(--teal)}
 .todo{display:grid;gap:1px;padding:10px 0;border-top:1px solid var(--rule);color:var(--ink);text-decoration:none}.todo:hover b{text-decoration:underline}.todo span{color:var(--muted);font-size:13.5px}.todo .late{color:var(--bad)}h2+.todo{border-top:none}.todo span.btn{justify-self:start;margin-top:6px;color:var(--navy);min-height:38px;display:inline-flex;align-items:center}
 .tools{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}.tool{display:flex;border:none;border-radius:14px;background:var(--tint)}.tool a{flex:1;padding:11px 14px;color:var(--ink);text-decoration:none;min-width:0}.tool a:hover b{text-decoration:underline}.tool b,.tool .meta{display:block}
@@ -230,6 +235,7 @@ dialog.bp-again .login-form{display:grid;gap:12px;margin:12px 0}
 <script src="payout-steps.js"></script>
 <script src="client-emails.js"></script>
 <script src="save-note.js"></script>
+<script src="consignment.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

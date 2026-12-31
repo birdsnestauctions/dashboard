@@ -48,16 +48,16 @@
     return json;
   }
   const save = (tab, rows) => api('/save', { tab, rows });
-  function signOut(msg) { document.querySelectorAll('.bp-bar,.bp-again').forEach(x => x.remove()); session = null; me = null; P = null; if (profitPage) profitPage.clear(); store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
+  function signOut(msg) { document.querySelectorAll('.bp-bar,.bp-again').forEach(x => x.remove()); session = null; me = null; P = null; if (profitPage) profitPage.clear(); if (consPage) consPage.clear(); store.set('bna_payout_session', null); store.set('bna_payout_user', null); renderLogin(msg); }
   function loading(text) { app.innerHTML = nav() + `<div class="wrap"><p class="sub">${esc(text || 'Loading…')}</p></div>`; }
   function fail(e) { if (e.status === 401 && !session) return; // the sign-in form is already showing
     app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div><p><button class="btn" data-act="reload">Try again</button></p></div>`; }
 
-  const TABS = [['', 'Home'], ['quotes', 'Quotes'], ['cards', 'Projects'], ['cleanout', 'Cleanout'], ['payout', 'Payout']];
+  const TABS = [['', 'Home'], ['quotes', 'Quotes'], ['cards', 'Projects'], ['cleanout', 'Cleanout'], ['consignment', 'Consignment'], ['payout', 'Payout']];
   // Example walkthrough items never show in the live tool, only in the practice copy. The real lists turn them on.
   const walksOn = k => !window.Scorecard.WALKS[k].example || !!window.PRACTICE;
   const FORMS = ['visit', 'walkphoto', 'walkpickup'];
-  const tabOf = s => { const k = window.Scorecard.phaseOf(s); return TABS.find(t => t[0] === k) || TABS[2]; };
+  const tabOf = s => { if (s.type === 'consignment') return TABS.find(t => t[0] === 'consignment'); const k = window.Scorecard.phaseOf(s); return TABS.find(t => t[0] === k) || TABS[2]; };
   function nav() {
     const at = decodeURIComponent(location.hash.slice(1)).split('/')[0];
     const on = ['card', 'sale', 'statement', 'pickup', ...FORMS].includes(at) ? (S ? tabOf(S.data.Sales[0])[0] : '-') : at === 'refunds' || at === 'paid' ? 'payout' : at === 'prep' || at === 'live' ? 'cards' : at;
@@ -160,11 +160,8 @@
       ${clear.length ? `<div class="needs"><span class="chip ok">Checked, all clear</span> ${clear.map(d => `<a href="#sale/${esc(d.auctionId)}">${esc(d.name)}</a> <span class="meta">${stampAt(d.checkedAt)}</span>`).join(', ')}</div>` : ''}
       ${list.length ? '' : '<p class="empty">No auctions are waiting on a payout.</p>'}</section>`;
   }
-  async function renderPayouts() {
-    loading('Loading payouts…');
-    let data, asks;
-    try { [data, asks] = await Promise.all([api('/overview'), api('/decisions').catch(e => { if (e.status === 401) throw e; return null; })]); } catch (e) { return fail(e); }
-    const sales = data.Sales.filter(s => window.Scorecard.phaseOf(s) === 'payout');
+  // The table of what's waiting to be paid. Payout shows the estate sales in it, and Consignment shows the consignments.
+  function payoutTable(data, sales) {
     let total = 0, late = 0, lateN = 0, soon = 0, soonN = 0, owed = 0, open = 0, checks = 0;
     // One line for each consignor on a consignment auction. BNA's own items don't get one.
     const consignorRow = (s, p) => {
@@ -189,6 +186,18 @@
         <td style="white-space:nowrap">${d.target ? fmtShort(d.target) : '—'}<br>${d.chip}<div class="meta">${esc(d.why)}</div></td>
         <td><div style="font-weight:500">${cons.length ? `${paidN} of ${dueN.length} paid` : esc(st.text)}</div>${cons.length ? (Number(s.openCount) ? `<div class="meta">${esc(st.text)}</div>` : '') : `<div class="steps">${[1, 2, 3].map(i => `<i class="${i < st.n ? 'on' : ''}"></i>`).join('')}</div>`}</td></tr>${cons.map(p => consignorRow(s, p)).join('')}` };
     }).sort((a, b) => a.days - b.days);
+    return { total, late, lateN, soon, soonN, owed, open, checks, html: `<div class="tbl"><table>
+        <thead><tr><th>Sale</th><th>Closed</th><th class="r">Sold for</th><th class="r">Owed by buyers</th><th class="r">Est. payout</th><th class="r">Checks</th><th>Mail by</th><th>Stage</th></tr></thead>
+        <tbody>${rows.map(r => r.html).join('') || '<tr><td colspan="8" class="empty" style="padding:16px">No closed sales waiting on a payout.</td></tr>'}</tbody>
+      </table></div>` };
+  }
+  async function renderPayouts() {
+    loading('Loading payouts…');
+    let data, asks;
+    try { [data, asks] = await Promise.all([api('/overview'), api('/decisions').catch(e => { if (e.status === 401) throw e; return null; })]); } catch (e) { return fail(e); }
+    // The totals cover everything we have to pay, so the cash set aside is right. Consignments are listed on their own page.
+    const sales = data.Sales.filter(s => C.phaseOf(s) === 'payout'), cons = sales.filter(s => s.type === 'consignment'), { total, late, lateN, soon, soonN, owed, open, checks } = payoutTable(data, sales);
+    const theirs = new Set(cons.map(s => String(s.auctionId))), consAsks = (asks || []).filter(d => theirs.has(String(d.auctionId))).reduce((n, d) => n + d.items.length, 0);
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><h1>Payout</h1><div class="sub">Checks are due 28 days after pickup.</div></div>
         <div class="row"><a class="btn" href="#refunds">Refunds</a><a class="btn" href="#paid">Finished payouts</a><button class="btn" data-act="add-sale">Add from BidPath</button></div></div>
@@ -199,11 +208,9 @@
         <div class="stat ${owed ? 'bad' : ''}"><div class="label">Still owed by buyers</div><div class="v">${money(owed)}</div><div class="n">Collect before paying out</div></div>
         <div class="stat"><div class="label">Decisions to make</div><div class="v">${open}</div><div class="n">Holding up a payout</div></div>
       </section>
-      ${decisionsHtml(asks)}
-      <section class="panel" style="padding:12px 0 0"><h2 style="padding:0 16px">Pending payouts</h2><div class="tbl"><table>
-        <thead><tr><th>Sale</th><th>Closed</th><th class="r">Sold for</th><th class="r">Owed by buyers</th><th class="r">Est. payout</th><th class="r">Checks</th><th>Mail by</th><th>Stage</th></tr></thead>
-        <tbody>${rows.map(r => r.html).join('') || '<tr><td colspan="8" class="empty" style="padding:16px">No closed sales waiting on a payout.</td></tr>'}</tbody>
-      </table></div></section>
+      ${cons.length ? `<a class="todo cg-link" href="#consignment"><b>Consignment</b><span>${cons.length} closed auction${cons.length === 1 ? '' : 's'}, about ${money(cons.reduce((n, s) => n + (Number(s.estPayout) || 0), 0))} to pay out${consAsks ? `, ${consAsks} decision${consAsks === 1 ? '' : 's'} to make` : ''}. Counted in the totals above.</span><span class="btn small">Open Consignment</span></a>` : ''}
+      ${decisionsHtml(asks && asks.filter(d => !theirs.has(String(d.auctionId))))}
+      <section class="panel" style="padding:12px 0 0"><h2 style="padding:0 16px">Pending payouts</h2>${payoutTable(data, sales.filter(s => s.type !== 'consignment')).html}</section>
       <p class="meta">Looking for one that’s already paid? See <a href="#paid">Finished payouts</a>.</p>
       <p class="meta">Estimates update each time a sale is opened, and every morning.</p></div>`;
   }
@@ -216,8 +223,7 @@
         <fieldset style="border:none;padding:0;margin:0;display:flex;gap:16px;flex-wrap:wrap"><legend class="label" style="margin-bottom:4px">Where is it now?</legend>
           <label><input type="radio" name="ns-stage" value="estimate" checked> Quote</label><label><input type="radio" name="ns-stage" value="prep"> Contract signed</label></fieldset>
         <label class="field" for="ns-name">Street and town<input type="text" id="ns-name" required placeholder="e.g. 12 Oak St, Derry"></label>
-        <fieldset style="border:none;padding:0;margin:0;display:flex;gap:16px;flex-wrap:wrap"><legend class="label" style="margin-bottom:4px">Type</legend>
-          <label><input type="radio" name="ns-type" value="estate" checked> Estate sale</label><label><input type="radio" name="ns-type" value="consignment"> Consignment</label></fieldset>
+        <p class="meta" style="margin:0">For an estate sale. Consignors and consignment auctions start on the <a href="#consignment" data-close>Consignment</a> page.</p>
         <div class="row"><label class="field" for="ns-client">Client name<input type="text" id="ns-client"></label><label class="field" for="ns-email">Client email<input type="email" id="ns-email"></label><label class="field" for="ns-phone">Client phone<input type="tel" id="ns-phone"></label></div>
         <div class="row"><label class="field" for="ns-photo">Photo day<input type="date" id="ns-photo"></label></div>
         <div class="row" style="align-items:center"><label><input type="checkbox" id="ns-clean"> This job includes a cleanout</label>
@@ -231,8 +237,8 @@
       e.preventDefault();
       const b = document.getElementById('ns-go'); b.disabled = true;
       try {
-        const day = document.getElementById('ns-photo').value, talk = day && bg.querySelector('input[name=ns-stage]:checked').value === 'estimate' && bg.querySelector('input[name=ns-type]:checked').value === 'estate';
-        const r = await api('/create', { name: document.getElementById('ns-name').value.trim(), type: bg.querySelector('input[name=ns-type]:checked').value,
+        const day = document.getElementById('ns-photo').value, talk = day && bg.querySelector('input[name=ns-stage]:checked').value === 'estimate';
+        const r = await api('/create', { name: document.getElementById('ns-name').value.trim(), type: 'estate',
           clientName: document.getElementById('ns-client').value.trim(), clientEmail: document.getElementById('ns-email').value.trim(),
           photoDate: talk ? '' : document.getElementById('ns-photo').value,
           stage: bg.querySelector('input[name=ns-stage]:checked').value, address: document.getElementById('ns-name').value.trim(), clientPhone: document.getElementById('ns-phone').value.trim(),
@@ -276,7 +282,7 @@
       const btn = document.getElementById('add-go'); btn.disabled = true; btn.textContent = 'Pulling lots from BidPath…';
       try {
         const r = await api('/sync', { auctionId: id, type, clientName: document.getElementById('add-name').value.trim(), clientEmail: document.getElementById('add-email').value.trim() });
-        close(); toast(`Pulled ${r.synced} lots.`); location.hash = '#sale/' + id;
+        close(); toast(`Pulled ${r.synced} lots.`); location.hash = (type === 'consignment' ? '#card/' : '#sale/') + id;
       } catch (err) { btn.disabled = false; btn.textContent = 'Add and pull lots'; toast(err.message, true); }
     });
   }
@@ -344,9 +350,9 @@
       : !closed ? `Sale ${esc(sale.saleNo)} · ${sale.bidpathStatus === 'UPCOMING' ? 'upcoming' : 'live'} in BidPath · closes ${fmtDate(sale.closeDate)}`
       : `Sale ${esc(sale.saleNo)} · closed ${fmtDate(sale.closeDate)} · mail by ${d.target ? fmtDate(d.target) : '—'} ${d.chip}${d.why ? ` · ${d.why}` : ''}`;
     app.innerHTML = nav() + `<div class="wrap">
-      <div class="head"><div><a href="#payout" class="meta">← Payout</a><h1>${esc(sale.name)}</h1>
+      <div class="head"><div><a href="#${sale.type === 'consignment' ? 'consignment' : 'payout'}" class="meta">← ${sale.type === 'consignment' ? 'Consignment' : 'Payout'}</a><h1>${esc(sale.name)}</h1>
         ${sale.presaleName && sale.presaleName !== sale.name ? `<div class="meta">${esc(sale.presaleName)}</div>` : ''}<div class="sub">${sub}</div></div>
-        <div class="row"><a class="btn" href="#card/${esc(S.id)}">Project page</a>${closed ? `<a class="btn" href="#pickup/${esc(S.id)}">Pickup</a>` : ''}${pre ? '' : `<button class="btn" data-act="sync">Refresh from BidPath</button>${closed && sale.stage !== 'paid' ? '<button class="btn" data-act="paid-outside">Paid outside the portal</button>' : ''}`}${closed && !cons ? `<a class="btn primary" href="#statement/${esc(S.id)}/CLIENT">Print payout summary</a>` : ''}</div></div>
+        <div class="row"><a class="btn" href="#card/${esc(S.id)}">${sale.type === 'consignment' ? 'Auction page' : 'Project page'}</a>${closed ? `<a class="btn" href="#pickup/${esc(S.id)}">Pickup</a>` : ''}${pre ? '' : `<button class="btn" data-act="sync">Refresh from BidPath</button>${closed && sale.stage !== 'paid' ? '<button class="btn" data-act="paid-outside">Paid outside the portal</button>' : ''}`}${closed && !cons ? `<a class="btn primary" href="#statement/${esc(S.id)}/CLIENT">Print payout summary</a>` : ''}</div></div>
       ${sale.stage === 'paid' && sale.paidOutside === 'yes' ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid outside the portal${sale.paidOutsideNote ? ': ' + esc(sale.paidOutsideNote) : ''}. Kept here for reference.</div>` : ''}
       <div id="paid-outside"></div>
       ${hasCleanout(sale) ? cleanoutHtml(sale) : ''}
@@ -461,7 +467,7 @@
       <label class="field" for="st-email">Client email<input type="email" id="st-email" data-sale="clientEmail" value="${esc(sale.clientEmail)}"></label>` : ''}
       <label class="field" for="st-sname">Sale name<input type="text" id="st-sname" data-sale="name" value="${esc(sale.name)}"></label>
       ${hasCleanout(sale) ? '' : '<button class="btn" data-act="add-cleanout">Add a cleanout</button>'}
-      <span class="meta">${est ? 'Client gets 50% up to $10,000 of sales and 65% above. Gold & Silver 65%, vehicles 90%; both count toward the $10,000.' : `50% to each consignor, Gold & Silver 65%, vehicles 90%, staff ${staffPct(sale)}%.${M.newTerms(sale) ? ` $${M.FEES.perLot.unit} for every lot, sold or not, unless it’s waived for that consignor. Staff pay it only if we list their items for them.` : ''}`}</span></div></section>`;
+      <span class="meta">${est ? 'Client gets 50% up to $10,000 of sales and 65% above. Gold & Silver 65%, vehicles 90%; both count toward the $10,000.' : `50% to each consignor, Gold & Silver 65%, vehicles 90%, staff ${staffPct({ closeDate: C.closeDay(sale) })}%.${M.newTerms({ closeDate: C.closeDay(sale) }) ? ` $${M.FEES.perLot.unit} for every lot, sold or not, unless it’s waived for that consignor. Staff pay it only if we list their items for them.` : ''}`}</span></div></section>`;
   }
 
   // ----- cleanout -----
@@ -1033,13 +1039,14 @@
   const byOldest = list => list.slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   const inPhase = (sales, k) => sales.filter(s => s.stage !== 'lost' && C.phaseOf(s) === k);
   let waiting = []; // projects with no Slack channel yet, so a new channel can pick up where one left off
-  const setWaiting = sales => { waiting = sales.filter(s => s.stage === 'estimate' || (s.stage === 'prep' && !s.slackFile && isPresale(s) && s.type !== 'consignment')); };
+  const setWaiting = sales => { waiting = sales.filter(s => s.type !== 'consignment' && (s.stage === 'estimate' || (s.stage === 'prep' && !s.slackFile && isPresale(s)))); };
+  const estates = sales => sales.filter(s => s.type !== 'consignment'); // consignments have a page of their own
   const NEW_BUTTONS = '<div class="row"><button class="btn primary" data-act="new-card">New project</button><button class="btn" data-act="card-slack-new">Start from Slack</button></div>';
 
   async function renderCards() {
     loading('Loading projects…');
     let data; try { data = await api('/overview'); } catch (e) { return fail(e); }
-    const line = s => cardLine(s, data), all = data.Sales;
+    const line = s => cardLine(s, data), all = estates(data.Sales);
     const active = bySoonest(all.filter(isActive)), closed = all.filter(s => s.stage === 'paid' || (!isDone(s) && isClosed(s))).sort((x, y) => String(C.closeDay(y)).localeCompare(String(C.closeDay(x)))), gone = all.filter(s => s.stage === 'lost'), ests = byOldest(inPhase(all, 'quotes'));
     setWaiting(all);
     app.innerHTML = nav() + `<div class="wrap">
@@ -1050,7 +1057,7 @@
       ${closed.length ? `<details class="panel fold" id="closed-list" data-group><summary>Closed auctions (${closed.length})</summary><div><p class="meta" style="margin-top:0">Every project whose auction is over, from cleanout and payout through paid. Newest first.</p><label class="field" for="closed-q" style="margin-bottom:8px">Search closed auctions<input type="search" id="closed-q" placeholder="Street, town, client, phone or sale number" autocomplete="off"></label>${closed.map(s => cardLine(s, data, false)).join('')}<p class="empty" id="closed-none" hidden>No closed auction matches that.</p></div></details>` : ''}
       <section class="panel" data-group hidden><h2>Quotes</h2>${ests.map(s => cardLine(s, data, true)).join('')}</section>
       <section class="panel" data-group hidden><h2>Deleted quotes</h2>${gone.map(line).join('')}</section>
-      <p class="meta" id="card-none" hidden>Nothing matches that. Try the street name or the client’s last name.</p>
+      <p class="meta" id="card-none" hidden>Nothing matches that. Try the street name or the client’s last name. Consignors are on the <a href="#consignment">Consignment</a> page.</p>
       ${ests.length ? `<p class="meta">${ests.length} open quote${ests.length === 1 ? ' is' : 's are'} under <a href="#quotes">Quotes</a>. A quote joins this list once the contract is signed.</p>` : ''}</div>`;
     showNewSlack();
     // Bring linked projects up to date with Slack, then show the new dates unless someone is already searching.
@@ -1075,7 +1082,7 @@
   async function renderPhase(k) {
     loading('Loading projects…');
     let data; try { data = await api('/overview'); } catch (e) { return fail(e); }
-    const list = inPhase(data.Sales, k), gone = k === 'quotes' ? data.Sales.filter(s => s.stage === 'lost') : [];
+    const list = inPhase(estates(data.Sales), k), gone = k === 'quotes' ? estates(data.Sales).filter(s => s.stage === 'lost') : [];
     setWaiting(data.Sales);
     app.innerHTML = nav() + `<div class="wrap"><div class="head"><div><h1>${C.PHASES[k]}</h1><div class="sub">${PHASE_TEXT[k][0]}</div></div>${k === 'cleanout' ? '' : NEW_BUTTONS}</div>
       <section class="panel"><h2>${list.length} project${list.length === 1 ? '' : 's'}</h2>${(k === 'quotes' ? byOldest(list) : bySoonest(list)).map(s => cardLine(s, data)).join('') || `<p class="empty">${PHASE_TEXT[k][1]}</p>`}</section>
@@ -1251,16 +1258,16 @@
     loading('Loading…');
     let data; try { data = await api('/overview'); } catch (e) { return fail(e); }
     homeLinks = (data.Links || []).filter(l => l.removed !== 'yes');
-    const todo = toDo(data), t = today(), week = C.isoDay(new Date(Date.now() + 7 * DAY)), shown = allToDo ? todo : todo.slice(0, 6);
+    const jobs = estates(data.Sales), people = window.Consignment.people(data), todo = [...toDo(data), ...window.Consignment.toDo(data, weekday)].sort((a, b) => a.rank - b.rank), t = today(), week = C.isoDay(new Date(Date.now() + 7 * DAY)), shown = allToDo ? todo : todo.slice(0, 6);
     const soon = data.Sales.filter(s => !isDone(s) && s.stage !== 'estimate').flatMap(s => CARD_DATES.map(k => [cardDate(s, k), k, s])).filter(([d]) => C.isDay(d) && d >= t && d <= week).sort((a, b) => a[0].localeCompare(b[0]));
-    const unsigned = inPhase(data.Sales, 'quotes').filter(s => (C.contractState(s) || {}).state === 'unsigned').length;
-    const pay = inPhase(data.Sales, 'payout'), owed = pay.reduce((a, s) => a + (Number(s.estPayout) || 0), 0);
-    const count = k => inPhase(data.Sales, k).length, active = data.Sales.filter(isActive).length;
+    const unsigned = inPhase(jobs, 'quotes').filter(s => (C.contractState(s) || {}).state === 'unsigned').length;
+    const pay = inPhase(jobs, 'payout'), owed = pay.reduce((a, s) => a + (Number(s.estPayout) || 0), 0);
+    const count = k => inPhase(jobs, k).length, active = jobs.filter(isActive).length, consOn = window.Consignment.auctions(data).filter(isActive).length, consAt = people.filter(p => window.Consignment.stepOf(p, data) !== 'done').length;
     const tile = (k, v, n) => `<a class="stat" href="#${k}"><div class="label">${TABS.find(t => t[0] === k)[1]}</div><div class="v">${v}</div><div class="n">${n}</div></a>`;
     const pickNow = pickupsHtml(data);
     app.innerHTML = nav() + `<div class="wrap">${pickNow}
       <div class="head"><div><h1>Home</h1><div class="script">${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div></div><div class="row"><a class="btn" href="#cards">Find a project</a><button class="btn primary" data-act="new-card">New project</button></div></div>
-      <section class="stats phases">${tile('quotes', count('quotes'), unsigned ? `${unsigned} waiting on a signature` : 'None waiting')}${tile('cards', active, `Active, ${count('live')} live now`)}${tile('cleanout', count('cleanout'), 'After the auction closes')}${tile('payout', count('payout'), pay.length ? `About ${money(owed)} to pay out` : 'Nothing to pay out')}</section>
+      <section class="stats phases">${tile('quotes', count('quotes'), unsigned ? `${unsigned} waiting on a signature` : 'None waiting')}${tile('cards', active, `Active, ${count('live')} live now`)}${tile('cleanout', count('cleanout'), 'After the auction closes')}${tile('consignment', consAt, `Consignors, ${consOn} auction${consOn === 1 ? '' : 's'} coming up`)}${tile('payout', count('payout'), pay.length ? `About ${money(owed)} to pay out` : 'Nothing to pay out')}</section>
       <div class="two"><section class="panel" id="todo"><h2>Needs attention</h2>${shown.map(x => `<a class="todo" href="${esc(x.to)}"><b>${esc(x.s.name)}</b><span class="${x.rank < 2 ? 'late' : ''}">${esc(x.text)}</span>${x.fix ? `<span class="btn small">${x.fix}</span>` : ''}</a>`).join('') || '<p class="empty">Nothing right now.</p>'}${todo.length > shown.length ? `<button class="btn small" data-act="all-todo" style="margin-top:10px">Show ${todo.length - shown.length} more</button>` : ''}</section>
         <div style="display:grid;gap:18px;align-content:start"><section class="panel" id="live-now"><h2>Auctions</h2><p class="empty">Checking BidPath…</p></section>
         <section class="panel"><h2>Next 7 days</h2>${soon.map(([d, k, s]) => `<a class="todo" href="#card/${esc(s.auctionId)}"><b>${weekday(d)}</b><span>${C.DATES[k]}, ${esc(s.name)}</span></a>`).join('') || '<p class="empty">Nothing scheduled.</p>'}</section></div></div>
@@ -1283,10 +1290,15 @@
   }
 
   let noteDraft = { id: '', text: '', kind: '' }, editingNote = null, cardOpen = {};
-  async function renderCard(id) {
+  // What the Consignment tab (consignment.js) borrows from here, so there's one copy of each.
+  let consPage = null;
+  const consignment = () => consPage = consPage || window.Consignment.page({ api, save, esc, app, nav, toast, money, weekday, today, loading, fail, stampAt, payoutTable, decisions: decisionsHtml, saleToDo: toDo, payStep: p => Steps.stepOf(p).text.toLowerCase(),
+    current: () => S, redraw: () => rerender(), me: () => (me ? me.name : ''), notes: notesHtml, followUp: followUpHtml, after: () => { loadPeople(); land(); } });
+  async function renderCard(id, keep) {
     if (!S || S.id !== String(id)) { loading('Loading project…'); try { await loadSale(id); } catch (e) { return fail(e); } }
     else recompute();
     if (noteDraft.id !== S.id) { noteDraft = { id: S.id, text: '', kind: '' }; sorting = usingDeposit = null; editingNote = null; editContact = null; newSigner = false; cardOpen = {}; }
+    if (window.Consignment.isPerson(S.data.Sales[0])) return consignment().person(S, keep);
     const s = S.data.Sales[0], est = s.stage === 'estimate', lost = s.stage === 'lost', step = C.stepOf(s), job = !est && !lost && s.type !== 'consignment';
     app.innerHTML = nav() + `<div class="wrap">
       <div><a href="#${(cameFrom || tabOf(s))[0]}" class="meta">← ${(cameFrom || tabOf(s))[1]}</a>
@@ -1296,9 +1308,10 @@
       ${contractHtml(s)}
       ${lost ? '<div class="warnbox head" style="align-items:center"><span>This quote was deleted.</span><button class="btn small" data-act="card-reopen">Put it back</button></div>' : ''}
       <div class="top-two"><section class="panel"><div id="glance">${glanceHtml(s)}</div>${job ? `<div id="leads" class="leads">${leadsHtml(s)}</div>` : ''}
-        ${inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`)}${inner('contacts', 'Contacts', contactsHtml())}${inner('details', 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}${s.type !== 'consignment' && s.stage !== 'estimate' ? inner('check', `Who the check goes to${s.checkTo && s.checkAddress ? '' : ' <span class="chip plain">Not entered</span>'}`, checkHtml(s)) : ''}</section>
-        <section class="panel" id="notes"><h2>Project notes</h2>${notesHtml()}</section></div>
+        ${s.type === 'consignment' ? '' : inner('messages', 'Emails, texts and calls', `<div id="message-list">${messagesHtml()}</div>`) + inner('contacts', 'Contacts', contactsHtml())}${inner('details', s.type === 'consignment' ? 'Edit auction details' : 'Edit project details or primary contact', `<div id="details-box">${detailsHtml(s)}</div>`)}${s.type !== 'consignment' && s.stage !== 'estimate' ? inner('check', `Who the check goes to${s.checkTo && s.checkAddress ? '' : ' <span class="chip plain">Not entered</span>'}`, checkHtml(s)) : ''}</section>
+        <section class="panel" id="notes"><h2>${s.type === 'consignment' ? 'Notes' : 'Project notes'}</h2>${notesHtml()}</section></div>
       <div id="follow-up">${followUpHtml()}</div>
+      ${s.type === 'consignment' ? '<div id="cg-on" style="display:grid;gap:18px"></div>' : ''}
       ${est || lost ? '' : clientMailHtml(s)}
       ${est && s.type !== 'consignment' ? `<section class="panel" id="property"><h2>About the property</h2>${visitHtml(true)}${profileHtml()}</section>${estimateHtml()}` : ''}
       ${job ? stage('planning', planTitle(), visitHtml() + profileHtml() + planHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning') || C.anyAnswer(S.data.Answers, 'prep')) + stage('house', 'Photo day', `${walkHtml('walkphoto')}${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) + stage('pickup', 'Pickup day', lookupHtml(s) + walkHtml('walkpickup'), C.isDay(C.pickupDay(s)) && C.pickupDay(s) <= today()) : ''}
@@ -1311,6 +1324,7 @@
     if (s.slackFile && s.stage !== 'paid' && (!S.follow || old)) followSlack();
     if (cardOpen.messages && !S.msgs) loadMessages();
     if (document.getElementById('est-out')) loadEstimate();
+    if (document.getElementById('cg-on')) consignment().onAuction(S);
     loadPeople(); land();
   }
   function land() { if (!jump) return; const to = document.getElementById(jump); jump = ''; if (to) { if (to.tagName === 'DETAILS') to.open = true; to.scrollIntoView(); } }
@@ -1443,9 +1457,9 @@
   // One bar for the whole job. It turns red, and says why, when something is holding the project up.
   function progressHtml(s) {
     if (s.stage === 'lost') return '';
-    const steps = Object.keys(C.STEPS).filter(k => k !== 'cleanout' || hasCleanout(s)), at = steps.indexOf(C.stepOf(s)), paid = s.stage === 'paid', why = C.stalled(s);
+    const cons = s.type === 'consignment', now = C.stepOf(s), steps = cons ? ['planning', 'live', 'pickup', 'payout'] : Object.keys(C.STEPS).filter(k => k !== 'cleanout' || hasCleanout(s)), at = Math.max(0, steps.indexOf(now)), paid = s.stage === 'paid', why = C.stalled(s);
     return `<div class="bar-row ${why ? 'stuck' : ''}"><div class="track-bar" aria-hidden="true">${steps.map((k, i) => `<i class="${paid || i < at ? 'on' : i === at ? 'now' : ''}"></i>`).join('')}</div>
-      <div class="meta">Now: <b id="card-now">${esc(stepText(s))}</b>${why ? ` <span class="why">Stalled. ${esc(why)}.</span>` : ''}${C.auctionOver(s) && isPresale(s) ? ` <a class="btn small" href="#sale/${esc(S.id)}">Choose the auction</a>` : ''}</div></div>`;
+      <div class="meta">Now: <b id="card-now">${esc(cons && ['planning', 'photos', 'catalog'].includes(now) && !paid ? 'Getting ready' : stepText(s))}</b>${why ? ` <span class="why">Stalled. ${esc(why)}.</span>` : ''}${C.auctionOver(s) && isPresale(s) ? ` <a class="btn small" href="#sale/${esc(S.id)}">Choose the auction</a>` : ''}</div></div>`;
   }
   const inner = (k, title, body) => `<details class="inner" data-fold="${k}" ${cardOpen[k] ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
   const stage = (k, title, body, open) => `<details class="panel fold" id="${k}" data-fold="${k}" ${(cardOpen[k] === undefined ? open : cardOpen[k]) ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
@@ -1812,6 +1826,7 @@
     return `<div class="signer"><span class="label">Email for BidPath and the naming tool</span>${who.email ? `<div class="row" style="align-items:center"><b style="overflow-wrap:anywhere">${esc(who.email)}</b><button class="btn small" data-copy-text="${esc(who.email)}">Copy</button></div>` : `<div><b>No email for ${esc(who.name || 'the signer')} yet.</b> <button class="btn small link" data-act="signer-email">Add it</button></div>`}<div class="meta">${esc(who.name)} signed the contract. Marked by ${esc(s.signerBy)}, ${stampAt(s.signerAt)}. <button class="btn small link" data-act="signer-change">Change</button></div></div>`;
   }
   function glanceHtml(s) {
+    if (s.type === 'consignment') return `<div class="cg-dates" style="margin-top:0">${[['Goes live', C.dayOf(s.liveDate)], ['Closes', C.closeDay(s)], ['Pickup', C.pickupDay(s), !C.dayOf(s.pickupDate)]].map(([t, d, usual]) => `<div><span class="label">${t}</span><b>${C.isDay(d) ? weekday(d) : '<span class="meta">Not set</span>'}</b>${usual && C.isDay(d) ? '<span class="meta">Usual day</span>' : ''}</div>`).join('')}</div>`;
     const folks = C.people(s, S.data.Contacts);
     const tel = String(s.clientPhone || '').replace(/[^\d+]/g, ''), map = s.address ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.address) : '';
     const next = nextDate(s), slackDay = C.dayOf(s.closePlan), realDay = C.closeDay(s);
@@ -1934,7 +1949,7 @@
     return noteForm('', { text: noteDraft.text, kind: noteDraft.kind }) + `<div id="note-list">${noteListHtml()}</div>`;
   }
   function noteForm(id, n) {
-    return `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text ${id ? '' : 'data-was=""'} rows="2" placeholder="${id ? '' : 'Anything going on with this project'}" required>${esc(n.text)}</textarea>
+    return `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text ${id ? '' : 'data-was=""'} rows="2" placeholder="${id ? '' : S.data.Sales[0].type === 'consignment' ? 'Anything worth remembering' : 'Anything going on with this project'}" required>${esc(n.text)}</textarea>
       <div class="row" style="align-items:center"><select data-note-kind ${id ? '' : 'data-was=""'} aria-label="What kind of note" style="width:auto">${Object.entries(C.NOTE_KINDS).map(([k, v]) => `<option value="${k}" ${k === (n.kind || '') ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <label class="tick"><input type="checkbox" data-note-pay ${n.forPayout === 'yes' ? 'checked' : ''}> Commission note</label></div>
       <div data-tell-box>${tellHtml(n)}</div>
@@ -1974,7 +1989,7 @@
     const more = list.length - 1, shown = S.allNotes ? list : list.slice(0, 1);
     return shown.map(n => `<div class="entry">${editingNote === n.id ? noteForm(n.id, n) : `<div class="entry-text">${esc(n.text)}</div>
         ${n.resolvedAt ? `<div class="entry-text meta">Sorted by ${esc(n.resolvedBy)}, ${stampAt(n.resolvedAt)}${n.outcome ? ': ' + esc(n.outcome) : ''} <button class="btn small link" data-note-reopen="${esc(n.id)}">Reopen</button></div>` : ''}
-        <div class="meta">${kindChip(n)}${n.step ? esc(C.STEPS[n.step] || '') + '. ' : ''}${n.forPayout === 'yes' ? '<span class="chip warn">Commission note</span> ' : ''}${noteStamp(n)}${toldLine(n)}
+        <div class="meta">${kindChip(n)}${n.step && !window.Consignment.isPerson(S.data.Sales[0]) ? esc(C.STEPS[n.step] || '') + '. ' : ''}${n.forPayout === 'yes' ? '<span class="chip warn">Commission note</span> ' : ''}${noteStamp(n)}${toldLine(n)}
         <button class="btn small link" data-note-edit="${esc(n.id)}">Edit</button><button class="btn small link" data-note-del="${esc(n.id)}">Remove</button></div>`}</div>`).join('') + (more ? `<button class="btn small" data-act="all-notes" aria-expanded="${!!S.allNotes}">${S.allNotes ? 'Hide older notes' : `Show ${more} older note${more === 1 ? '' : 's'}`}</button>` : '');
   }
   let sorting = null; // the problem whose "what happened" box is open
@@ -1982,7 +1997,7 @@
     const open = C.openItems(S.data.Notes).slice().sort((a, b) => String(a.addedAt).localeCompare(String(b.addedAt)));
     if (!open.length) return '';
     return `<section class="panel"><h2>Needs follow-up</h2><div class="flags">${open.map(n => `<div class="flag"><div class="entry-text" style="margin:0">${esc(n.text)}</div>
-      <div class="meta">${kindChip(n)}${esc(C.STEPS[n.step] || '')}. ${noteStamp(n)}${toldLine(n)}</div>
+      <div class="meta">${kindChip(n)}${window.Consignment.isPerson(S.data.Sales[0]) ? '' : esc(C.STEPS[n.step] || '') + '. '}${noteStamp(n)}${toldLine(n)}</div>
       ${sorting === n.id ? `<form class="row" data-sort-form="${esc(n.id)}"><label class="field" style="flex:1;min-width:220px">How was it sorted?<input type="text" id="sort-how" required></label><button class="btn small primary" type="submit">Save</button><button class="btn small link" type="button" data-act="sort-cancel">Cancel</button></form>`
         : `<div class="row"><button class="btn small" data-note-sort="${esc(n.id)}">Mark sorted</button></div>`}</div>`).join('')}</div></section>`;
   }
@@ -2087,12 +2102,13 @@
   }
   const EDIT = [['name', 'Project name', 'text'], ['clientName', 'Client name', 'text'], ['clientPhone', 'Client phone', 'tel'], ['clientEmail', 'Client email', 'email'], ['address', 'Address', 'text'], ['manager', 'Project manager', 'text'],
     ['photoDate', 'Photo day', 'date'], ['photoEnd', 'Last photo day, if more than one', 'date'], ['previewDue', 'Catalog due to client', 'date'],
-    ['closePlan', 'Auction closes', 'date'], ['pickupDate', 'Pickup', 'date'], ['cleanoutDate', 'Cleanout', 'date'], ['contractDate', 'Contract signed', 'date'], ['estLots', 'Estimated stickers', 'text'], ['photosLink', 'Site photos link', 'url']];
+    ['liveDate', 'Goes live', 'date'], ['closePlan', 'Auction closes', 'date'], ['pickupDate', 'Pickup', 'date'], ['cleanoutDate', 'Cleanout', 'date'], ['contractDate', 'Contract signed', 'date'], ['estLots', 'Estimated stickers', 'text'], ['photosLink', 'Site photos link', 'url']];
+  const NOT_CONS = ['clientName', 'clientPhone', 'clientEmail', 'address', 'photoDate', 'photoEnd', 'previewDue', 'contractDate', 'estLots', 'photosLink']; // a consignment auction has no one client or house
   const editInput = ([k, l, t], v, locked) => `<label class="field">${l}<input type="${t}" ${locked ? 'disabled' : `data-card-field="${k}"`} value="${esc(t === 'date' ? C.dayOf(v) : v)}"></label>`;
   function detailsHtml(s) {
     const slack = (S.follow || {}).from || [];
     return `<form id="card-details" style="display:grid;gap:12px">${slack.length ? '<p class="meta" style="margin:0">Grayed-out boxes come from the Auction tab in Slack. Change them there and they update here.</p>' : ''}
-      <div class="grid">${EDIT.filter(([k]) => !(k === 'manager' && document.getElementById('leads')) && (k !== 'cleanoutDate' || hasCleanout(s)) && !(s.stage === 'estimate' && s.type !== 'consignment' && ['photoDate', 'photoEnd', 'previewDue', 'closePlan', 'pickupDate', 'contractDate', 'estLots'].includes(k) && !s[k]) && !(k === 'estLots' && s.stage === 'estimate')).map(f => editInput(f, s[f[0]], slack.includes(f[0]))).join('')}</div>
+      <div class="grid">${EDIT.filter(([k]) => (s.type === 'consignment' ? !NOT_CONS.includes(k) : k !== 'liveDate') && !(k === 'manager' && document.getElementById('leads')) && (k !== 'cleanoutDate' || hasCleanout(s)) && !(s.stage === 'estimate' && s.type !== 'consignment' && ['photoDate', 'photoEnd', 'previewDue', 'closePlan', 'pickupDate', 'contractDate', 'estLots'].includes(k) && !s[k]) && !(k === 'estLots' && s.stage === 'estimate')).map(f => editInput(s.type === 'consignment' && f[0] === 'name' ? ['name', 'Auction name', 'text'] : f, s[f[0]], slack.includes(f[0]))).join('')}</div>
       ${calledTick(clientRow(), 'cd-called', s.clientPhone)}
       <div class="row"><button class="btn primary" type="submit">Save details</button>${hasCleanout(s) ? '' : '<button class="btn" type="button" data-act="add-cleanout">Add a cleanout</button>'}</div></form>`;
   }
@@ -2402,7 +2418,8 @@
     if (S) S.only = ''; // set again when one consignor's page opens
     cameFrom = TABS.find(t => t[0] === parts[0]) || cameFrom;
     if (!keep && !['sale', 'statement', 'card', 'pickup', ...FORMS].includes(parts[0])) S = null;
-    if (parts[0] === 'card' && parts[1]) return renderCard(parts[1]);
+    if (parts[0] === 'card' && parts[1]) return renderCard(parts[1], keep);
+    if (parts[0] === 'consignment') return consignment().board(keep);
     if (parts[0] === 'pickup' && parts[1]) return renderPickup(parts[1]);
     if (FORMS.includes(parts[0]) && parts[1] && (parts[0] === 'visit' || walksOn(parts[0]))) return renderForm(parts[0], parts[1]);
     if (TABS.some(t => t[0] === parts[0])) { if (!keep && !movedNow) moveClosed(); movedNow = false; }
@@ -2513,14 +2530,14 @@
     if (act === 'check-all') {
       const b = t.closest('button'), missed = []; b.disabled = true; b.textContent = 'Checking…';
       try {
-        const list = await api('/decisions');
+        const cons = /^#consignment/.test(location.hash), ids = new Set((await api('/overview')).Sales.filter(s => (s.type === 'consignment') === cons).map(s => String(s.auctionId))), list = (await api('/decisions')).filter(d => ids.has(String(d.auctionId)));
         for (let i = 0; i < list.length; i++) {
           if (!document.contains(b)) return; // they moved on
           b.textContent = `Checking ${i + 1} of ${list.length}…`;
           try { await api('/sync', { auctionId: list[i].auctionId }); } catch (err) { if (err.status === 401) throw err; missed.push(list[i].name); }
         }
         if (!document.contains(b)) return;
-        await renderPayouts(); toast(missed.length ? `Couldn’t check ${missed.join(', ')}. Try again in a minute.` : 'Every auction is checked.', !!missed.length);
+        await route(true); toast(missed.length ? `Couldn’t check ${missed.join(', ')}. Try again in a minute.` : 'Every auction is checked.', !!missed.length);
       } catch (err) { b.disabled = false; b.textContent = 'Check every auction now'; toast(err.message, true); }
       return;
     }
