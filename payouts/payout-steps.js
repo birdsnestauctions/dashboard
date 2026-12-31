@@ -42,6 +42,8 @@
   // A check recorded before there were methods has a number and a date, and counts as a check.
   const methodOf = row => METHODS[row.payMethod] ? row.payMethod : row.checkNo && row.mailedOn ? 'check' : '';
   const recorded = row => !!(methodOf(row) && isDay(String(row.mailedOn || '').slice(0, 10)));
+  // The client was shown a total, and it isn't the total any more. confirmPayout is what they were shown, or agreed to on the phone.
+  const totalMoved = (row, payout) => !!row && !row.paidAt && !recorded(row) && !!(row.confirmAt || row.clientReply) && String(row.confirmPayout == null ? '' : row.confirmPayout) !== '' && Math.abs(Number(row.confirmPayout) - Number(payout)) > 0.004;
   function stepOf(row, now) {
     row = row || {};
     const today = eastern(now || new Date());
@@ -50,6 +52,7 @@
       if (methodOf(row) !== 'ach' && !M.truthy(row.printed)) return { step: 'print', act: true, text: 'Print a copy for the envelope' };
       return { step: 'tell', act: true, text: 'Tell the client it was sent' };
     }
+    if (totalMoved(row, row.payout)) return { step: 'confirm', act: true, moved: true, text: 'The payout changed, ask the client again' };
     if (row.clientReply === 'changed') return { step: 'confirm', act: true, text: 'Client asked for a change' };
     if (row.clientReply === 'confirmed') return { step: 'pay', act: true, text: 'Client confirmed, send the payment' };
     if (!row.confirmAt) return { step: 'confirm', text: 'Ask the client to confirm' };
@@ -136,14 +139,16 @@
   };
 
   // who: { name, checkTo, checkAddress }. ach: whether a payment service is set up to take the client's bank details.
-  function confirmEmail({ sale, who, ach, note, now }) {
-    return email(`Please confirm your payout details for ${sale.name}`, [
+  function confirmEmail({ sale, who, row, payout, ach, note, now }) {
+    const again = totalMoved(row, payout);
+    return email(`${again ? 'Updated payout: please' : 'Please'} confirm your payout details for ${sale.name}`, [
       { title: 'Is this right for your payout?' },
       { text: hello(who.name) },
-      { text: `We’re getting your payout ready for ${sale.name}. Before we send it, please check how your check will be made out and where it’s going.` },
-      { box: [['Make the check payable to', who.checkTo], ['Mail it to', who.checkAddress]] },
-      { text: 'If this is right, just reply “Looks good.” If something needs to change, reply and tell us what’s different.' },
-      { text: 'To protect your payment, we’ll call you at the phone number we already have for you before we change anything.' },
+      { text: again ? `The total for ${sale.name} has changed since our last email. Your updated payout summary is attached and replaces the earlier one. Please look over the numbers, how your check will be made out, and where it’s going.`
+        : `We’re getting your payout ready for ${sale.name}. Your payout summary is attached. Before we mail your check, please look over the numbers, how it will be made out, and where it’s going.` },
+      { box: [['Your payout', M.money(payout)], ['Make the check payable to', who.checkTo], ['Mail it to', who.checkAddress]] },
+      { text: 'If it all looks right, just reply “Looks good.” If you have a question about a number, or something needs to change, reply and tell us so we can fix it before your check is mailed.' },
+      { text: 'To protect your payment, we’ll call you at the phone number we already have for you before we change who the check is made out to or where it goes.' },
       ...(ach ? [{ head: 'Prefer a bank transfer?' }, { text: 'We can pay you by ACH instead. Reply “ACH” and we’ll call you, then send you a secure link to enter your bank details yourself. Please don’t send bank account numbers by email.' }] : []),
       { text: `If we don’t hear from you by ${spoken(plus(eastern(now || new Date()), WAIT_DAYS), true)}, we’ll use the details above so your payment isn’t held up.` },
       { text: 'Thank you!' },
@@ -170,5 +175,5 @@
       { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
     ], note);
   }
-  return { money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
+  return { money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
 });
