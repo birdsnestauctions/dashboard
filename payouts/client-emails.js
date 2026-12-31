@@ -56,7 +56,7 @@
 
   // ---------- what has gone out ----------
   const markKey = (kind, who) => `mail-${kind}${who ? '|' + who : ''}`;
-  const read = a => { let note = {}; try { note = JSON.parse(a.note) || {}; } catch (e) {} return { state: a.answer || '', by: a.addedBy || '', at: a.addedAt || '', to: note.to || '', card: note.card || null }; };
+  const read = a => { let note = {}; try { note = JSON.parse(a.note) || {}; } catch (e) {} return { state: a.answer || '', by: a.addedBy || '', at: a.addedAt || '', to: note.to || '', card: note.card || null, unsure: !!note.unsure || a.answer === 'sending' }; };
   const mark = (answers, kind, who) => { const a = C.answerOf(answers, markKey(kind, who)); return a.key ? read(a) : null; };
   const wasSent = m => !!m && m.state === 'sent';
   // The card the client has now is the one in the latest email that reached them.

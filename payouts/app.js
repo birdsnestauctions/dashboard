@@ -794,7 +794,7 @@
   }
 
   // ----- looking over a client email before it goes -----
-  let mailSetup = null; // whether emails really send, are left as drafts, or are copied by hand
+  let mailSetup = null; // whether emails go to clients, only tests go out, or they're copied by hand
   async function loadMailSetup() { if (!mailSetup) { try { mailSetup = await api('/client-email'); } catch (e) { if (e.status === 401) throw e; } } }
   function saveFile(name, base64, type) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -818,8 +818,8 @@
         ${o.files ? o.files(mail) : ''}</div>
       <div class="mail-body" tabindex="0" aria-label="The email"></div>
       <label class="field" style="margin-top:12px">Add a note of your own (optional)<textarea id="ml-note" rows="2" maxlength="1500"></textarea></label>
-      ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'draft' ? 'This leaves a draft in Missive. Send it from there, then come back and tap “I sent it.”' : `Email isn’t connected yet. Copy this into a new email, ${o.attached ? 'attach the files, ' : ''}send it, then tap “I sent it.”`}</p>`}
-      <div class="row" style="margin-top:12px">${mode === 'send' ? `<button class="btn primary" data-m="email">${esc(o.send || 'Send')}</button>` : mode === 'draft' ? '<button class="btn primary" data-m="email">Put a draft in Missive</button>' : '<button class="btn primary" data-m="copy">Copy the email</button>'}
+      ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'test' ? 'Sending to clients isn’t switched on yet, but you can send yourself a test.' : 'Email isn’t connected yet.'} Copy this into a new email, ${o.attached ? 'attach the files, ' : ''}send it, then tap “I sent it.”</p>`}
+      <div class="row" style="margin-top:12px">${mode === 'send' ? `<button class="btn primary" data-m="email">${esc(o.send || 'Send')}</button>` : '<button class="btn primary" data-m="copy">Copy the email</button>'}
         <button class="btn${mode === 'send' ? ' link' : ''}" data-m="hand">${mode === 'send' ? 'I sent it myself' : esc(o.did || 'I sent it')}</button>${mode === 'hand' ? '' : '<button class="btn link" data-m="test">Send me a test</button>'}<button class="btn link" data-m="close">Not yet</button></div></div>`;
     document.body.appendChild(bg);
     const box = bg.querySelector('.mail-body').attachShadow({ mode: 'open' }), note = bg.querySelector('#ml-note'); // on its own, so the page's styles don't change how it looks
@@ -842,7 +842,6 @@
         }
         if (what === 'test') { const t = await api(o.test, { ...o.body, note: note.value.trim() }); b.disabled = false; return toast(`Test sent to ${t.to}. The client didn’t get anything.`); }
         const r = await api(o.post, { ...o.body, how: what, note: note.value.trim() });
-        if (r.drafted) { b.disabled = false; b.textContent = 'Draft is in Missive ✓'; return toast('The draft is in Missive. Nothing has been sent yet.'); }
         close(); await o.done(r);
       } catch (err) { b.disabled = false; toast(err.message, true); }
     });
@@ -1828,7 +1827,7 @@
   let newsSetup = null, newsPeople = null;
   const autoLine = on => on ? 'This sends itself the evening the auction closes, once every item has closed.' : 'This doesn’t send itself yet. After the auction closes, come back here to send it.';
   async function loadNews() { if (!newsSetup) newsSetup = await api('/client-mail'); return newsSetup; }
-  const sentLine = m => !m ? '' : Mail.wasSent(m) ? `<span class="chip ok">Sent</span> <span class="meta">To ${esc(m.to)}, ${stampAt(m.at)}${m.by === 'Automatic' ? ', by itself' : ` by ${esc(m.by)}`}</span>` : '<span class="chip bad">Didn’t go out</span> <span class="meta">Check Missive to see if it went, then send it again.</span>';
+  const sentLine = m => !m ? '' : Mail.wasSent(m) ? `<span class="chip ok">Sent</span> <span class="meta">To ${esc(m.to)}, ${stampAt(m.at)}${m.by === 'Automatic' ? ', by itself' : ` by ${esc(m.by)}`}</span>` : m.unsure ? '<span class="chip bad">Not sure it went out</span> <span class="meta">Look in Missive first. If it isn’t there, send it again.</span>' : '<span class="chip bad">Didn’t go out</span> <span class="meta">You can send it again.</span>';
   function clientMailHtml(s) {
     const A = S.data.Answers, t = today(), cons = s.type === 'consignment', over = s.bidpathStatus === 'CLOSED', call = Mail.callState(s, A, t), f = Mail.facts(s, A), m = k => Mail.mark(A, k), sent = k => Mail.wasSent(m(k)), changed = cons ? [] : Mail.outOfDate(s, A, t);
     const button = (kind, label, main, more = '') => `<button type="button" class="btn ${main ? 'primary' : ''}" data-news="${kind}" ${more}>${label}</button>`, step = (title, body) => body ? `<li><b>${title}</b>${body}</li>` : '', line = (...x) => x.join('') && `<div class="row" style="align-items:center">${x.join('')}</div>`; // a step that's behind us with nothing sent drops off
