@@ -1,7 +1,7 @@
 /* Bird's Nest Auctions — Payout Portal */
 (function () {
   'use strict';
-  const M = window.PayoutMath, Steps = window.PayoutSteps;
+  const M = window.PayoutMath, Steps = window.PayoutSteps, Saved = window.SaveNote; // save-note.js: the "All changes saved" note
   const qs = new URLSearchParams(location.search);
   // Another server can only be named while testing on this computer, so a link can never send someone's password elsewhere.
   const API = (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && qs.get('api')) || 'https://bna-proxy.onrender.com/payouts/api';
@@ -31,6 +31,10 @@
     document.body.appendChild(t); setTimeout(() => t.remove(), err ? 7000 : 2500);
   }
   async function api(path, body) {
+    const done = body ? Saved.sending(path) : () => {};
+    try { const json = await ask(path, body); done(true); return json; } catch (e) { done(false); throw e; }
+  }
+  async function ask(path, body) {
     const r = await fetch(API + path, {
       method: body ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: 'Bearer ' + session } : {}) },
@@ -738,11 +742,11 @@
   let paying = null, asking = ''; // what's typed in the payment form, and a question open under a step. Both belong to one payee
   const payeeId = () => `${S.id}|${S.selected}`;
   function payFormHtml(row) {
-    const v = paying && paying.of === payeeId() ? paying : { payMethod: Steps.methodOf(row) || (row.clientReply === 'ach' ? 'ach' : ''), checkNo: row.checkNo || '', mailedOn: String(row.mailedOn || '').slice(0, 10) || Steps.eastern(new Date()), payNote: row.payNote || '' }, m = Steps.METHODS[v.payMethod];
-    return `<form id="pay-form" style="display:grid;gap:10px"><div class="row"><label class="field">How it was sent<select id="pay-how" data-pay="payMethod"><option value="">Choose…</option>${Object.entries(Steps.METHODS).map(([k, x]) => `<option value="${k}"${k === v.payMethod ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
-        ${m && m.number ? `<label class="field">${m.number}${m.needed || v.payMethod === 'other' ? '' : ' (if you have it)'}<input type="text" data-pay="checkNo" value="${esc(v.checkNo)}" autocomplete="off" style="width:190px"></label>` : ''}
-        <label class="field">${v.payMethod === 'ach' ? 'Date sent' : 'Date mailed'}<input type="date" data-pay="mailedOn" value="${esc(v.mailedOn)}"></label></div>
-      <label class="field">Notes<textarea data-pay="payNote" rows="2" placeholder="Anything worth remembering about this payment">${esc(v.payNote)}</textarea></label>
+    const was = { payMethod: Steps.methodOf(row) || (row.clientReply === 'ach' ? 'ach' : ''), checkNo: row.checkNo || '', mailedOn: String(row.mailedOn || '').slice(0, 10) || Steps.eastern(new Date()), payNote: row.payNote || '' }, v = paying && paying.of === payeeId() ? paying : was, m = Steps.METHODS[v.payMethod];
+    return `<form id="pay-form" style="display:grid;gap:10px"><div class="row"><label class="field">How it was sent<select id="pay-how" data-pay="payMethod" data-was="${esc(was.payMethod)}"><option value="">Choose…</option>${Object.entries(Steps.METHODS).map(([k, x]) => `<option value="${k}"${k === v.payMethod ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
+        ${m && m.number ? `<label class="field">${m.number}${m.needed || v.payMethod === 'other' ? '' : ' (if you have it)'}<input type="text" data-pay="checkNo" data-was="${esc(was.checkNo)}" value="${esc(v.checkNo)}" autocomplete="off" style="width:190px"></label>` : ''}
+        <label class="field">${v.payMethod === 'ach' ? 'Date sent' : 'Date mailed'}<input type="date" data-pay="mailedOn" data-was="${esc(was.mailedOn)}" value="${esc(v.mailedOn)}"></label></div>
+      <label class="field">Notes<textarea data-pay="payNote" data-was="${esc(was.payNote)}" rows="2" placeholder="Anything worth remembering about this payment">${esc(v.payNote)}</textarea></label>
       ${v.payMethod === 'ach' ? '<p class="meta" style="margin:0">Bank account and routing numbers stay in the payment service. Never type them here.</p>' : ''}
       <div class="row"><button class="btn primary" type="submit">Save payment</button></div></form>`;
   }
@@ -1447,10 +1451,7 @@
   const putAnswer = (id, k, row) => { if (S && S.id === id) S.data.Answers = [...S.data.Answers.filter(a => a.key !== k), ...(row ? [row] : [])]; };
   const stampBox = (id, k, text) => { const b = S && S.id === id && document.querySelector(`[data-ask="${k}"] [data-ask-stamp]`); if (b) b.textContent = text; };
   function unsent() { myPending().filter(p => p.auctionId === S.id).forEach(p => { p.was = p.was || C.answerOf(S.data.Answers, p.key); putAnswer(S.id, p.key, { ...p.was, key: p.key, answer: p.answer, note: p.note }); }); if (myPending().length) sendSoon(0); }
-  function saveLine() {
-    const el = document.getElementById('save-state'), n = myPending().length; if (!el) return;
-    el.textContent = !n ? 'Everything is saved' : sendTrouble ? 'No connection. Kept on this device, and it will send by itself' : 'Saving…'; el.className = 'save-state' + (n && sendTrouble ? ' warn' : '');
-  }
+  const saveLine = () => Saved.now();
   function sendSoon(ms) { clearTimeout(sendTimer); sendTimer = setTimeout(sendAnswers, ms); }
   function saveAnswer(k, change, wait) {
     if (!S) return; // the page is closing, and every keystroke was already kept
@@ -1528,7 +1529,7 @@
       + part('Before you leave', askHtml('photoleave')) + `<section class="panel" data-ask="pd-notes"><h2 id="lab-pd-notes">Exceptions and Follow-up</h2><textarea rows="5" aria-labelledby="lab-pd-notes">${esc(C.answerOf(A, 'pd-notes').note)}</textarea><div class="meta" data-ask-stamp>${askStamp(C.answerOf(A, 'pd-notes'))}</div></section>`
       + '<div class="panel" id="walk-end" role="status"></div>';
     app.innerHTML = nav() + `<div class="wrap form-page"><div><a href="${back ? '#pickup/' : '#card/'}${esc(S.id)}" class="meta">← Back to ${back ? 'pickup' : 'the project'}</a><h1>${w ? w.title : 'Site visit'}</h1><div class="sub">${esc([s.clientName, s.address || s.name, w && C.isDay(day) ? weekday(day) : '', w && C.leadOf(s, A, kind) ? `${kind === 'walkphoto' ? 'Project' : 'Pickup'} manager: ${C.leadOf(s, A, kind)}` : ''].filter(Boolean).join(', '))}</div></div>
-      <div class="save-state" id="save-state" role="status"></div>${kind === 'walkphoto' ? photo() : w ? walk() : visit()}<div class="row">${back ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Done</a>` : w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
+      ${kind === 'walkphoto' ? photo() : w ? walk() : visit()}<div class="row">${back ? `<a class="btn primary" href="#pickup/${esc(S.id)}">Done</a>` : w ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="${kind === 'walkphoto' ? 'house' : 'pickup'}">Done</a>` : s.stage === 'estimate' ? `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="estimate">Next: work out the quote</a><a class="btn" href="#card/${esc(S.id)}">Done for now</a>` : `<a class="btn primary" href="#card/${esc(S.id)}" data-jump="planning">Done</a>`}</div></div>`;
     saveLine(); walkLine();
     const y = String(store.get('bna_form_at') || '').split('|'); if (y[0] === location.hash) window.scrollTo(0, Number(y[1]) || 0);
   }
@@ -1801,7 +1802,7 @@
     el.innerHTML = glanceHtml(s); put('card-sub', cardSub(s)); put('progress', progressHtml(s));
     if (!editingNote) put('note-list', noteListHtml());
     if (r.row && (r.row.clientEmail || r.row.clientPhone)) { at.msgs = null; if (cardOpen.messages) loadMessages(); }
-    if (!app.contains(document.activeElement) || !document.activeElement.closest('#card-details')) put('details-box', detailsHtml(s));
+    if (!app.contains(document.activeElement) || !document.activeElement.closest('#card-details')) Saved.keep(() => put('details-box', detailsHtml(s)));
     if (r.notes && r.notes.length) toast('Updated from Slack.');
   }
   // ---------- who's responsible: picked from the people in Slack, so a reminder can reach them ----------
@@ -1828,8 +1829,8 @@
     return noteForm('', { text: noteDraft.text, kind: noteDraft.kind }) + `<div id="note-list">${noteListHtml()}</div>`;
   }
   function noteForm(id, n) {
-    return `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text rows="2" placeholder="${id ? '' : 'Anything going on with this project'}" required>${esc(n.text)}</textarea>
-      <div class="row" style="align-items:center"><select data-note-kind aria-label="What kind of note" style="width:auto">${Object.entries(C.NOTE_KINDS).map(([k, v]) => `<option value="${k}" ${k === (n.kind || '') ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    return `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text ${id ? '' : 'data-was=""'} rows="2" placeholder="${id ? '' : 'Anything going on with this project'}" required>${esc(n.text)}</textarea>
+      <div class="row" style="align-items:center"><select data-note-kind ${id ? '' : 'data-was=""'} aria-label="What kind of note" style="width:auto">${Object.entries(C.NOTE_KINDS).map(([k, v]) => `<option value="${k}" ${k === (n.kind || '') ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <label class="tick"><input type="checkbox" data-note-pay ${n.forPayout === 'yes' ? 'checked' : ''}> Commission note</label>
       <button class="btn primary" type="submit">${id ? 'Save' : 'Add note'}</button>${id ? '<button class="btn link" type="button" data-act="note-cancel">Cancel</button>' : ''}</div></form>`;
   }
@@ -2251,7 +2252,7 @@
   // ---------- routing & events ----------
   let cameFrom = null; // the list a project was opened from, so Back returns there
   let profitPage = null; // profit.js. The server decides who may load it
-  function rerender() { route(true); }
+  function rerender() { Saved.keep(() => route(true)); }
   function route(keep) {
     document.title = 'Projects · Bird’s Nest Auctions';
     if (!session) return renderLogin();
@@ -2274,13 +2275,13 @@
     if (parts[0] === 'profit') { profitPage = profitPage || window.Profit.page({ api, esc, app, nav, toast, whole, day, fail, loading, inner, stampAt }); return parts[1] ? profitPage.detail(parts[1], keep) : profitPage.list(keep); }
     return renderHome();
   }
-  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });
+  window.addEventListener('hashchange', e => { if (Saved.stay(e)) return; window.scrollTo(0, 0); route(); });
 
   app.addEventListener('click', async e => {
     const t = e.target;
     const go = t.closest('[data-go]'); if (go && !t.closest('a,button,select,input')) { location.hash = go.dataset.go; return; }
     const act = t.closest('[data-act]')?.dataset.act;
-    if (act === 'signout') return signOut();
+    if (act === 'signout') return Saved.ask(signOut, 'Sign out without saving') || signOut();
     if (act === 'add-sale') return addSaleModal();
     if (act === 'confirm-setup') {
       try { await save('Sales', [{ auctionId: S.id, needsSetup: '' }]); S.data.Sales[0].needsSetup = ''; toast('Confirmed.'); rerender(); } catch (err) { toast(err.message, true); }
@@ -2578,5 +2579,10 @@
     }
   });
 
+  Saved.start({
+    signedIn: () => !!session,
+    pending: () => ({ count: myPending().length, trouble: sendTrouble, unkept: myPending().some(p => C.hasCode(p.note)) }),
+    trial: () => { const c = S && S.trial ? S.trial.costs : {}; return S && S.trial && (Object.keys(S.trial.fees).length || Object.keys(c).some(k => k !== 'overhead')) ? '[data-act=est-use]' : 'overhead' in c ? '[data-act=overhead-save]' : ''; }, // numbers being tried on a quote
+  });
   route();
 })();
