@@ -1,11 +1,10 @@
 /* Bird's Nest Auctions — Payout Portal */
 (function () {
   'use strict';
-  const M = window.PayoutMath;
+  const M = window.PayoutMath, Steps = window.PayoutSteps;
   const qs = new URLSearchParams(location.search);
   // Another server can only be named while testing on this computer, so a link can never send someone's password elsewhere.
   const API = (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && qs.get('api')) || 'https://bna-proxy.onrender.com/payouts/api';
-  const REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJv0xlwrWt44kRfNifnhs712o';
   const WEBSITE = 'www.birdsnestauctions.com';
   const CONTACT = 'thenest@birdsnestauctions.com', PHONE = '603-556-8295'; // the number on the website
   const DAY = 86400000;
@@ -124,8 +123,9 @@
     const paid = due.filter(p => p.paidAt).length;
     if (open) return { n: 1, text: `${open} decision${open === 1 ? '' : 's'} needed` };
     if (paid) return { n: 3, text: `${paid} of ${due.length} paid` };
-    if (due.some(p => truthy(p.printed) || p.checkNo)) return { n: 3, text: 'Closing out' };
-    return { n: 2, text: 'Ready to close out' };
+    if (due.length !== 1 || sale.type === 'consignment') return due.some(p => Steps.recorded(p)) ? { n: 3, text: 'Closing out' } : { n: 2, text: 'Ready to close out' };
+    const at = Steps.stepOf(due[0]);
+    return { n: ['confirm', 'wait'].includes(at.step) ? 2 : 3, text: at.text };
   }
 
   // ---------- sales dashboard ----------
@@ -165,7 +165,7 @@
     // One line for each consignor on a consignment auction. BNA's own items don't get one.
     const consignorRow = (s, p) => {
       const n = Number(p.openCount) || 0, amt = Number(p.payout) || 0;
-      const st = p.paidAt ? `<span class="chip ok">Paid ${fmtShort(p.paidAt)}</span>` : amt < 0 ? '<span class="chip bad">Owes us</span>' : n ? `<span class="chip warn">${n} decision${n === 1 ? '' : 's'} needed</span>` : p.checkNo ? `<span class="chip warn">Check #${esc(p.checkNo)}</span>` : truthy(p.printed) ? '<span class="chip warn">Closing out</span>' : String(p.openCount ?? '') === '' ? '<span class="chip plain">Open to check</span>' : '<span class="chip plain">Ready to close out</span>';
+      const st = p.paidAt ? `<span class="chip ok">Paid ${fmtShort(p.paidAt)}</span>` : amt < 0 ? '<span class="chip bad">Owes us</span>' : n ? `<span class="chip warn">${n} decision${n === 1 ? '' : 's'} needed</span>` : String(p.openCount ?? '') === '' ? '<span class="chip plain">Open to check</span>' : `<span class="chip ${Steps.stepOf(p).act ? 'warn' : 'plain'}">${esc(Steps.stepOf(p).text)}</span>`;
       return `<tr class="click payee-row" data-go="${payeeHref(s.auctionId, p.payeeKey)}"><td colspan="4"><a href="${payeeHref(s.auctionId, p.payeeKey)}"><b>${esc(p.name || p.payeeKey)}</b></a><div class="meta">${esc(s.name)}</div></td>
         <td class="r"><b>${money(amt)}</b></td><td></td><td></td><td>${st}</td></tr>`;
     };
@@ -322,7 +322,7 @@
   }
 
   async function renderSale(id, key) {
-    if (!S || S.id !== String(id)) { loading('Loading sale…'); try { await loadSale(id); } catch (e) { return fail(e); } }
+    if (!S || S.id !== String(id)) { loading('Loading sale…'); try { await Promise.all([loadSale(id), loadMailSetup()]); } catch (e) { return fail(e); } }
     else recompute();
     let sale = S.data.Sales[0];
     // A live auction whose close date has passed: pull it once so the snapshot happens.
@@ -384,7 +384,7 @@
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div>${back}<h1>${nobody ? 'No consignor yet' : esc(p.name)}</h1><div class="sub">${esc(sale.name)} · Sale ${esc(sale.saleNo)} · closed ${fmtDate(sale.closeDate)}${row.paidAt ? '' : ` · mail by ${d.target ? fmtDate(d.target) : '—'} ${d.chip}`}</div></div>
         <div class="row">${nobody || house ? '' : `<a class="btn" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}">Print payout summary</a>`}<button class="btn" data-act="sync">Refresh from BidPath</button></div></div>
-      ${row.paidAt ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid ${fmtDate(row.paidAt)} by ${esc(row.paidBy)}${row.checkNo ? `, check #${esc(row.checkNo)}` : ''}.</div>` : ''}
+      ${row.paidAt ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid ${fmtDate(row.paidAt)} by ${esc(row.paidBy)}${Steps.describe(row) ? `. ${esc(Steps.describe(row))}` : ''}.</div>` : ''}
       ${house ? '<div class="warnbox">These are BNA’s own items, so nobody gets paid for them.</div>' : ''}
       <section class="stats">
         <div class="stat lead"><div class="label">Payout</div><div class="v">${money(p.payout)}</div><div class="n">${p.payout < 0 ? 'They owe us' : n ? 'Not final yet' : 'After fees'}</div></div>
@@ -408,7 +408,7 @@
     return `<h2>Consignor and check</h2><form id="consignor-form" style="display:grid;gap:12px"><div class="grid" style="align-items:start">
       ${field('cn-name', 'Name', 'text', p.name)}${field('cn-email', 'Email', 'email', p.email)}${field('ck-to', 'Make check payable to', 'text', row.checkTo)}
       <label class="field">Mail the check to<textarea id="ck-addr" rows="3" autocomplete="off">${esc(row.checkAddress)}</textarea></label></div>
-      <div id="last-time"></div>
+      ${calledTick(row, 'cn-called', '')}<div id="last-time"></div>
       <div class="row"><button class="btn primary" type="submit">Save</button><span class="meta">${p.key.includes('@') ? 'Matched to BidPath by email' : `Matched to BidPath by initials: ${esc(p.key)}`}.${row.checkToBy ? ` Check details entered by ${esc(row.checkToBy)}, ${stampAt(row.checkToAt)}.` : ''}</span></div></form>
       <div class="row" style="margin-top:12px"><span class="meta">Paid as</span>${payAsHtml(p)}</div>`;
   }
@@ -562,7 +562,7 @@
     const r = S.result;
     const rows = r.payees.map(p => {
       const row = p.row || {};
-      const status = row.paidAt ? `<span class="chip ok">Paid ${fmtShort(row.paidAt)}</span>` : row.checkNo ? `<span class="chip warn">Check #${esc(row.checkNo)}</span>` : truthy(row.printed) ? '<span class="chip warn">Printed</span>' : '<span class="chip plain">Not started</span>';
+      const status = row.paidAt ? `<span class="chip ok">Paid ${fmtShort(row.paidAt)}</span>` : `<span class="chip ${Steps.stepOf(row).act ? 'warn' : 'plain'}">${esc(Steps.stepOf(row).text)}</span>`;
       return `<tr><td><b>${esc(p.name)}</b>${p.email && p.email !== p.name ? `<div class="meta">${esc(p.email)}</div>` : ''}${p.key !== p.name && p.key !== 'CLIENT' && p.key !== String(p.email).toLowerCase() ? `<div class="meta">${esc(p.key)}</div>` : ''}</td>
         <td class="r">${p.soldCount}</td><td class="r">${money(p.general)}</td><td class="r">${p.special ? money(p.special) : '—'}</td>
         <td>${p.key === 'CLIENT' ? '<span class="meta">Estate rates</span>' : payAsHtml(p)}</td>
@@ -735,49 +735,113 @@
   }
 
   // ----- close-out -----
-  function emailText(p, row) {
-    const sale = S.data.Sales[0];
-    const cc = p.key === 'CLIENT' ? C.ccList(S.data.Contacts).filter(x => x !== String(p.email || '').toLowerCase()) : [];
-    const first = (p.name || '').split(/\s+/)[0] || 'there';
-    const mailed = row.mailedOn ? fmtDate(row.mailedOn + 'T12:00:00') : '[date mailed]';
-    return {
-      cc, subject: 'Your Bird’s Nest Auctions payment is on its way',
-      body: `Hi ${first},\n\nYour settlement check for ${sale.name} in the amount of ${money(p.payout)} was mailed on ${mailed}. Your settlement statement is enclosed with the check and lists every lot that sold.\n\nThank you for trusting Bird’s Nest Auctions with your sale. If you were happy with your experience, we would be grateful if you would take a moment to leave us a Google review: ${REVIEW_LINK}\n\nIf you have any questions about your statement, simply reply to this email.\n\nWarm regards,\n${me ? me.name : ''}\nBird’s Nest Auctions`,
-    };
+  let paying = null, asking = ''; // what's typed in the payment form, and a question open under a step. Both belong to one payee
+  const payeeId = () => `${S.id}|${S.selected}`;
+  function payFormHtml(row) {
+    const v = paying && paying.of === payeeId() ? paying : { payMethod: Steps.methodOf(row) || (row.clientReply === 'ach' ? 'ach' : ''), checkNo: row.checkNo || '', mailedOn: String(row.mailedOn || '').slice(0, 10) || Steps.eastern(new Date()), payNote: row.payNote || '' }, m = Steps.METHODS[v.payMethod];
+    return `<form id="pay-form" style="display:grid;gap:10px"><div class="row"><label class="field">How it was sent<select id="pay-how" data-pay="payMethod"><option value="">Choose…</option>${Object.entries(Steps.METHODS).map(([k, x]) => `<option value="${k}"${k === v.payMethod ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
+        ${m && m.number ? `<label class="field">${m.number}${m.needed || v.payMethod === 'other' ? '' : ' (if you have it)'}<input type="text" data-pay="checkNo" value="${esc(v.checkNo)}" autocomplete="off" style="width:190px"></label>` : ''}
+        <label class="field">${v.payMethod === 'ach' ? 'Date sent' : 'Date mailed'}<input type="date" data-pay="mailedOn" value="${esc(v.mailedOn)}"></label></div>
+      <label class="field">Notes<textarea data-pay="payNote" rows="2" placeholder="Anything worth remembering about this payment">${esc(v.payNote)}</textarea></label>
+      ${v.payMethod === 'ach' ? '<p class="meta" style="margin:0">Bank account and routing numbers stay in the payment service. Never type them here.</p>' : ''}
+      <div class="row"><button class="btn primary" type="submit">Save payment</button></div></form>`;
   }
   function closeoutHtml(key) {
     const p = S.result.payees.find(x => x.key === key); if (!p) return '';
-    const row = p.row || {};
-    const cons = S.data.Sales[0].type === 'consignment', blocking = p.holds.length;
-    const printed = truthy(row.printed), checked = !!(row.checkNo && row.mailedOn), emailed = truthy(row.emailed);
-    const feeState = cons ? C.payeeFeeCheck(p) : C.feeCheck(S.data.Sales[0], S.result);
-    const cleaning = C.cleanoutLeft(S.data.Sales[0]);
-    const ready = printed && checked && emailed && !blocking && !cleaning && feeState === 'ok' && p.payout > 0;
-    const mail = emailText(p, row);
-    return `<div class="closeout"><div class="head"><div><h2 style="margin:0">Close out: ${esc(p.name)}</h2><div class="sub">${money(p.payout)} · ${p.soldCount} lots${p.email ? ' · ' + esc(p.email) : ''}</div></div>
-      ${cons ? '' : '<button class="btn small" data-select="">Close</button>'}</div>
-      ${blocking ? `<div class="badbox">${blocking} decision${blocking === 1 ? '' : 's'} still open ${cons ? 'for this consignor' : 'on this sale'}. You can print a draft, but you can’t mark it paid until they’re resolved.</div>` : ''}
-      ${cleaning && !row.paidAt ? '<div class="badbox">The payout has to wait until the cleanout is finished. <button class="btn small" data-act="cleanout-done">Cleanout finished</button></div>' : ''}
-      ${feeState !== 'ok' && !row.paidAt ? `<div class="badbox">${feeState === 'changed' ? 'A fee changed after the fee check, so it needs another look.' : 'The fee check hasn’t been done yet.'} <button class="btn small" data-act="go-check">Go to the fee check</button></div>` : ''}
-      ${row.paidAt ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid ${fmtDate(row.paidAt)} by ${esc(row.paidBy)}, check #${esc(row.checkNo)}.</div>` : ''}
-      <div class="step ${printed ? 'done' : ''}"><div class="num">${printed ? '✓' : '1'}</div><div><h3>Print the client statement</h3>
-        <p class="meta">Goes in the envelope with the check. Refund details stay off the client copy.</p>
-        <div class="row"><a class="btn" href="#statement/${esc(S.id)}/${encodeURIComponent(p.key)}">Open statement</a>
-        <button class="btn ${printed ? 'primary' : ''}" data-payee-toggle="printed">${printed ? 'Printed ✓' : 'Mark as printed'}</button></div></div></div>
-      ${printed && !emailed ? `<div class="warnbox">Statement printed. Remember to send ${esc(p.name.split(/\s+/)[0])} the payment confirmation email with the review link.</div>` : ''}
-      <div class="step ${checked ? 'done' : ''}"><div class="num">${checked ? '✓' : '2'}</div><div><h3>Record the check</h3>
-        ${p.key !== 'CLIENT' && !cons ? '' : ((s, miss) => `<p class="${miss ? 'warnbox' : 'meta'}" style="white-space:pre-line">${miss ? `The check name or mailing address hasn’t been entered yet. Add it under “${cons ? 'Consignor' : 'Client'} and check” above.` : `Make it out to <b>${esc(s.checkTo)}</b> and mail it to:\n${esc(s.checkAddress)}`}</p>`)(cons ? row : S.data.Sales[0], !(cons ? row : S.data.Sales[0]).checkTo || !(cons ? row : S.data.Sales[0]).checkAddress)}
-        <div class="row"><label class="field" for="co-chk">Check number<input type="text" id="co-chk" data-payee-field="checkNo" value="${esc(row.checkNo)}" style="width:130px"></label>
-        <label class="field" for="co-mail">Mailed on<input type="date" id="co-mail" data-payee-field="mailedOn" value="${esc(String(row.mailedOn || '').slice(0, 10))}"></label>
-        <button class="btn" data-payee-save>Save</button></div></div></div>
-      <div class="step ${emailed ? 'done' : ''}"><div class="num">${emailed ? '✓' : '3'}</div><div><h3>Send the payment confirmation email</h3>
-        <p class="meta">${p.email ? `To ${esc(p.email)}${mail.cc.length ? `, CC ${esc(mail.cc.join(', '))}` : ''}.` : cons ? 'No email on file. Add one under “Consignor and check” first.' : 'No email on file. Add one on the sale settings first.'} Create the draft, review it in Missive, then send it from there.</p>
-        <div class="mail"><b>Subject: ${esc(mail.subject)}</b>\n\n${esc(mail.body)}</div>
-        <div class="row" style="margin-top:8px"><button class="btn" data-missive ${p.email ? '' : 'disabled'}>Create draft in Missive</button><button class="btn" data-copy-mail>Copy email</button>
-        <button class="btn ${emailed ? 'primary' : ''}" data-payee-toggle="emailed">${emailed ? 'Sent ✓' : 'Mark as sent'}</button></div></div></div>
-      <div class="step"><div class="num">4</div><div><h3>Mark paid</h3>
-        <p class="meta">${ready ? 'Everything is done. This records the payment and locks it in.' : `Available once the statement is printed, the check is recorded, the email is sent, the fee check and any cleanout are done, and ${cons ? 'nothing about this consignor' : 'nothing on the sale'} needs a decision.`}</p>
-        <button class="btn primary" data-payee-paid ${ready && !row.paidAt ? '' : 'disabled'}>Mark paid</button></div></div></div>`;
+    const row = p.row || {}, sale = S.data.Sales[0], cons = sale.type === 'consignment', blocking = p.holds.length, at = Steps.stepOf(row), how = Steps.methodOf(row), ach = how === 'ach', sent = Steps.recorded(row), printed = truthy(row.printed);
+    const feeState = cons ? C.payeeFeeCheck(p) : C.feeCheck(sale, S.result), cleaning = C.cleanoutLeft(sale), pays = cons ? row : sale, hasTo = !!(pays.checkTo && pays.checkAddress), panel = cons ? 'Consignor and check' : 'Client and check';
+    const moved = sent && String(row.payAmount || '') !== '' && Math.abs(Number(row.payAmount) - p.payout) > 0.004, stop = blocking || cleaning || feeState !== 'ok' || moved || !(p.payout > 0);
+    const head = `<div class="head"><div><h2 style="margin:0">Close out: ${esc(p.name)}</h2><div class="sub">${money(p.payout)} · ${p.soldCount} lots${p.email ? ' · ' + esc(p.email) : ''}</div></div>${cons ? '' : '<button class="btn small" data-select="">Close</button>'}</div>`;
+    const stamp = (by, when) => `${by ? ` by ${esc(by)}` : ''}${when ? `, ${stampAt(when)}` : ''}`;
+    if (row.paidAt) return `<div class="closeout">${head}<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Finished ${fmtDate(row.paidAt)}${row.paidBy ? ` by ${esc(row.paidBy)}` : ''}.${Steps.describe(row) ? ` ${esc(Steps.describe(row))}.` : ''}</div>
+      ${[row.payNote && `Notes: ${esc(row.payNote)}`, row.sentTo && `The client was emailed at ${esc(row.sentTo)}${stamp(row.sentBy, row.sentAt)}.`, row.noEmailWhy && `No email was sent: ${esc(row.noEmailWhy)}`].filter(Boolean).map(t => `<p class="meta" style="margin:0">${t}</p>`).join('')}</div>`;
+    const step = (n, done, title, body) => `<div class="step ${done ? 'done' : ''}"><div class="num">${done ? '✓' : n}</div><div><h3>${title}</h3>${body}</div></div>`;
+    const later = t => `<p class="meta" style="margin:0">${t}</p>`;
+
+    const okd = row.clientReply === 'confirmed', agreed = okd || at.step === 'pay' || sent;
+    const callFirst = `<div class="flag"><label class="tick"><input type="checkbox" id="ach-called"> I called them at ${sale.clientPhone && !cons ? `<b>${esc(sale.clientPhone)}</b>, ` : ''}the number we already had, and they want ACH</label><div class="row"><button class="btn small primary" data-reply="ach">Save</button><button class="btn small link" data-asking="">Cancel</button></div><p class="meta" style="margin:0">An email alone isn’t enough, because someone else could be writing from their account.</p></div>`;
+    const replies = `<div class="row"><button class="btn small" data-reply="confirmed">${esc(Steps.REPLIES.confirmed)}</button><button class="btn small" data-reply="changed">${esc(Steps.REPLIES.changed)}</button>${mailSetup && mailSetup.ach ? `<button class="btn small" data-asking="ach">${esc(Steps.REPLIES.ach)}</button>` : ''}</div>`;
+    const first = sent ? later(okd ? `The client confirmed${stamp(row.replyBy, row.replyAt)}.` : row.confirmAt ? `Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}.` : 'Not asked.')
+      : `${hasTo ? `<p class="meta" style="white-space:pre-line">Check to <b>${esc(pays.checkTo)}</b>, mailed to:\n${esc(pays.checkAddress)}</p>` : `<p class="warnbox">The check name or mailing address hasn’t been entered yet. Add it under “${panel}” above.</p>`}
+        ${okd ? later(`The client confirmed this${stamp(row.replyBy, row.replyAt)}.`)
+          : row.clientReply === 'changed' ? `<div class="warnbox">They asked for a change. Call them at the number we already have, then update “${panel}” above. When it’s right, tap “${esc(Steps.REPLIES.confirmed)}.”</div>${replies}`
+            : row.clientReply === 'ach' ? `<div class="warnbox">They want ACH, confirmed by phone${stamp(row.replyBy, row.replyAt)}. Send their secure link from the payment service, so they enter their own bank details there.</div>`
+              : row.confirmAt ? `${at.remind ? `<div class="warnbox">It’s been ${Steps.WAIT_DAYS + at.late} days with no answer. Go ahead and send the payment.</div>` : later(`Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}. If they don’t answer by ${fmtShort(at.day + 'T12:00:00')}, go ahead and send the payment.`)}<p style="margin:10px 0 6px"><b>What did they say?</b></p>${replies}`
+                : `${later('Send this a few days before the payment goes out. It doesn’t mention the amount, so it can go while small things are still being settled.')}`}
+        ${asking === payeeId() + '|ach' ? callFirst : ''}
+        <div class="row" style="margin-top:10px">${okd || row.clientReply === 'ach' ? '' : `<button class="btn ${row.confirmAt ? 'small' : 'primary'}" data-mail="confirm" ${hasTo && p.email ? '' : 'disabled'}>${row.confirmAt ? 'Ask again' : 'Look over the email'}</button>`}${row.confirmAt || row.clientReply ? '' : '<button class="btn" data-reply="confirmed">They already confirmed</button>'}</div>
+        ${p.email ? '' : later(`There’s no email on file. Add one ${cons ? 'under “Consignor and check”' : 'on the project page'}, or confirm by phone.`)}`;
+    const second = !agreed ? later('Opens when the client confirms, or 3 days after you ask them.')
+      : sent && !(paying && paying.of === payeeId()) ? `${later(`<b>${esc(Steps.describe(row))}</b>${row.payAmount ? ` · ${money(Number(row.payAmount))}` : ''}${stamp(row.payRecordedBy, row.payRecordedAt)}`)}${row.payNote ? later(esc(row.payNote)) : ''}<div class="row" style="margin-top:8px"><button class="btn small" data-pay-change>Change</button></div>`
+        : `${stop && !moved ? '<p class="warnbox">Hold the payment until everything above is settled, because the amount could still change.</p>' : `<p class="meta">Pay <b>${money(p.payout)}</b>${ach || row.clientReply === 'ach' ? ' through the payment service' : `, made out to <b>${esc(pays.checkTo || p.name)}</b>`}. Then write down what you sent.</p>`}${payFormHtml(row)}`;
+    const third = !sent ? later('Once the payment is recorded, print the payout summary to go in the envelope.')
+      : `<p class="meta">Put a copy of the payout summary in the envelope. Refund details stay off the client copy.</p><div class="row"><a class="btn ${printed ? '' : 'primary'}" href="#statement/${esc(S.id)}/${encodeURIComponent(p.key)}">Open and print the summary</a><button class="btn" data-payee-toggle="printed">${printed ? 'It’s in the envelope ✓' : 'It’s in the envelope'}</button></div>`;
+    const last = at.step !== 'tell' ? later('Tells the client it was sent, with their payout summary, a review link and our thank-you card. Then the payout is finished.')
+      : stop ? '<p class="warnbox">This can go out once everything above is settled.</p>'
+        : `<p class="meta">Tells the client it was sent, with their payout summary, a review link and our thank-you card. Then the payout is finished and moves out of your way.</p><div class="row"><button class="btn primary" data-mail="sent" ${p.email ? '' : 'disabled'}>Look over the email</button><button class="btn small link" data-asking="none">Finish without an email</button></div>
+          ${asking === payeeId() + '|none' ? `<form id="no-mail" class="row" style="margin-top:8px"><label class="field" style="flex:1;min-width:200px">Why is there no email?<input type="text" id="no-mail-why" required placeholder="e.g. No email address, told them by phone"></label><button class="btn" type="submit">Finish</button></form>` : ''}`;
+    const letter = ach ? 3 : 4;
+    return `<div class="closeout">${head}
+      ${blocking ? `<div class="badbox">${blocking} decision${blocking === 1 ? '' : 's'} still open ${cons ? 'for this consignor' : 'on this sale'}. You can ask the client to confirm now, but hold the payment until they’re settled.</div>` : ''}
+      ${cleaning ? '<div class="badbox">The payout has to wait until the cleanout is finished. <button class="btn small" data-act="cleanout-done">Cleanout finished</button></div>' : ''}
+      ${feeState !== 'ok' ? `<div class="badbox">${feeState === 'changed' ? 'A fee changed after the fee check, so it needs another look.' : 'The fee check hasn’t been done yet.'} <button class="btn small" data-act="go-check">Go to the fee check</button></div>` : ''}
+      ${moved ? `<div class="badbox">The payout is now ${money(p.payout)}, but ${money(Number(row.payAmount))} was recorded as sent. Find out why, then use Change to record what was really sent.</div>` : ''}
+      ${step(1, agreed, 'Ask the client to confirm', first)}
+      ${step(2, sent, 'Send the payment and write it down', second)}
+      ${ach ? '' : step(3, sent && printed, 'Print a copy for the envelope', third)}
+      ${step(letter, false, 'Tell the client and finish', last)}</div>`;
+  }
+
+  // ----- looking over a client email before it goes -----
+  let mailSetup = null; // whether emails really send, are left as drafts, or are copied by hand
+  async function loadMailSetup() { if (!mailSetup) { try { mailSetup = await api('/client-email'); } catch (e) { if (e.status === 401) throw e; } } }
+  function saveFile(name, base64, type) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+  async function mailModal(kind) {
+    const sid = S.id, key = S.selected, at = S, path = `/client-email/${encodeURIComponent(sid)}/${encodeURIComponent(key)}/${kind}`, was = document.activeElement;
+    let mail; try { await loadMailSetup(); mail = await api(path); } catch (e) { return toast(e.message, true); }
+    if (!mailSetup) return toast('Couldn’t check how email is set up. Try again in a minute.', true);
+    const mode = mailSetup.mode, end = kind === 'sent', bg = document.createElement('div'); bg.className = 'modal-bg';
+    bg.innerHTML = `<div class="modal mail-look" role="dialog" aria-modal="true" aria-labelledby="ml-title"><h2 id="ml-title">${end ? 'Tell the client it was sent' : 'Ask the client to confirm'}</h2>
+      <div class="facts"><div><dt>To</dt><dd>${esc(mail.to)}</dd></div>${mail.cc.length ? `<div><dt>Copy to</dt><dd>${esc(mail.cc.join(', '))}</dd></div>` : ''}<div><dt>From</dt><dd>${esc(mail.from)}</dd></div><div><dt>Subject</dt><dd><b>${esc(mail.subject)}</b></dd></div>
+        ${end ? `<div><dt>Attached</dt><dd><button type="button" class="btn small link" data-m="pdf">Payout summary (PDF)</button> <a class="btn small link" href="thank-you-card.jpg" data-tool download="${esc(mail.files[1] || '')}" target="_blank" rel="noopener">Thank-you card</a></dd></div>` : ''}</div>
+      <div class="mail-body" tabindex="0" aria-label="The email"></div>
+      <label class="field" style="margin-top:12px">Add a note of your own (optional)<textarea id="ml-note" rows="2" maxlength="1500"></textarea></label>
+      ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'draft' ? 'This leaves a draft in Missive. Send it from there, then come back and tap “I sent it.”' : 'Email isn’t connected yet. Copy this into a new email, attach the files, send it, then tap “I sent it.”'}</p>`}
+      <div class="row" style="margin-top:12px">${mode === 'send' ? `<button class="btn primary" data-m="email">${end ? 'Send and finish' : 'Send'}</button>` : mode === 'draft' ? '<button class="btn primary" data-m="email">Put a draft in Missive</button>' : '<button class="btn primary" data-m="copy">Copy the email</button>'}
+        <button class="btn${mode === 'send' ? ' link' : ''}" data-m="hand">${mode === 'send' ? 'I sent it myself' : `I sent it${end ? ', finish' : ''}`}</button><button class="btn link" data-m="close">Not yet</button></div></div>`;
+    document.body.appendChild(bg);
+    const box = bg.querySelector('.mail-body').attachShadow({ mode: 'open' }), note = bg.querySelector('#ml-note'); // on its own, so the page's styles don't change how it looks
+    const show = () => { box.innerHTML = mail.html; box.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener'; }); }; show();
+    let asked = Promise.resolve(), told = '';
+    const refresh = () => { const n = note.value.trim(); if (n === told) return asked; told = n; asked = api(`${path}?note=${encodeURIComponent(n)}`).then(m => { if (told === n) { mail = m; show(); } }).catch(e => { told = null; throw e; }); return asked; };
+    let timer; note.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => refresh().catch(() => {}), 500); });
+    const close = () => { clearTimeout(timer); document.removeEventListener('keydown', esc1); bg.remove(); if (was && document.contains(was)) was.focus(); }, esc1 = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', esc1); bg.querySelector('[data-m=close]').focus();
+    bg.addEventListener('click', async e => {
+      if (e.target === bg) return close();
+      const b = e.target.closest('[data-m]'), what = b && b.dataset.m; if (!what) return; if (what === 'close') return close();
+      b.disabled = true;
+      try {
+        if (what === 'pdf') { const f = await api(`/statement-pdf/${encodeURIComponent(sid)}/${encodeURIComponent(key)}`); saveFile(f.name, f.base64, 'application/pdf'); b.disabled = false; return; }
+        if (what === 'copy') {
+          await refresh();
+          try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mail.html], { type: 'text/html' }), 'text/plain': new Blob([mail.text], { type: 'text/plain' }) })]); } catch (err) { await navigator.clipboard.writeText(mail.text); }
+          b.disabled = false; return toast(`Copied. Send it to ${mail.to}${mail.cc.length ? ', with a copy to ' + mail.cc.join(', ') : ''}. Subject: ${mail.subject}`);
+        }
+        const r = await api('/client-email', { auctionId: sid, payeeKey: key, kind, how: what, note: note.value.trim() });
+        if (r.drafted) { b.disabled = false; b.textContent = 'Draft is in Missive ✓'; return toast('The draft is in Missive. Nothing has been sent yet.'); }
+        close(); if (S !== at) return; await payeeDone(r.row, end ? '' : 'Saved. We’ll remind you in 3 days if they don’t answer.');
+      } catch (err) { b.disabled = false; toast(err.message, true); }
+    });
+  }
+  // The server saved it. Catch the page up, and finish the auction if this was the last one.
+  async function payeeDone(row, said) {
+    const had = S.data.Payees.find(x => String(x.payeeKey) === row.payeeKey); had ? Object.assign(had, row) : S.data.Payees.push(row);
+    recompute(); let all = false;
+    try { all = row.paidAt && await finishSale(); } catch (e) { toast(e.message, true); return rerender(); }
+    toast(said || (all ? 'Finished. It’s under Finished payouts now.' : S.data.Sales[0].type === 'consignment' && !S.result.payees.some(x => x.rate !== 'house' && x.payout > 0 && !(x.row || {}).paidAt) ? 'Finished. The auction stays open until its last questions are answered.' : 'Finished.')); rerender();
   }
   async function savePayee(fields) {
     const p = S.result.payees.find(x => x.key === S.selected);
@@ -785,10 +849,12 @@
     await save('Payees', [row]);
     const existing = S.data.Payees.find(x => String(x.payeeKey) === p.key);
     existing ? Object.assign(existing, row) : S.data.Payees.push(row);
-    // Whole sale paid?
     recompute();
+    return finishSale();
+  }
+  async function finishSale() { // once everyone owed has been paid
     const due = S.result.payees.filter(x => x.rate !== 'house' && x.payout > 0);
-    if (due.length && due.every(x => (x.row || {}).paidAt) && !(S.data.Sales[0].type === 'consignment' && S.result.flags.length)) { await save('Sales', [{ auctionId: S.id, stage: 'paid' }]); S.data.Sales[0].stage = 'paid'; return true; }
+    if (due.length && S.data.Sales[0].stage !== 'paid' && due.every(x => (x.row || {}).paidAt) && !(S.data.Sales[0].type === 'consignment' && S.result.flags.length)) { await save('Sales', [{ auctionId: S.id, stage: 'paid' }]); S.data.Sales[0].stage = 'paid'; return true; }
     return false;
   }
 
@@ -800,28 +866,8 @@
     const p = S.result.payees.find(x => x.key === key);
     const b = S.base.payees.find(x => x.key === key);
     if (!p || !b) return fail(new Error('No payee ' + key + ' on this sale.'));
-    const isEst = sale.type !== 'consignment';
-    const lessAdj = M.r2(b.share - p.share);
-    const lots = b.lots.filter(l => l.counted).sort((x, y) => (parseInt(x.lot.lotNo, 10) || 0) - (parseInt(y.lot.lotNo, 10) || 0));
-    const gen = lots.filter(l => l.cls === 'general'), gs = lots.filter(l => l.cls === 'gs'), veh = lots.filter(l => l.cls === 'vehicle'), cust = lots.filter(l => l.cls === 'custom');
-    const soldFor = M.r2(lots.reduce((t, l) => t + l.price, 0)); // every lot in the list, vehicles and special rates too
-    const owes = p.payout < 0; // the fees came to more than their share
-    const staff = p.rate === 'staff';
-    const calc = [];
-    calc.push(`<tr><td>General lots, ${gen.length} sold</td><td>${money(b.general)}</td></tr>`);
-    if (staff) calc.push(`<tr><td>Your share at ${staffPct(sale)}%</td><td>${money(b.generalShare)}</td></tr>`);
-    else if (isEst) {
-      calc.push(`<tr><td>Your share at 50%${b.tierHigh > 0 ? ` on ${money(b.tierLow)}` : ''} (sales up to $10,000)</td><td>${money(b.tierLow * 0.5)}</td></tr>`);
-      if (b.tierHigh > 0) calc.push(`<tr><td>Your share at 65% on ${money(b.tierHigh)} (sales above $10,000)</td><td>${money(b.tierHigh * 0.65)}</td></tr>`);
-    } else calc.push(`<tr><td>Your share at 50%</td><td>${money(b.generalShare)}</td></tr>`);
-    if (gs.length) calc.push(`<tr><td>Gold &amp; sterling lots, ${gs.length} sold, ${money(b.gs)} · paid at ${staff ? staffPct(sale) : '65'}%</td><td>${money(b.gsShare)}</td></tr>`);
-    if (veh.length) calc.push(`<tr><td>Vehicles &amp; equipment, ${veh.length} sold, ${money(b.vehicle)} · paid at ${staff ? staffPct(sale) : '90'}%</td><td>${money(b.vehicleShare)}</td></tr>`);
-    if (cust.length) calc.push(`<tr><td>Special-rate lots, ${cust.length} sold, ${money(b.custom)}</td><td>${money(b.customShare)}</td></tr>`);
-    calc.push(`<tr class="sub"><td>Subtotal before fees</td><td>${money(b.share)}</td></tr>`);
-    p.fees.filter(f => f.amount > 0).forEach(f => calc.push(`<tr class="less"><td>Less ${esc(f.label)}<div style="font-size:12px;color:#5d6b67">${esc(f.detail)}</div></td><td>−${money(f.amount)}</td></tr>`));
-    if (lessAdj > 0) calc.push(`<tr class="less"><td>Less adjustments</td><td>−${money(lessAdj)}</td></tr>`);
-    if (p.depositTotal > 0) calc.push(`<tr><td>Plus the deposit you paid</td><td>${money(p.depositTotal)}</td></tr>`);
-    calc.push(`<tr class="total"><td>${owes ? 'Balance you owe' : 'Balance due to you'}</td><td>${money(Math.abs(p.payout))}</td></tr>`);
+    const isEst = sale.type !== 'consignment', { calc: lines, lots, owes, soldFor, note } = Steps.summary(sale, p, b); // the PDF the client gets is made from the same lines
+    const calc = lines.map(c => `<tr${c.kind ? ` class="${c.kind}"` : ''}><td>${esc(c.text)}${c.detail ? `<div style="font-size:12px;color:#5d6b67">${esc(c.detail)}</div>` : ''}</td><td>${esc(c.amount)}</td></tr>`);
     const adjRows = p.lots.filter(l => l.adj).map(l => {
       const a = l.adj, r = M.REASONS[a.reason] || {}, said = [r.name, a.text].filter(Boolean).join(': ') || refundNote(a);
       return `<tr><td>${esc(a.lotNo)}</td><td>${esc(a.itemName)}<div style="font-size:12px;color:#5d6b67">${a.status === 'classified' ? esc(said) : '<b>Not decided yet</b>'}</div></td>
@@ -847,7 +893,7 @@
           <section class="top">
             <div class="bal"><div class="label">${owes ? 'Balance you owe' : 'Balance due to you'}</div><div class="big">${money(Math.abs(p.payout))}</div></div>
             <div><h2>Payout summary</h2><table class="calc">${calc.join('')}</table>
-              <p class="note2">${staff ? `Staff consignments are paid at ${staffPct(sale)}%.` : isEst ? 'Sales above $10,000 pay 65% to you. Gold and sterling (65%) and vehicles (90%) are paid at their own rates and count toward the $10,000.' : 'Gold and sterling pay 65% from the first dollar.'}</p></div>
+              <p class="note2">${esc(note)}</p></div>
           </section>
           ${internal ? `<section class="int"><h2 style="margin:0 0 8px;color:#8a4b12">Refunds &amp; adjustments (internal only)</h2>
             ${adjRows ? `<table class="ledger"><thead><tr><th>Lot</th><th>Item</th><th>Change</th><th>Payout</th></tr></thead><tbody>${adjRows}</tbody></table>` : '<p style="margin:0">No refunds or adjustments on these lots.</p>'}
@@ -910,7 +956,7 @@
       <section class="panel" style="padding:4px 0 0"><div class="tbl"><table><thead><tr><th>Sale</th><th>Closed</th><th class="r">Paid out</th><th>Checks</th></tr></thead><tbody>
       ${sales.map(s => { const ps = data.Payees.filter(p => String(p.auctionId) === String(s.auctionId) && p.paidAt);
         return `<tr class="click" data-go="#sale/${esc(s.auctionId)}"><td><b>${esc(s.name)}</b><div class="meta">Sale ${esc(s.saleNo)}</div></td><td>${fmtShort(s.closeDate)}</td>
-        <td class="r">${money(s.estPayout)}</td><td class="meta">${s.paidOutside === 'yes' ? '<span class="chip plain">Paid outside the portal</span><br>' : ''}${ps.map(p => `<a href="#statement/${esc(s.auctionId)}/${encodeURIComponent(p.payeeKey)}" title="Print ${esc(p.name)}’s payout summary">${esc(p.name)}</a>: ${p.checkNo ? '#' + esc(p.checkNo) : 'no check # recorded'}${p.mailedOn ? ' mailed ' + esc(String(p.mailedOn).slice(0, 10)) : ''}`).join('<br>')}</td></tr>`; }).join('') || '<tr><td colspan="4" class="empty" style="padding:14px">Nothing marked paid yet.</td></tr>'}
+        <td class="r">${money(s.estPayout)}</td><td class="meta">${s.paidOutside === 'yes' ? '<span class="chip plain">Paid outside the portal</span><br>' : ''}${ps.map(p => `<a href="#statement/${esc(s.auctionId)}/${encodeURIComponent(p.payeeKey)}" title="Print ${esc(p.name)}’s payout summary">${esc(p.name)}</a>: ${esc(Steps.describe(p)) || (p.checkNo ? '#' + esc(p.checkNo) : 'no check # recorded')}${p.payNote ? `<br><i>${esc(p.payNote)}</i>` : ''}`).join('<br>')}</td></tr>`; }).join('') || '<tr><td colspan="4" class="empty" style="padding:14px">Nothing marked paid yet.</td></tr>'}
       </tbody></table></div></section></div>`;
   }
 
@@ -1099,6 +1145,9 @@
         const d = dueInfo(s).days, n = Number(s.openCount) || 0;
         if (d < 0) add(0, s, `The payout is ${-d} day${d === -1 ? '' : 's'} late`, '#sale/' + s.auctionId);
         else if (d <= 7) add(2, s, d ? `The payout is due in ${d} day${d === 1 ? '' : 's'}` : 'The payout is due today', '#sale/' + s.auctionId);
+        (data.Payees || []).filter(p => mine(p) && p.rate !== 'house' && Number(p.payout) > 0 && (s.type === 'consignment' ? !['CLIENT', 'UNASSIGNED', 'BNA'].includes(String(p.payeeKey)) : p.payeeKey === 'CLIENT')).forEach(p => {
+          const at = Steps.stepOf(p); if (at.act) add(2, s, (s.type === 'consignment' ? `${p.name || p.payeeKey}: ` : '') + at.text, s.type === 'consignment' ? `#sale/${s.auctionId}/${encodeURIComponent(p.payeeKey)}` : '#sale/' + s.auctionId);
+        });
         if (n) add(3, s, `${n} payout decision${n === 1 ? '' : 's'} to make`, '#sale/' + s.auctionId);
       }
       const n = C.openItems((data.Notes || []).filter(mine)).length;
@@ -1908,6 +1957,7 @@
     const slack = (S.follow || {}).from || [];
     return `<form id="card-details" style="display:grid;gap:12px">${slack.length ? '<p class="meta" style="margin:0">Grayed-out boxes come from the Auction tab in Slack. Change them there and they update here.</p>' : ''}
       <div class="grid">${EDIT.filter(([k]) => !(k === 'manager' && document.getElementById('leads')) && (k !== 'cleanoutDate' || hasCleanout(s)) && !(s.stage === 'estimate' && s.type !== 'consignment' && ['photoDate', 'photoEnd', 'previewDue', 'closePlan', 'pickupDate', 'contractDate', 'estLots'].includes(k) && !s[k]) && !(k === 'estLots' && s.stage === 'estimate')).map(f => editInput(f, s[f[0]], slack.includes(f[0]))).join('')}</div>
+      ${calledTick(clientRow(), 'cd-called', s.clientPhone)}
       <div class="row"><button class="btn primary" type="submit">Save details</button>${hasCleanout(s) ? '' : '<button class="btn" type="button" data-act="add-cleanout">Add a cleanout</button>'}</div></form>`;
   }
 
@@ -1917,10 +1967,16 @@
     return `<form id="check-form" style="display:grid;gap:12px"><p class="meta" style="margin:0">Type these in from the contract. The project address is often the estate, not where the client gets mail.</p>
       <div class="grid" style="align-items:start"><label class="field">Make check payable to<input type="text" id="ck-to" value="${esc(s.checkTo)}" autocomplete="off"></label>
       <label class="field">Mail the check to<textarea id="ck-addr" rows="3" autocomplete="off">${esc(s.checkAddress)}</textarea></label></div>
+      ${calledTick(clientRow(), 'ck-called', s.clientPhone)}
       <div class="row"><button class="btn primary" type="submit">Save check details</button><button class="btn" type="button" data-act="check-same">Same as the client’s name and project address</button>
       ${s.checkToBy && (s.checkTo || s.checkAddress) ? `<span class="meta">Entered by ${esc(s.checkToBy)}, ${stampAt(s.checkToAt)}</span>` : ''}</div></form>`;
   }
   // Everything needed to write and mail the check, in one place.
+  // Once the client has been asked to confirm, a change to where the money goes needs a phone call first. The server checks this too.
+  const askedAlready = row => !!(row && (row.confirmAt || row.clientReply) && !row.paidAt);
+  const clientRow = () => S.data.Payees.find(p => String(p.payeeKey) === 'CLIENT');
+  const calledTick = (row, id, phone) => askedAlready(row) ? `<label class="tick"><input type="checkbox" id="${id}"> If this changes the name, address or email: I called them at ${phone ? `<b>${esc(phone)}</b>, ` : ''}the number we already had, and they confirmed it</label>` : '';
+  const called = id => (document.getElementById(id) || {}).checked ? { calledAt: nowIso(), calledBy: me.name } : {};
   function clientCheckHtml(s) {
     const tel = String(s.clientPhone || '').replace(/[^\d+]/g, ''), day = cardDate(s, 'pickupDate'), none = '<span class="meta">Not entered</span>';
     const fact = (k, v) => `<div><span class="label">${k}</span><div style="overflow-wrap:anywhere">${v || none}</div></div>`;
@@ -2141,18 +2197,27 @@
       f.querySelectorAll('[data-card-field]').forEach(i => { const k = i.dataset.cardField, v = i.value.trim(), old = i.type === 'date' ? C.dayOf(s[k]) : String(s[k] || ''); if (v !== old) row[k] = v; });
       if (row.name === '') return toast('The project needs a name.', true);
       if (!Object.keys(row).length) return toast('Nothing changed.');
-      cardOpen.details = false; await saveSale(row);
+      cardOpen.details = false; await saveSale({ ...row, ...(row.clientEmail !== undefined ? called('cd-called') : {}) });
+    } else if (f.id === 'pay-form') {
+      e.preventDefault();
+      const row = {}; f.querySelectorAll('[data-pay]').forEach(i => { row[i.dataset.pay] = i.value.trim(); }); if (row.checkNo === undefined) row.checkNo = '';
+      const wrong = Steps.paymentProblem(row); if (wrong) return toast(wrong, true);
+      const p = S.result.payees.find(x => x.key === S.selected), b = f.querySelector('[type=submit]'); b.disabled = true;
+      try { await savePayee({ ...row, payAmount: p.payout, payRecordedBy: me.name, payRecordedAt: nowIso() }); paying = null; toast('Saved.'); rerender(); } catch (err) { b.disabled = false; toast(err.message, true); }
+    } else if (f.id === 'no-mail') {
+      e.preventDefault(); const b = f.querySelector('[type=submit]'); b.disabled = true;
+      try { const r = await api('/client-email', { auctionId: S.id, payeeKey: S.selected, kind: 'sent', how: 'none', why: document.getElementById('no-mail-why').value }); asking = ''; await payeeDone(r.row); } catch (err) { b.disabled = false; toast(err.message, true); }
     } else if (f.id === 'consignor-form') {
       e.preventDefault();
       const v = id => document.getElementById(id).value.trim(), p = myPayees()[0], was = p.row || {}, row = { name: v('cn-name') || p.key, email: v('cn-email'), checkTo: v('ck-to'), checkAddress: v('ck-addr') };
       const check = row.checkTo !== (was.checkTo || '') || row.checkAddress !== (was.checkAddress || '');
       if (!check && row.name === p.name && row.email === p.email) return toast('Nothing changed.');
-      try { await savePayee({ ...row, ...(check ? { checkToBy: me.name, checkToAt: nowIso() } : {}) }); toast('Saved.'); rerender(); } catch (err) { toast(err.message, true); }
+      try { await savePayee({ ...row, ...called('cn-called'), ...(check ? { checkToBy: me.name, checkToAt: nowIso() } : {}) }); toast('Saved.'); rerender(); } catch (err) { toast(err.message, true); }
     } else if (f.id === 'check-form') {
       e.preventDefault();
       const s = S.data.Sales[0], row = { checkTo: document.getElementById('ck-to').value.trim(), checkAddress: document.getElementById('ck-addr').value.trim() };
       if (row.checkTo === (s.checkTo || '') && row.checkAddress === (s.checkAddress || '')) return toast('Nothing changed.');
-      cardOpen.check = false; await saveSale({ ...row, checkToBy: me.name, checkToAt: nowIso() }, 'Check details saved.');
+      cardOpen.check = false; await saveSale({ ...row, ...called('ck-called'), checkToBy: me.name, checkToAt: nowIso() }, 'Check details saved.');
     } else if (f.id === 'extra-form') {
       e.preventDefault(); const what = document.getElementById('cl-what').value.trim();
       const row = { id: `${S.id}-${Date.now().toString(36)}x`, auctionId: S.id, payeeKey: 'CLIENT', kind: 'other', label: what ? `Extra cleanout: ${what}` : 'Extra cleanout cost', amount: document.getElementById('cl-extra').value, status: 'open', addedBy: me.name, addedAt: nowIso() };
@@ -2363,19 +2428,17 @@
     const sel = t.closest('[data-select]'); if (sel) { S.selected = sel.dataset.select || null; rerender(); if (S.selected) setTimeout(() => document.getElementById('closeout')?.scrollIntoView({ behavior: 'smooth' }), 50); return; }
     const pt = t.closest('[data-payee-toggle]');
     if (pt) { const f = pt.dataset.payeeToggle, p = S.result.payees.find(x => x.key === S.selected); try { await savePayee({ [f]: truthy((p.row || {})[f]) ? '' : 'TRUE' }); rerender(); } catch (err) { toast(err.message, true); } return; }
-    if (t.closest('[data-payee-save]')) {
-      try { await savePayee({ checkNo: document.getElementById('co-chk').value.trim(), mailedOn: document.getElementById('co-mail').value }); toast('Saved.'); rerender(); } catch (err) { toast(err.message, true); } return;
-    }
-    if (t.closest('[data-payee-paid]')) { try { const all = await savePayee({ paidAt: nowIso(), paidBy: me.name }); toast(all ? 'Marked paid. Every payee is paid, so the sale moved to Paid.' : S.only && S.result.flags.length && !S.result.payees.some(x => x.rate !== 'house' && x.payout > 0 && !(x.row || {}).paidAt) ? 'Marked paid. The auction stays open until its last questions are answered.' : 'Marked paid.'); rerender(); } catch (err) { toast(err.message, true); } return; }
-    if (t.closest('[data-copy-mail]') || t.closest('[data-missive]')) {
-      const p = S.result.payees.find(x => x.key === S.selected), m = emailText(p, p.row || {});
-      if (t.closest('[data-missive]')) {
-        try { await api('/missive-draft', { to: p.email, cc: m.cc, subject: m.subject, body: m.body }); toast('Draft created in Missive. Review it there, then send.'); } catch (err) { toast(err.message, true); }
-      } else {
-        try { await navigator.clipboard.writeText(`${m.cc.length ? `CC: ${m.cc.join(', ')}\n` : ''}Subject: ${m.subject}\n\n${m.body}`); toast('Email copied.'); } catch (err) { toast('Copy didn’t work here; select the text and copy it.', true); }
-      }
+    const ml = t.closest('[data-mail]'); if (ml) { ml.disabled = true; await mailModal(ml.dataset.mail); ml.disabled = false; return; }
+    const ak = t.closest('[data-asking]'); if (ak) { asking = ak.dataset.asking ? `${payeeId()}|${ak.dataset.asking}` : ''; return rerender(); }
+    const rp = t.closest('[data-reply]');
+    if (rp) {
+      const v = rp.dataset.reply, tick = document.getElementById('ach-called');
+      if (v === 'ach' && !(tick && tick.checked)) return toast('Call them first, then tick the box.', true);
+      rp.disabled = true;
+      try { await savePayee({ clientReply: v, replyBy: me.name, replyAt: nowIso(), ...(v === 'ach' ? { calledAt: nowIso(), calledBy: me.name } : {}) }); asking = ''; toast('Saved.'); rerender(); } catch (err) { rp.disabled = false; toast(err.message, true); }
       return;
     }
+    if (t.closest('[data-pay-change]')) { const row = S.result.payees.find(x => x.key === S.selected).row || {}; paying = { of: payeeId(), payMethod: Steps.methodOf(row), checkNo: row.checkNo || '', mailedOn: String(row.mailedOn || '').slice(0, 10), payNote: row.payNote || '' }; return rerender(); }
     const rd = t.closest('[data-removal-del]');
     if (rd) {
       const p = S.result.payees.find(x => x.key === rd.dataset.removalDel); rd.disabled = true;
@@ -2389,6 +2452,10 @@
 
   app.addEventListener('change', async e => {
     const t = e.target;
+    if (t.id === 'pay-how') { // the number box and the date change with it, and what's typed stays
+      const f = document.getElementById('pay-form'), v = { of: payeeId() }; f.querySelectorAll('[data-pay]').forEach(i => { v[i.dataset.pay] = i.value; }); if (v.checkNo === undefined) v.checkNo = '';
+      paying = v; f.outerHTML = payFormHtml(S.result.payees.find(x => x.key === S.selected).row || {}); document.getElementById('pay-how').focus(); return;
+    }
     if (t.id === 'fee-kind') { feeKind = t.value; document.getElementById('fee-add').innerHTML = addFeeHtml(); return; }
     if (t.dataset.lotrate) {
       let v = t.value;
