@@ -111,14 +111,16 @@
   // A consignor may only have initials or an email address on file, and neither is a name to greet someone by.
   const hello = name => { const w = String(name || '').trim().split(/\s+/); return w.length > 1 && !/@/.test(name) && !/^(the|estate|trust)$/i.test(w[0]) ? `Hi ${w[0]},` : 'Hello,'; };
   // Each piece is a heading, a paragraph, a box, or a button. They're drawn once for the email and once as plain text.
+  // A part with edit set is one a person can reword before it goes, so the page can find it.
   function draw(parts) {
+    const e = (p, s) => p.edit ? `<span data-edit="${p.edit}">${s}</span>` : s;
     const font = "font-family:'Open Sans','Source Sans 3',Arial,sans-serif", body = parts.map(p => {
       if (p.html) return p.html; // drawn by whoever made it, with say as the plain text
-      if (p.title) return `<h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:27px;line-height:1.2;color:#16403d">${html(p.title)}</h1>`;
-      if (p.head) return `<h2 style="margin:26px 0 6px;${font};font-size:15px;letter-spacing:1px;text-transform:uppercase;color:#16403d">${html(p.head)}</h2>`;
+      if (p.title) return `<h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:27px;line-height:1.2;color:#16403d">${e(p, html(p.title))}</h1>`;
+      if (p.head) return `<h2 style="margin:26px 0 6px;${font};font-size:15px;letter-spacing:1px;text-transform:uppercase;color:#16403d">${e(p, html(p.head))}</h2>`;
       if (p.box) return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px"><tr><td style="background:#d9ede7;border-radius:12px;padding:14px 18px;${font};font-size:16px;line-height:1.5;color:#1c2726">${p.box.map(([k, v]) => `<div style="font-size:13px;color:#3d5a56">${html(k)}</div><div style="margin-bottom:8px"><strong>${html(v).replace(/\n/g, '<br>')}</strong></div>`).join('')}</td></tr></table>`;
       if (p.button) return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 18px"><tr><td style="background:#b4553f;border-radius:26px"><a href="${html(p.link)}" style="display:inline-block;padding:14px 30px;${font};font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none">${html(p.button)}</a></td></tr></table>`;
-      const text = html(p.text).replace(/\n/g, '<br>');
+      const text = e(p, html(p.text).replace(/\n/g, '<br>'));
       return `<p style="margin:0 0 14px;${font};font-size:16px;line-height:1.55;color:#1c2726">${p.soft ? `<em>${text}</em>` : text}${p.link ? ` <a href="${html(p.link)}" style="color:#2f5a59">${html(p.linkText)}</a>` : ''}</p>`;
     }).join('\n');
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f6f4"><tr><td align="center" style="padding:20px 10px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:16px">

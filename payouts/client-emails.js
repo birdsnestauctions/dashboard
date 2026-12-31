@@ -4,6 +4,7 @@
 //   photo    What to expect on photo day. Ready when the project manager calls and leaves a message
 //   catalog  Their catalog, sent when the project manager is ready
 //   closed   What the auction made and how pickup works. One for the client, or one for each consignor
+//   pickup   A reminder the day before pickup
 //   card     Just the project card, when a date has changed
 //
 // Clients never hear about the buyer's premium. Totals are winning bids only (Katie, 12/31/2026).
@@ -14,11 +15,11 @@
 })(typeof self !== 'undefined' ? self : this, function (Steps, C) {
   'use strict';
   const { html, spoken, hello, isDay, plus, PHONE, CONTACT } = Steps;
-  const KINDS = { photo: 'What to expect on photo day', catalog: 'Catalog', closed: 'Auction results and pickup', card: 'Updated project card' };
+  const KINDS = { photo: 'What to expect on photo day', catalog: 'Catalog', closed: 'Auction results and pickup', pickup: 'Pickup day reminder', card: 'Updated project card' };
   const CLOSE_AT = '19:05';                    // lots usually start closing at 7:05 p.m.
   const PICKUP = { from: '10:00', to: '13:00' }; // the usual pickup window. Each project can have its own
   const TEAM_EARLY = 60;                       // minutes before pickup that our team arrives
-  const CALL_DAYS = 2;                         // business days before photo day to call the client
+  const CALL_DAYS = 1;                         // business days before photo day to call the client (Katie, 12/31/2026)
   const MINIMUMS = 'https://www.birdsnestauctions.com/lets-talk-about-minimums/';
   const CATALOG = 'https://bid.birdsnestauctions.com/auctions/catalog/id/';
 
@@ -67,7 +68,7 @@
   function outOfDate(sale, answers, today) { const m = lastCard(answers); return m ? changes(m.card, facts(sale, answers), today) : []; }
 
   // ---------- calling the client before photo day ----------
-  // The first day to call: CALL_DAYS business days ahead, so a Monday photo day means the Thursday before.
+  // The first day to call: CALL_DAYS business days ahead, so a Monday photo day means the Friday before.
   function callFrom(photo) { let d = photo; for (let n = 0; n < CALL_DAYS;) { d = plus(d, -1); if (new Date(d + 'T12:00:00Z').getUTCDay() % 6) n++; } return d; }
   function callState(sale, answers, today) {
     const f = facts(sale, answers), a = C.answerOf(answers, 'photoCall').answer || '';
@@ -100,15 +101,19 @@ ${rows.map(line).join('\n')}
       say: `${only ? 'WHAT’S NEXT' : 'YOUR PROJECT CARD'}\n${rows.map(r => `${r.label}: ${r.value}${r.more ? ` (${r.more})` : ''}`).join('\n')}\nQuestions? Call or text ${PHONE}, or email ${CONTACT}${manager ? `\nYour project manager: ${manager}` : ''}` };
   }
   // Each item is plain text, or [bold start, the rest, link, link text].
-  const list = items => { const all = items.filter(Boolean).map(x => Array.isArray(x) ? x : ['', x]); return {
-    html: `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 14px">${all.map(([b, t, link, text]) => `<tr><td valign="top" style="padding:3px 10px 5px 0;font-size:16px;line-height:1.5;color:#b4553f">&#9679;</td><td style="padding:3px 0 5px;${FONT};font-size:16px;line-height:1.5;color:#1c2726">${b ? `<strong>${html(b)}</strong> ` : ''}${html(t)}${link ? ` <a href="${html(link)}" style="color:#2f5a59">${html(text)}</a>` : ''}</td></tr>`).join('')}</table>`,
-    say: all.map(([b, t, link]) => `- ${b ? b + ' ' : ''}${t}${link ? ' ' + link : ''}`).join('\n') }; };
+  const list = items => ({ list: items.filter(Boolean).map(x => Array.isArray(x) ? x.slice() : ['', x]) });
+  const drawList = (all, key) => { const e = (i, n, s) => key ? `<span data-edit="${key}.${i}.${n}">${s}</span>` : s; return {
+    html: `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 14px">${all.map(([b, t, link, text], i) => b || t ? `<tr><td valign="top" style="padding:3px 10px 5px 0;font-size:16px;line-height:1.5;color:#b4553f">&#9679;</td><td style="padding:3px 0 5px;${FONT};font-size:16px;line-height:1.5;color:#1c2726">${b ? `<strong>${e(i, 0, html(b))}</strong> ` : ''}${t ? e(i, 1, html(t).replace(/\n/g, '<br>')) : ''}${link ? ` <a href="${html(link)}" style="color:#2f5a59">${html(text)}</a>` : ''}</td></tr>` : '').join('')}</table>`,
+    say: all.filter(([b, t]) => b || t).map(([b, t, link]) => `- ${b ? b + ' ' : ''}${t}${link ? ' ' + link : ''}`).join('\n') }; };
 
   // ---------- the wording ----------
   const catalogLink = sale => /^\d+$/.test(String(sale.auctionId)) ? CATALOG + sale.auctionId : '';
   const place = sale => sale.address || sale.name;
   const cents = n => '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const count = n => Number(n).toLocaleString('en-US');
+  const pickupTips = (x, f) => [[11, 12, 1, 2, 3].includes(Number(f.pickup.slice(5, 7))) && ['If snow is in the forecast,', 'please have the driveway and walkways cleared of snow and ice.'],
+    ['We bring the smaller items out.', 'Buyers only come inside for large pieces, and one of our team goes with them.'],
+    x.sale.cleanout === 'yes' ? ['Whatever is left', 'will be taken care of in your cleanout.'] : ['Anything unsold or not picked up stays at the property.', 'We can suggest local junk removal companies if you need one.']];
   // x: { sale, answers, who: { name }, today, manager, cal, note, still, results }
   const WRITE = {
     photo(x) {
@@ -120,9 +125,8 @@ ${rows.map(line).join('\n')}
         card(x),
         { head: 'Before we arrive' },
         list([['Mark anything that isn’t for sale.', 'Painter’s tape works well, or put it all in one room or closet.'],
-          ['Let family choose keepsakes now.', 'Removing 10 or more items after photo day may add a fee.'],
-          ['Unwrap small fragile things if you can.', 'If you don’t have time, that’s fine. We’ll take care of it.'],
-          ['Think about minimum bids.', 'You can set one on up to five special items.', MINIMUMS, 'How minimums work']]),
+          ['Let family choose keepsakes now.', 'Removing 10 or more items after photo day may add a fee.']]),
+        { text: 'If you’d like to do some prep before we come, it’s helpful to put like items together and to unwrap breakables if there are a lot of items stored in paper or bubble wrap.' },
         { head: 'What happens next' },
         { text: `We’ll sort, organize and photograph everything going in the auction. Then we’ll email you a link so you can look over your catalog before bidding starts.${f.catalog ? ` You’ll have it by ${day(f.catalog)}.` : ''}` },
         { text: `Want to talk it through first? Call or text us at ${PHONE}. We’re looking forward to working with you!` },
@@ -148,7 +152,7 @@ ${rows.map(line).join('\n')}
       ]];
     },
     closed(x) {
-      const r = x.results, f = facts(x.sale, x.answers), own = !!x.own, winter = f.pickup && [11, 12, 1, 2, 3].includes(Number(f.pickup.slice(5, 7))), clean = x.sale.cleanout === 'yes';
+      const r = x.results, f = facts(x.sale, x.answers), own = !!x.own;
       const bidders = r.bidding ? `${count(r.bidding)} ${r.bidding === 1 ? 'person' : 'people'} placed bids${r.registered > r.bidding ? `, and ${count(r.registered)} registered` : ''}` : '';
       const top = [
         { title: own ? 'Your items have sold!' : 'Your auction has closed!' },
@@ -163,13 +167,26 @@ ${rows.map(line).join('\n')}
           { head: 'How pickup works' },
           { text: `Pickup is ${day(f.pickup)}, from ${window_(f)}, and our team arrives at ${early(f)} to get everything ready.` },
           list([['You don’t have to be there,', 'but you’re welcome. Please reply and tell us if you’ll let us in or if we should let ourselves in.'],
-            ['Before that day,', 'please empty any furniture that’s in the auction, unplug lamps and electronics, and make sure we can get into garages and sheds.'],
-            winter && ['If snow is in the forecast,', 'please have the driveway and walkways cleared of snow and ice.'],
-            ['We bring the smaller items out.', 'Buyers only come inside for large pieces, and one of our team goes with them.'],
-            clean ? ['Whatever is left', 'will be taken care of in your cleanout.'] : ['Anything unsold or not picked up stays at the property.', 'We can suggest local junk removal companies if you need one.']]),
+            ['Before that day,', 'please empty any furniture that’s in the auction, unplug lamps and electronics, and make sure we can get into garages and sheds.'], ...pickupTips(x, f)]),
         ] : []),
         card({ ...x, skip: ['close', 'catalog'] }),
         { text: 'Thank you for trusting us with your auction!' },
+      ]];
+    },
+    // From the team's "Pre Pickup Day Reminder Email" in Missive.
+    pickup(x) {
+      const f = facts(x.sale, x.answers);
+      return [`Pickup day reminder for ${day(f.pickup)}`, [
+        { title: 'Pickup day is almost here!' },
+        { text: hello(x.who.name) },
+        { text: `Pickup at ${place(x.sale)} is ${day(f.pickup)}, from ${window_(f)}, and our team arrives at ${early(f)} to get everything ready.` },
+        { text: 'Will you be there to let us in? If not, please reply or call us so we know how we’re getting in. You’re welcome to be there, but you don’t have to be.' },
+        { head: 'Before we arrive' },
+        list([['Empty any furniture that’s in the auction,', 'like drawers and cabinets.'],
+          ['Unplug lamps and electronics', 'that are in the auction.'],
+          ['Leave doors, garages and sheds unlocked,', 'so our team can get to everything.'], ...pickupTips(x, f)]),
+        card({ ...x, skip: ['close', 'catalog'] }),
+        { text: `Questions before then? Call or text us at ${PHONE}. Thank you!` },
       ]];
     },
     card(x) {
@@ -183,13 +200,33 @@ ${rows.map(line).join('\n')}
       ]];
     },
   };
-  const write = (kind, x) => { const [subject, parts] = WRITE[kind](x); return Steps.email(subject, parts, x.note); };
+  // edits: [{ key, was, now }], the lines someone reworded in the window. The card, the totals and the links can't be reworded,
+  // because they come from the project. draft is the same email with each line that can be reworded marked, for the page.
+  function write(kind, x, edits) {
+    const [first, parts] = WRITE[kind](x), fields = { subject: first }, put = {};
+    parts.forEach((p, i) => {
+      if (p.list) return p.list.forEach((it, j) => [0, 1].forEach(n => { if (it[n]) { fields[`${i}.${j}.${n}`] = it[n]; put[`${i}.${j}.${n}`] = v => { it[n] = v; }; } }));
+      const k = ['title', 'head', 'text'].find(q => p[q]); if (!k || p.html) return;
+      fields[i] = p[k]; put[i] = v => { p[k] = v; if (!v) p.gone = true; };
+    });
+    let subject = first;
+    (Array.isArray(edits) ? edits : []).slice(0, 80).forEach(e => {
+      const key = String((e || {}).key), now = String((e || {}).now == null ? '' : e.now).replace(/\r/g, '').trim().slice(0, 3000);
+      if (!Object.prototype.hasOwnProperty.call(fields, key) || fields[key] !== e.was) throw Object.assign(new Error('Something on this project changed while you were editing. Close this email, open it again, and redo your changes.'), { status: 409 });
+      if (key === 'subject') { if (!now) throw Object.assign(new Error('The email needs a subject.'), { status: 400 }); subject = now.replace(/\s*\n\s*/g, ' ').slice(0, 200); } else put[key](now);
+    });
+    // The note goes after the third part, so a line that was cleared out still holds its place until then.
+    const finish = marked => parts.map((p, i) => p.gone ? { html: ' ', say: ' ' } : p.list ? drawList(p.list, marked ? String(i) : '') : marked && fields[i] !== undefined ? { ...p, edit: String(i) } : p);
+    const mail = Steps.email(subject, finish(false), x.note);
+    return { ...mail, text: mail.text.replace(/\n(?: *\n){2,}/g, '\n\n').trim(), draft: Steps.email(subject, finish(true), x.note).html, fields };
+  }
 
   // Why an email can't go yet, in plain words, or ''.
   function problem(kind, { sale, answers, today, results }) {
     const f = facts(sale, answers);
     if (kind === 'photo') return !f.photo ? 'There’s no photo day yet.' : f.photo < today ? 'Photo day has already passed.' : '';
     if (kind === 'catalog') return catalogLink(sale) ? '' : 'This project isn’t linked to its BidPath auction yet, and that’s where the catalog link comes from.';
+    if (kind === 'pickup') return !f.pickup ? 'There’s no pickup day yet.' : f.pickup < today ? 'Pickup day has already passed.' : '';
     if (kind === 'card') return [f.photo, f.catalog, f.close, f.pickup].some(d => d >= today) ? '' : 'There are no dates coming up to send.';
     return results ? notClosed(results) : '';
   }

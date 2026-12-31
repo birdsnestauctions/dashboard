@@ -814,8 +814,9 @@
     if (!o.setup) return toast('Couldn’t check how email is set up. Try again in a minute.', true);
     const mode = o.setup.mode, bg = document.createElement('div'); bg.className = 'modal-bg';
     bg.innerHTML = `<div class="modal mail-look" role="dialog" aria-modal="true" aria-labelledby="ml-title"><h2 id="ml-title">${esc(o.title)}</h2>
-      <div class="facts"><div><dt>To</dt><dd>${esc(mail.to)}</dd></div>${mail.cc.length ? `<div><dt>Copy to</dt><dd>${esc(mail.cc.join(', '))}</dd></div>` : ''}<div><dt>From</dt><dd>${esc(mail.from)}</dd></div><div><dt>Subject</dt><dd><b>${esc(mail.subject)}</b></dd></div>
+      <div class="facts"><div><dt>To</dt><dd>${esc(mail.to)}</dd></div>${mail.cc.length ? `<div><dt>Copy to</dt><dd>${esc(mail.cc.join(', '))}</dd></div>` : ''}<div><dt>From</dt><dd>${esc(mail.from)}</dd></div><div><dt>Subject</dt><dd><b data-edit="subject">${esc(mail.subject)}</b></dd></div>
         ${o.files ? o.files(mail) : ''}</div>
+      ${mail.fields ? `<div class="row" style="margin-top:12px;align-items:center"><button type="button" class="btn small" data-m="edit" aria-pressed="false">Edit the wording</button><button type="button" class="btn small link" data-m="undo" hidden>Undo my changes</button></div><p class="meta" data-ml-how hidden style="margin:8px 0 0">Click any outlined line, or the subject, and type. The dates and totals come from the project, so change those there.</p>` : ''}
       <div class="mail-body" tabindex="0" aria-label="The email"></div>
       <label class="field" style="margin-top:12px">Add a note of your own (optional)<textarea id="ml-note" rows="2" maxlength="1500"></textarea></label>
       ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'test' ? 'Sending to clients isn’t switched on yet, but you can send yourself a test.' : 'Email isn’t connected yet.'} Copy this into a new email, ${o.attached ? 'attach the files, ' : ''}send it, then tap “I sent it.”</p>`}
@@ -823,25 +824,37 @@
         <button class="btn${mode === 'send' ? ' link' : ''}" data-m="hand">${mode === 'send' ? 'I sent it myself' : esc(o.did || 'I sent it')}</button>${mode === 'hand' ? '' : '<button class="btn link" data-m="test">Send me a test</button>'}<button class="btn link" data-m="close">Not yet</button></div></div>`;
     document.body.appendChild(bg);
     const box = bg.querySelector('.mail-body').attachShadow({ mode: 'open' }), note = bg.querySelector('#ml-note'); // on its own, so the page's styles don't change how it looks
-    const show = () => { box.innerHTML = mail.html; box.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener'; }); }; show();
+    // Rewording: what someone types is kept line by line in edits, and the server writes it into the email.
+    const edits = {}; let editing = false;
+    const lines = () => mail.fields ? [bg.querySelector('[data-edit=subject]'), ...box.querySelectorAll('[data-edit]')] : [];
+    const paint = () => lines().forEach(el => { const k = el.dataset.edit; if (k in edits) el.innerText = edits[k]; el.contentEditable = editing ? 'true' : 'false'; if (editing) { el.setAttribute('role', 'textbox'); el.setAttribute('aria-label', 'Reword this line'); } else { el.removeAttribute('role'); el.removeAttribute('aria-label'); } });
+    const changes = () => Object.keys(edits).filter(k => k in mail.fields).map(key => ({ key, was: mail.fields[key], now: edits[key] })), sending = () => ({ ...o.body, note: note.value.trim(), ...(mail.fields ? { edits: changes() } : {}) });
+    const undo = () => { const u = bg.querySelector('[data-m=undo]'); if (u) u.hidden = !Object.keys(edits).length; };
+    const typed = e => { const el = e.target.closest && e.target.closest('[data-edit]'); if (!el || !editing) return; const k = el.dataset.edit, v = el.innerText.replace(/\u00a0/g, ' ').trim(); if (v === mail.fields[k]) delete edits[k]; else edits[k] = v; undo(); };
+    const pasted = e => { if (!editing || !e.target.closest || !e.target.closest('[data-edit]')) return; e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); }; // words only, no formatting
+    [box, bg].forEach(x => { x.addEventListener('input', typed); x.addEventListener('paste', pasted); });
+    const show = () => { box.innerHTML = (mail.draft || mail.html) + '<style>[contenteditable=true]{outline:2px dashed #8fb3ac;outline-offset:3px;border-radius:3px;cursor:text}[contenteditable=true]:focus{outline:2px solid #b4553f}[contenteditable=true]:empty{display:inline-block;min-width:120px;min-height:1em}</style>'; box.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener'; }); paint(); }; show();
     let asked = Promise.resolve(), told = '';
     const refresh = () => { const n = note.value.trim(); if (n === told) return asked; told = n; asked = api(url(n)).then(m => { if (told === n) { mail = m; show(); } }).catch(e => { told = null; throw e; }); return asked; };
     let timer; note.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => refresh().catch(() => {}), 500); });
-    const close = () => { clearTimeout(timer); document.removeEventListener('keydown', esc1); bg.remove(); if (was && document.contains(was)) was.focus(); }, esc1 = e => { if (e.key === 'Escape') close(); };
+    const close = () => { clearTimeout(timer); document.removeEventListener('keydown', esc1); bg.remove(); if (was && document.contains(was)) was.focus(); }, safe = () => { if (!Object.keys(edits).length) return close(); toast('You have changes in this email. Tap “Not yet” to close it without them.'); }, esc1 = e => { if (e.key === 'Escape') safe(); }; // a stray click doesn't lose what they typed
     document.addEventListener('keydown', esc1); bg.querySelector('[data-m=close]').focus();
     bg.addEventListener('click', async e => {
-      if (e.target === bg) return close();
+      if (e.target === bg) return safe();
       const b = e.target.closest('[data-m]'), what = b && b.dataset.m; if (!what) return; if (what === 'close') return close();
       b.disabled = true;
       try {
         if (what === 'pdf') { const f = await o.pdf(); saveFile(f.name, f.base64, 'application/pdf'); b.disabled = false; return; }
+        if (what === 'edit') { editing = !editing; b.disabled = false; b.textContent = editing ? 'Done editing' : 'Edit the wording'; b.setAttribute('aria-pressed', editing); bg.querySelector('[data-ml-how]').hidden = !editing; paint(); const at = editing && box.querySelector('[data-edit]'); if (at) at.focus(); return; }
+        if (what === 'undo') { Object.keys(edits).forEach(k => delete edits[k]); b.disabled = false; bg.querySelector('[data-edit=subject]').textContent = mail.subject; show(); undo(); return; }
         if (what === 'copy') {
           await refresh();
-          try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mail.html], { type: 'text/html' }), 'text/plain': new Blob([mail.text], { type: 'text/plain' }) })]); } catch (err) { await navigator.clipboard.writeText(mail.text); }
-          b.disabled = false; return toast(`Copied. Send it to ${mail.to}${mail.cc.length ? ', with a copy to ' + mail.cc.join(', ') : ''}. Subject: ${mail.subject}`);
+          let mail_ = mail; if (o.preview && changes().length) mail_ = await api(o.preview, sending());
+          try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mail_.html], { type: 'text/html' }), 'text/plain': new Blob([mail_.text], { type: 'text/plain' }) })]); } catch (err) { await navigator.clipboard.writeText(mail_.text); }
+          b.disabled = false; return toast(`Copied. Send it to ${mail.to}${mail.cc.length ? ', with a copy to ' + mail.cc.join(', ') : ''}. Subject: ${mail_.subject}`);
         }
-        if (what === 'test') { const t = await api(o.test, { ...o.body, note: note.value.trim() }); b.disabled = false; return toast(`Test sent to ${t.to}. The client didn’t get anything.`); }
-        const r = await api(o.post, { ...o.body, how: what, note: note.value.trim() });
+        if (what === 'test') { const t = await api(o.test, sending()); b.disabled = false; return toast(`Test sent to ${t.to}. The client didn’t get anything.`); }
+        const r = await api(o.post, { ...sending(), how: what });
         close(); await o.done(r);
       } catch (err) { b.disabled = false; toast(err.message, true); }
     });
@@ -1186,6 +1199,7 @@
         else if (at.email) add(1.5, s, 'We left the client a message. The what to expect email is ready to send', '', 'Open it');
         if (Mail.outOfDate(s, mine_, t).length) add(1.5, s, 'A date changed since we last emailed the client', '', 'Send the new dates');
         if (ph === 'prep' && linked(s) && f.catalog && f.catalog <= t && f.catalog >= since(2) && !Mail.wasSent(Mail.mark(mine_, 'catalog'))) add(2, s, `The catalog ${f.catalog === t ? 'is due to the client today' : 'was due to the client ' + weekday(f.catalog)}`, '', 'Email it');
+        const eve = Mail.mark(mine_, 'pickup'); if (s.type !== 'consignment' && f.pickup && f.pickup === C.isoDay(new Date(Date.now() + DAY)) && C.answerOf(mine_, 'pickupMail').answer !== 'hold' && !(Mail.wasSent(eve) && (eve.card || {}).pickup === f.pickup)) add(eve && !Mail.wasSent(eve) ? 0.5 : 2, s, eve && !Mail.wasSent(eve) ? 'The pickup reminder email didn’t go out' : 'Pickup is tomorrow, and the client hasn’t had their reminder', '', 'Open it');
         if (s.bidpathStatus === 'CLOSED' && f.close && f.close < t && f.close >= since(3) && !Mail.wasSent(done)) add(done ? 0.5 : 2, s, done ? 'The auction results email didn’t go out' : 'The client hasn’t been emailed their auction results', '', 'Open it');
       }
       if (s.type !== 'consignment' && ph !== 'quotes' && ph !== 'payout') {
@@ -1826,6 +1840,7 @@
   // ---------- the emails a client gets before their payout (client-emails.js has the wording and the rules) ----------
   let newsSetup = null, newsPeople = null;
   const autoLine = on => on ? 'This sends itself the evening the auction closes, once every item has closed.' : 'This doesn’t send itself yet. After the auction closes, come back here to send it.';
+  const eveLine = on => on ? 'This sends itself at 9 a.m. the day before pickup.' : 'This doesn’t send itself yet. Come back here the day before pickup to send it.';
   async function loadNews() { if (!newsSetup) newsSetup = await api('/client-mail'); return newsSetup; }
   const sentLine = m => !m ? '' : Mail.wasSent(m) ? `<span class="chip ok">Sent</span> <span class="meta">To ${esc(m.to)}, ${stampAt(m.at)}${m.by === 'Automatic' ? ', by itself' : ` by ${esc(m.by)}`}</span>` : m.unsure ? '<span class="chip bad">Not sure it went out</span> <span class="meta">Look in Missive first. If it isn’t there, send it again.</span>' : '<span class="chip bad">Didn’t go out</span> <span class="meta">You can send it again.</span>';
   function clientMailHtml(s) {
@@ -1839,9 +1854,11 @@
     const catalog = why && !m('catalog') ? `<p class="meta">${why}</p>` : line(sentLine(m('catalog')), over || why ? '' : button('catalog', sent('catalog') ? 'Send it again' : 'Email the catalog', !sent('catalog') && f.catalog && f.catalog <= t) + button('catalog', 'Email an early look', false, 'data-still="1"')) + (over || why ? '' : '<p class="meta">Choose the early look when we’re still checking titles and descriptions.</p>');
     const results = (cons ? `<div id="news-people">${peopleHtml()}</div>` : line(sentLine(m('closed')), over ? button('closed', sent('closed') ? 'See it again' : 'See the results email', !sent('closed')) : ''))
       + (over ? '' : `<p class="meta" id="news-auto">${newsSetup ? autoLine(newsSetup.auto) : ''}</p><label class="tick"><input type="checkbox" data-news-hold ${C.answerOf(A, 'closedMail').answer === 'hold' ? 'checked' : ''}> Don’t send this one automatically</label>`);
-    if (!newsSetup) loadNews().then(n => { const el = document.getElementById('news-auto'); if (el) el.textContent = autoLine(n.auto); }).catch(() => {});
-    return stage('client-mail', `Client emails${next ? ` <span class="meta">${next}</span>` : ''}`, `${changed.length ? `<div class="warnbox" style="margin-bottom:14px">${changed.map(c => `${esc(c.name)} is now ${esc(c.now)}. ${c.was ? `We told the client ${esc(c.was)}.` : 'The client hasn’t been told yet.'}`).join('<br>')}<div class="row" style="margin-top:8px">${button('card', 'Send the updated project card', true)}</div></div>` : ''}
-      <ol class="news">${cons ? '' : step('Before photo day', photo) + step('When the catalog is ready', catalog)}${step(cons ? 'Each consignor’s results, after the auction closes' : 'After the auction closes', results)}</ol>
+    const reminder = cons || !f.pickup || (f.pickup < t && !m('pickup')) ? '' : line(sentLine(m('pickup')), f.pickup >= t ? button('pickup', sent('pickup') ? 'Send it again' : 'See the pickup reminder', false) : '')
+      + (f.pickup > t && !sent('pickup') ? `<p class="meta" id="news-eve">${newsSetup ? eveLine(newsSetup.pickup) : ''}</p><label class="tick"><input type="checkbox" data-news-hold="pickupMail" ${C.answerOf(A, 'pickupMail').answer === 'hold' ? 'checked' : ''}> Don’t send this one automatically</label>` : '');
+    if (!newsSetup) loadNews().then(n => { const el = document.getElementById('news-auto'); if (el) el.textContent = autoLine(n.auto); const eve = document.getElementById('news-eve'); if (eve) eve.textContent = eveLine(n.pickup); }).catch(() => {});
+    return stage('client-mail', `Log a phone call or send an email${next ? ` <span class="meta">${next}</span>` : ''}`, `${changed.length ? `<div class="warnbox" style="margin-bottom:14px">${changed.map(c => `${esc(c.name)} is now ${esc(c.now)}. ${c.was ? `We told the client ${esc(c.was)}.` : 'The client hasn’t been told yet.'}`).join('<br>')}<div class="row" style="margin-top:8px">${button('card', 'Send the updated project card', true)}</div></div>` : ''}
+      <ol class="news">${cons ? '' : step('Before photo day', photo) + step('When the catalog is ready', catalog)}${step(cons ? 'Each consignor’s results, after the auction closes' : 'After the auction closes', results)}${step('The day before pickup', reminder)}</ol>
       ${cons || (f.pickup && f.pickup < t) ? '' : `<div class="part"><h3>Pickup times on the project card</h3><div class="row">${hour('pickupFrom', 'Buyers arrive from', h.from)}${hour('pickupTo', 'Until', h.to)}</div><p class="meta">${h.set ? 'Set for this project.' : 'These are the usual times. Change them if this pickup is different.'} The card says our team arrives an hour before.</p></div>`}`, !!next);
   }
   function peopleHtml() {
@@ -1854,7 +1871,7 @@
   async function newsModal(kind, who, still) {
     const at = S, had = Mail.mark(S.data.Answers, kind, who), more = { ...(who ? { who } : {}), ...(still ? { still: '1' } : {}) };
     try { await loadNews(); if (myPending().length) await sendAnswers(); } catch (e) { return toast(e.message, true); } // the email is written from what's saved
-    return openMail({ setup: newsSetup, path: `/client-mail/${encodeURIComponent(S.id)}/${kind}`, extra: more, post: '/client-mail', test: '/client-mail/test', body: { auctionId: S.id, kind, ...more, ...(kind === 'closed' && had ? { again: true } : {}) }, title: Mail.KINDS[kind],
+    return openMail({ setup: newsSetup, path: `/client-mail/${encodeURIComponent(S.id)}/${kind}`, extra: more, post: '/client-mail', test: '/client-mail/test', preview: '/client-mail/preview', body: { auctionId: S.id, kind, ...more, ...(kind === 'closed' && had ? { again: true } : {}) }, title: Mail.KINDS[kind],
       files: m => `${had && Mail.wasSent(had) ? `<div><dt>Heads up</dt><dd>This already went to ${esc(had.to)}, ${stampAt(had.at)}.</dd></div>` : ''}${m.link ? `<div><dt>Check first</dt><dd><a href="${esc(m.link)}" target="_blank" rel="noopener">Open the catalog the client will see</a></dd></div>` : ''}`,
       done: async r => { at.data.Answers = [...at.data.Answers.filter(a => a.key !== r.answer.key), r.answer]; toast('Saved.'); if (S === at) redrawNews(); } });
   }
@@ -1865,7 +1882,7 @@
     try { const r = await api(`/client-mail/${encodeURIComponent(at.id)}/people`); if (S !== at) return; newsPeople = { id: at.id, ...r }; const el = document.getElementById('news-people'); if (el) el.innerHTML = peopleHtml(); } catch (err) { p.disabled = false; toast(err.message, true); }
   });
   app.addEventListener('change', e => {
-    if (e.target.matches('[data-news-hold]')) return saveAnswer('closedMail', { answer: e.target.checked ? 'hold' : '' });
+    if (e.target.matches('[data-news-hold]')) return saveAnswer(e.target.dataset.newsHold || 'closedMail', { answer: e.target.checked ? 'hold' : '' });
     if (!e.target.matches('[data-pickup-hour]')) return;
     const [a, b] = ['pickupFrom', 'pickupTo'].map(k => document.querySelector(`[data-pickup-hour=${k}]`).value);
     if (!Mail.isTime(a) || !Mail.isTime(b) || b <= a) return toast('Pickup has to end after it starts.', true);

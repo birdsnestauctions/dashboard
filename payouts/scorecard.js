@@ -390,7 +390,7 @@
     client: [ // what the emails before payout need. client-emails.js uses these
       ['photoCall', 'Did you call the client about photo day?', '', [['spoke', 'Yes, we talked'], ['message', 'I left a message']]],
       ['pickupFrom', 'Pickup starts', 'time'], ['pickupTo', 'Pickup ends', 'time'],
-      ['closedMail', 'Auction results email', '', [['hold', 'Hold it']]],
+      ['closedMail', 'Auction results email', '', [['hold', 'Hold it']]], ['pickupMail', 'Pickup day reminder email', '', [['hold', 'Hold it']]],
     ],
     leads: [['pickupManager', 'Pickup manager', 'Who’s running pickup day']], // the project manager is a detail on the project itself
     photoend: [
