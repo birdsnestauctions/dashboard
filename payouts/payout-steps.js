@@ -42,6 +42,8 @@
   // A check recorded before there were methods has a number and a date, and counts as a check.
   const methodOf = row => METHODS[row.payMethod] ? row.payMethod : row.checkNo && row.mailedOn ? 'check' : '';
   const recorded = row => !!(methodOf(row) && isDay(String(row.mailedOn || '').slice(0, 10)));
+  // The client was shown a total, and it isn't the total any more. confirmPayout is what they were shown, or agreed to on the phone.
+  const totalMoved = (row, payout) => !!row && !row.paidAt && !recorded(row) && !!(row.confirmAt || row.clientReply) && String(row.confirmPayout == null ? '' : row.confirmPayout) !== '' && Math.abs(Number(row.confirmPayout) - Number(payout)) > 0.004;
   function stepOf(row, now) {
     row = row || {};
     const today = eastern(now || new Date());
@@ -50,6 +52,7 @@
       if (methodOf(row) !== 'ach' && !M.truthy(row.printed)) return { step: 'print', act: true, text: 'Print a copy for the envelope' };
       return { step: 'tell', act: true, text: 'Tell the client it was sent' };
     }
+    if (totalMoved(row, row.payout)) return { step: 'confirm', act: true, moved: true, text: 'The payout changed, ask the client again' };
     if (row.clientReply === 'changed') return { step: 'confirm', act: true, text: 'Client asked for a change' };
     if (row.clientReply === 'confirmed') return { step: 'pay', act: true, text: 'Client confirmed, send the payment' };
     if (!row.confirmAt) return { step: 'confirm', text: 'Ask the client to confirm' };
@@ -111,13 +114,16 @@
   // A consignor may only have initials or an email address on file, and neither is a name to greet someone by.
   const hello = name => { const w = String(name || '').trim().split(/\s+/); return w.length > 1 && !/@/.test(name) && !/^(the|estate|trust)$/i.test(w[0]) ? `Hi ${w[0]},` : 'Hello,'; };
   // Each piece is a heading, a paragraph, a box, or a button. They're drawn once for the email and once as plain text.
+  // A part with edit set is one a person can reword before it goes, so the page can find it.
   function draw(parts) {
+    const e = (p, s) => p.edit ? `<span data-edit="${p.edit}">${s}</span>` : s;
     const font = "font-family:'Open Sans','Source Sans 3',Arial,sans-serif", body = parts.map(p => {
-      if (p.title) return `<h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:27px;line-height:1.2;color:#16403d">${html(p.title)}</h1>`;
-      if (p.head) return `<h2 style="margin:26px 0 6px;${font};font-size:15px;letter-spacing:1px;text-transform:uppercase;color:#16403d">${html(p.head)}</h2>`;
+      if (p.html) return p.html; // drawn by whoever made it, with say as the plain text
+      if (p.title) return `<h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:27px;line-height:1.2;color:#16403d">${e(p, html(p.title))}</h1>`;
+      if (p.head) return `<h2 style="margin:26px 0 6px;${font};font-size:15px;letter-spacing:1px;text-transform:uppercase;color:#16403d">${e(p, html(p.head))}</h2>`;
       if (p.box) return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px"><tr><td style="background:#d9ede7;border-radius:12px;padding:14px 18px;${font};font-size:16px;line-height:1.5;color:#1c2726">${p.box.map(([k, v]) => `<div style="font-size:13px;color:#3d5a56">${html(k)}</div><div style="margin-bottom:8px"><strong>${html(v).replace(/\n/g, '<br>')}</strong></div>`).join('')}</td></tr></table>`;
       if (p.button) return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 18px"><tr><td style="background:#b4553f;border-radius:26px"><a href="${html(p.link)}" style="display:inline-block;padding:14px 30px;${font};font-size:17px;font-weight:bold;color:#ffffff;text-decoration:none">${html(p.button)}</a></td></tr></table>`;
-      const text = html(p.text).replace(/\n/g, '<br>');
+      const text = e(p, html(p.text).replace(/\n/g, '<br>'));
       return `<p style="margin:0 0 14px;${font};font-size:16px;line-height:1.55;color:#1c2726">${p.soft ? `<em>${text}</em>` : text}${p.link ? ` <a href="${html(p.link)}" style="color:#2f5a59">${html(p.linkText)}</a>` : ''}</p>`;
     }).join('\n');
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f6f4"><tr><td align="center" style="padding:20px 10px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:16px">
@@ -125,7 +131,7 @@
 <tr><td style="padding:14px 28px 12px">${body}</td></tr>
 <tr><td style="background:#567a7b;border-radius:0 0 16px 16px;padding:16px 28px;${font};font-size:15px;line-height:1.6;color:#ffffff"><strong>Bird’s Nest Auctions</strong><br>${PHONE} (call or text)<br><a href="mailto:${CONTACT}" style="color:#ffffff">${CONTACT}</a><br><a href="https://www.${WEBSITE}" style="color:#ffffff">${WEBSITE}</a></td></tr></table></td></tr></table>`;
   }
-  const plain = parts => parts.map(p => p.title || (p.head && p.head.toUpperCase()) || (p.box && p.box.map(([k, v]) => `${k}:\n${v}`).join('\n\n')) || (p.button && `${p.button}: ${p.link}`) || p.text + (p.link ? ` ${p.link}` : '')).join('\n\n')
+  const plain = parts => parts.map(p => p.say || p.title || (p.head && p.head.toUpperCase()) || (p.box && p.box.map(([k, v]) => `${k}:\n${v}`).join('\n\n')) || (p.button && `${p.button}: ${p.link}`) || p.text + (p.link ? ` ${p.link}` : '')).join('\n\n')
     + `\n\nBird’s Nest Auctions\n${PHONE} (call or text)\n${CONTACT}\n${WEBSITE}`;
   const email = (subject, parts, note) => {
     const extra = String(note || '').trim().slice(0, 1500), all = extra ? [...parts.slice(0, 3), { text: extra }, ...parts.slice(3)] : parts;
@@ -133,14 +139,16 @@
   };
 
   // who: { name, checkTo, checkAddress }. ach: whether a payment service is set up to take the client's bank details.
-  function confirmEmail({ sale, who, ach, note, now }) {
-    return email(`Please confirm your payout details for ${sale.name}`, [
+  function confirmEmail({ sale, who, row, payout, ach, note, now }) {
+    const again = totalMoved(row, payout);
+    return email(`${again ? 'Updated payout: please' : 'Please'} confirm your payout details for ${sale.name}`, [
       { title: 'Is this right for your payout?' },
       { text: hello(who.name) },
-      { text: `We’re getting your payout ready for ${sale.name}. Before we send it, please check how your check will be made out and where it’s going.` },
-      { box: [['Make the check payable to', who.checkTo], ['Mail it to', who.checkAddress]] },
-      { text: 'If this is right, just reply “Looks good.” If something needs to change, reply and tell us what’s different.' },
-      { text: 'To protect your payment, we’ll call you at the phone number we already have for you before we change anything.' },
+      { text: again ? `The total for ${sale.name} has changed since our last email. Your updated payout summary is attached and replaces the earlier one. Please look over the numbers, how your check will be made out, and where it’s going.`
+        : `We’re getting your payout ready for ${sale.name}. Your payout summary is attached. Before we mail your check, please look over the numbers, how it will be made out, and where it’s going.` },
+      { box: [['Your payout', M.money(payout)], ['Make the check payable to', who.checkTo], ['Mail it to', who.checkAddress]] },
+      { text: 'If it all looks right, just reply “Looks good.” If you have a question about a number, or something needs to change, reply and tell us so we can fix it before your check is mailed.' },
+      { text: 'To protect your payment, we’ll call you at the phone number we already have for you before we change who the check is made out to or where it goes.' },
       ...(ach ? [{ head: 'Prefer a bank transfer?' }, { text: 'We can pay you by ACH instead. Reply “ACH” and we’ll call you, then send you a secure link to enter your bank details yourself. Please don’t send bank account numbers by email.' }] : []),
       { text: `If we don’t hear from you by ${spoken(plus(eastern(now || new Date()), WAIT_DAYS), true)}, we’ll use the details above so your payment isn’t held up.` },
       { text: 'Thank you!' },
@@ -167,5 +175,5 @@
       { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
     ], note);
   }
-  return { money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern };
+  return { money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
 });
