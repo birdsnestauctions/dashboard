@@ -1,10 +1,10 @@
 // The emails a client gets before their payout, and the project card that goes in all of them.
 // Works in the browser (window.ClientEmails) and in Node (require). The same file is in dashboard/payouts and bna-proxy.
 //
-//   photo    What to expect on photo day. Ready when the project manager calls and leaves a message
+//   photo    What to expect on photo day. Ready a week ahead, so the client has time to prepare
 //   catalog  Their catalog, sent when the project manager is ready
-//   closed   What the auction made and how pickup works. One for the client, or one for each consignor
-//   pickup   A reminder the day before pickup
+//   closed   What the auction made and everything about pickup, in one email (Katie, 12/31/2026). Consignors get only their items' results
+//   pickup   A reminder the day before pickup, only when pickup is more than REMIND_GAP days after closing
 //   card     Just the project card, when a date has changed
 //
 // Clients never hear about the buyer's premium. Totals are winning bids only (Katie, 12/31/2026).
@@ -20,6 +20,8 @@
   const PICKUP = { from: '10:00', to: '13:00' }; // the usual pickup window. Each project can have its own
   const TEAM_EARLY = 60;                       // minutes before pickup that our team arrives
   const CALL_DAYS = 1;                         // business days before photo day to call the client (Katie, 12/31/2026)
+  const PHOTO_DAYS = 7;                        // days before photo day that the what to expect email is ready (Katie, 12/31/2026)
+  const REMIND_GAP = 3;                        // pickup is usually 2 days after closing, so the results email is reminder enough
   const MINIMUMS = 'https://www.birdsnestauctions.com/lets-talk-about-minimums/';
   const CATALOG = 'https://bid.birdsnestauctions.com/auctions/catalog/id/';
 
@@ -73,9 +75,10 @@
   function callState(sale, answers, today) {
     const f = facts(sale, answers), a = C.answerOf(answers, 'photoCall').answer || '';
     if (sale.type === 'consignment' || ['estimate', 'lost', 'paid'].includes(sale.stage) || !f.photo) return { due: false };
-    const soon = f.photo > today && today >= callFrom(f.photo), sent = wasSent(mark(answers, 'photo'));
-    return { photo: f.photo, from: callFrom(f.photo), answer: a, due: soon && !a && !sent, email: f.photo > today && a === 'message' && !sent };
+    const ahead = f.photo > today, soon = ahead && today >= callFrom(f.photo), sent = wasSent(mark(answers, 'photo'));
+    return { photo: f.photo, from: callFrom(f.photo), answer: a, due: soon && !a, email: ahead && !sent && (a === 'message' || today >= plus(f.photo, -PHOTO_DAYS)) };
   }
+  const wantsReminder = (sale, answers) => { const f = facts(sale, answers); return !!(sale.type !== 'consignment' && f.close && f.pickup && f.pickup > plus(f.close, REMIND_GAP)); };
 
   // ---------- the project card ----------
   const FONT = "font-family:'Open Sans','Source Sans 3',Arial,sans-serif";
@@ -114,7 +117,18 @@ ${rows.map(line).join('\n')}
   const count = n => Number(n).toLocaleString('en-US');
   const pickupTips = (x, f) => [[11, 12, 1, 2, 3].includes(Number(f.pickup.slice(5, 7))) && ['If snow is in the forecast,', 'please have the driveway and walkways cleared of snow and ice.'],
     ['We bring the smaller items out.', 'Buyers only come inside for large pieces, and one of our team goes with them.'],
-    x.sale.cleanout === 'yes' ? ['Whatever is left', 'will be handled in your cleanout, the way we planned it with you.'] : ['Anything unsold or not picked up stays at the property,', 'unless other arrangements have been made. We can suggest local junk removal companies if you need one.']];
+    x.sale.cleanout === 'yes' ? ['Whatever is left', 'will be handled in your cleanout, the way we planned it with you.'] : ['Anything unsold or not picked up stays at the property,', 'unless other arrangements have been made. If you’d like help with what’s left, ask us about our cleanout service. We can suggest local junk removal companies too.']];
+  // Everything about pickup day. The same in the results email and the reminder.
+  // From the team's "Pre Pickup Day Reminder Email" in Missive, with Katie's changes from 12/31/2026.
+  // Until a pickup manager is chosen on the project, it goes without a name.
+  const pickupLead = x => C.leadOf(x.sale, x.answers, 'walkpickup');
+  const pickupParts = (x, f) => [
+    { text: `Pickup at ${place(x.sale)} is ${day(f.pickup)}, from ${window_(f)}, and our team arrives at ${early(f)} to get everything ready.` },
+    { text: 'Will you be there to let us in? If not, please reply or call us so we know how we’re getting in. You’re welcome to be there, but you don’t have to be.' },
+    ...(pickupLead(x) ? [{ text: `${pickupLead(x)} is our pickup manager and is in charge that day, so that’s who to talk to if you need anything.` }] : []),
+    { head: 'Before we arrive' },
+    list([['Empty any furniture that’s in the auction,', 'like drawers and cabinets.'], ...pickupTips(x, f)]),
+  ];
   // x: { sale, answers, who: { name }, today, manager, cal, note, still, results }
   const WRITE = {
     photo(x) {
@@ -164,29 +178,18 @@ ${rows.map(line).join('\n')}
       ];
       if (own) return [`Your auction results: ${cents(r.total)} in winning bids`, [...top, card({ ...x, only: 'check' }), { text: 'Thank you for consigning with us!' }]];
       return ['Your auction results, and what happens at pickup', [...top,
-        ...(f.pickup && f.pickup >= x.today ? [
-          { head: 'How pickup works' },
-          { text: `Pickup is ${day(f.pickup)}, from ${window_(f)}, and our team arrives at ${early(f)} to get everything ready.` },
-          list([['You don’t have to be there,', 'but you’re welcome. Please reply and tell us if you’ll let us in or if we should let ourselves in.'],
-            ['Before that day,', 'please empty any furniture that’s in the auction, unplug lamps and electronics, and make sure we can get into garages and sheds.'], ...pickupTips(x, f)]),
-        ] : []),
-        card({ ...x, skip: ['close', 'catalog'] }),
+        ...(f.pickup && f.pickup >= x.today ? [{ head: 'Pickup day is next' }, ...pickupParts(x, f)] : []),
+        card({ ...x, lead: f.pickup >= x.today ? pickupLead(x) : '', skip: ['close', 'catalog'] }),
         { text: 'Thank you for trusting us with your auction!' },
       ]];
     },
-    // From the team's "Pre Pickup Day Reminder Email" in Missive, with Katie's changes from 12/31/2026.
-    // Until a pickup manager is chosen on the project, it goes without a name.
     pickup(x) {
-      const f = facts(x.sale, x.answers), lead = C.leadOf(x.sale, x.answers, 'walkpickup');
+      const f = facts(x.sale, x.answers);
       return [`Pickup day reminder for ${day(f.pickup)}`, [
         { title: 'Pickup day is almost here!' },
         { text: hello(x.who.name) },
-        { text: `Pickup at ${place(x.sale)} is ${day(f.pickup)}, from ${window_(f)}, and our team arrives at ${early(f)} to get everything ready.` },
-        { text: 'Will you be there to let us in? If not, please reply or call us so we know how we’re getting in. You’re welcome to be there, but you don’t have to be.' },
-        ...(lead ? [{ text: `${lead} is our pickup manager and is in charge that day, so that’s who to talk to if you need anything.` }] : []),
-        { head: 'Before we arrive' },
-        list([['Empty any furniture that’s in the auction,', 'like drawers and cabinets.'], ...pickupTips(x, f)]),
-        card({ ...x, lead, skip: ['close', 'catalog'] }),
+        ...pickupParts(x, f),
+        card({ ...x, lead: pickupLead(x), skip: ['close', 'catalog'] }),
         { text: `Questions before then? Call or text us at ${PHONE}. Thank you!` },
       ]];
     },
@@ -261,5 +264,5 @@ ${rows.map(line).join('\n')}
     return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Birds Nest Auctions//Project card//EN', 'METHOD:PUBLISH', 'BEGIN:VEVENT', `UID:${uid}@birdsnestauctions.com`, `DTSTAMP:${at}`, `SEQUENCE:${Math.floor((now || new Date()).getTime() / 60000)}`,
       `DTSTART:${utc(e.day, e.from)}`, `DTEND:${utc(e.day, e.to)}`, `SUMMARY:${t(e.title)}`, `DESCRIPTION:${t(e.about)}`, 'END:VEVENT', 'END:VCALENDAR'].map(l => l.replace(/(.{60})(?=.)/gu, '$1\r\n ')).join('\r\n') + '\r\n';
   }
-  return { KINDS, PICKUP, facts, hours, isTime, clock, changes, markKey, mark, wasSent, lastCard, outOfDate, callFrom, callState, card, catalogLink, write, problem, notClosed, totals, event, google, ics, day };
+  return { KINDS, PICKUP, facts, hours, isTime, clock, changes, markKey, mark, wasSent, lastCard, outOfDate, callFrom, callState, wantsReminder, card, catalogLink, write, problem, notClosed, totals, event, google, ics, day };
 });
