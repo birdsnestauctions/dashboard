@@ -369,6 +369,8 @@
       ['pd-sort', '9:45 AM: Sort check-in', 'Reassess. Was anything uncovered that means a shift in strategy?'],
       ['pd-progress', '12:00 PM: Progress check', 'Where are we at? Do we need another day, or a small re-check day tomorrow?'],
     ].map(walkItem),
+    // One tick under each list in the final walkthrough (Katie, 12/31/2026): the project manager confirms they looked, section by section.
+    photocheck: [['pd-ok-rooms', 'Room-by-room walkthrough'], ['pd-ok-order', 'Organization and presentation'], ['pd-ok-lots', 'Lot integrity']].map(([k, t]) => [k, t, '', [['done', 'Yes, I reviewed these items']]]),
     photoleave: [
       walkItem(['pd-broll', 'B-roll and photos']),
       ['pd-punch', 'Punch list, if day 2 is needed', '', [['done', 'Day 2 is needed'], ['na', 'No day 2']], 'Write it under Exceptions and Follow-up below, with any unphotographed items, unresolved questions or return visits, and who has each one.'],
@@ -412,11 +414,11 @@
   };
   // Whose checklist it is: the project manager's on photo day, the pickup manager's on pickup day.
   const leadOf = (sale, answers, kind) => String((kind === 'walkpickup' ? answerOf(answers, 'pickupManager').note : sale.manager) || '').trim();
-  // What "finished" means for a room, in Katie's words. Shown next to the rooms, not ticked one by one.
+  // What "finished" means for a room, in Katie's words. Shown above the rooms, with one tick per section.
   const ROOM_DONE = [
-    ['Room-by-room walkthrough', ['Every room and assigned area has been physically checked, ideally with the photographer responsible for that space.', 'All items identified for auction have been photographed.', 'Inventory stickers have been applied to all applicable lots.', 'Closets, cabinets, garages, basements, sheds and outdoor areas have been checked, as applicable.', 'Any items intentionally excluded from the auction or requiring follow-up have been noted.']],
-    ['Organization and presentation', ['Rooms have been returned to an orderly condition.', 'Walkways, doorways and stairs are clear and accessible.', 'Items on the floor have been minimized wherever possible.', 'Items moved during photography have been returned to an appropriate location.', 'Grill covers, furniture covers, lids and other protective coverings have been replaced.', 'No trash, discarded packaging or unnecessary debris has been left behind.']],
-    ['Lot integrity', ['Grouped lots, box lots and picker/take-all lots have been double-checked.', 'Empty containers have been removed from lots or specifically noted for the catalog description.', 'Pieces, accessories and components belonging to a lot are together.', 'Lot stickers are visible, secure and correctly associated with their items.']],
+    ['Room-by-room walkthrough', ['Every room and assigned area has been physically checked, ideally with the photographer responsible for that space.', 'All items identified for auction have been photographed.', 'Inventory stickers have been applied to all applicable lots.', 'Closets, cabinets, garages, basements, sheds and outdoor areas have been checked, as applicable.', 'Any items intentionally excluded from the auction or requiring follow-up have been noted.'], 'pd-ok-rooms'],
+    ['Organization and presentation', ['Rooms have been returned to an orderly condition.', 'Walkways, doorways and stairs are clear and accessible.', 'Items on the floor have been minimized wherever possible.', 'Items moved during photography have been returned to an appropriate location.', 'Grill covers, furniture covers, lids and other protective coverings have been replaced.', 'No trash, discarded packaging or unnecessary debris has been left behind.'], 'pd-ok-order'],
+    ['Lot integrity', ['Grouped lots, box lots and picker/take-all lots have been double-checked.', 'Empty containers have been removed from lots or specifically noted for the catalog description.', 'Pieces, accessories and components belonging to a lot are together.', 'Lot stickers are visible, secure and correctly associated with their items.'], 'pd-ok-lots'],
   ];
   // The rooms to sign off: the ones on the site visit form plus any added on the day. With no site visit, every usual room.
   function photoRooms(answers) {
@@ -430,7 +432,10 @@
   function photoState(answers) {
     const at = k => answerOf(answers, k), noted = a => String(a.note || '').trim(), row = (key, name, open) => ({ key, name, open, a: at(key) });
     const why = k => { const a = at(k); return !a.answer ? 'not checked' : a.answer === 'no' && !noted(a) ? 'needs a reason' : ''; };
+    // A checklist signed off before these ticks existed stays signed off.
+    const old = k => at('pd-sign').answer === 'done' && !at(k).addedAt;
     const all = [...QUESTIONS.walkphoto.map(q => row(q[0], q[1], why(q[0]))),
+      ...QUESTIONS.photocheck.map(q => row(q[0], q[1], at(q[0]).answer || old(q[0]) ? '' : 'not reviewed')),
       ...photoRooms(answers).map(r => row('pd-' + r.key, r.name, why('pd-' + r.key) || (at('pd-' + r.key).answer !== 'na' && !noted(at('pw-' + r.key)) ? 'needs a photographer' : ''))),
       ...QUESTIONS.photoleave.map(q => row(q[0], q[1], why(q[0]))),
       // The punch list is written in the follow-up box, so day 2 can't be marked needed with nothing in it.
@@ -452,6 +457,9 @@
   const choicesOf = q => Array.isArray(q[3]) ? q[3].map(x => x[0]) : q[3] ? ['yes', 'no'] : [];
   const picked = answers => QUESTIONS.profile.map(q => { const a = answerOf(answers, q[0]); return a.answer === 'other' && a.note ? a.note : (q[3].find(x => x[0] === a.answer) || [])[1]; }).filter(Boolean);
   const anyAnswer = (answers, group) => QUESTIONS[group].some(q => { const a = answerOf(answers, q[0]); return a.answer || String(a.note || '').trim(); });
+  // Notes about stairs or the driveway that buyers need before pickup day, so they belong in the pickup notes too.
+  const HARD_ACCESS = /\b(stair\w*|steps|bulkhead|driveway|steep|narrow|no parking|park on)\b/i;
+  const accessNote = (key, note) => { const t = String(note || '').trim(); return !!t && (['levels', 'driveway'].includes(key) || (['condition', 'basement', 'photoNotes', 'property'].includes(key) && HARD_ACCESS.test(t))); };
   // Codes belong in Slack, where fewer people can see them.
   const hasCode = text => String(text || '').split('\n').some(l => SECRET.test(l) && /\d{3,}|[#*]\s*\d/.test(l));
 
@@ -510,5 +518,5 @@
     return out;
   }
 
-  return { payeeStamp, payeeFeeCheck, STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, namesIn, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, hasCode, stalled, pickupDay, liveContacts, people, signerOf, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
+  return { payeeStamp, payeeFeeCheck, STEPS, DATES, DAY, isDay, dayOf, isoDay, closeDay, stepOf, PHASES, phaseOf, PAY_DAYS, payoutDue, auctionOver, SIGN_DAYS, contractState, parseQuestionnaire, matchProject, SLACK_FIELDS, parseSlack, followSlack, matchQuote, NOTE_KINDS, openItems, cleanoutLeft, QUESTIONS, WALKS, ROOM_DONE, photoRooms, leadOf, walkState, namesIn, itemList, ASKED, choicesOf, picked, answerOf, anyAnswer, accessNote, hasCode, stalled, pickupDay, liveContacts, people, signerOf, ccList, removeSecrets, isCleanoutFee, payoutNotes, liveNotes, feeLines, feeStamp, feeCheck, feeGaps };
 });
