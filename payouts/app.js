@@ -811,7 +811,7 @@
       <label class="field" style="margin-top:12px">Add a note of your own (optional)<textarea id="ml-note" rows="2" maxlength="1500"></textarea></label>
       ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'draft' ? 'This leaves a draft in Missive. Send it from there, then come back and tap “I sent it.”' : 'Email isn’t connected yet. Copy this into a new email, attach the files, send it, then tap “I sent it.”'}</p>`}
       <div class="row" style="margin-top:12px">${mode === 'send' ? `<button class="btn primary" data-m="email">${end ? 'Send and finish' : 'Send'}</button>` : mode === 'draft' ? '<button class="btn primary" data-m="email">Put a draft in Missive</button>' : '<button class="btn primary" data-m="copy">Copy the email</button>'}
-        <button class="btn${mode === 'send' ? ' link' : ''}" data-m="hand">${mode === 'send' ? 'I sent it myself' : `I sent it${end ? ', finish' : ''}`}</button><button class="btn link" data-m="close">Not yet</button></div></div>`;
+        <button class="btn${mode === 'send' ? ' link' : ''}" data-m="hand">${mode === 'send' ? 'I sent it myself' : `I sent it${end ? ', finish' : ''}`}</button>${mode === 'hand' ? '' : '<button class="btn link" data-m="test">Send me a test</button>'}<button class="btn link" data-m="close">Not yet</button></div></div>`;
     document.body.appendChild(bg);
     const box = bg.querySelector('.mail-body').attachShadow({ mode: 'open' }), note = bg.querySelector('#ml-note'); // on its own, so the page's styles don't change how it looks
     const show = () => { box.innerHTML = mail.html; box.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener'; }); }; show();
@@ -831,6 +831,7 @@
           try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mail.html], { type: 'text/html' }), 'text/plain': new Blob([mail.text], { type: 'text/plain' }) })]); } catch (err) { await navigator.clipboard.writeText(mail.text); }
           b.disabled = false; return toast(`Copied. Send it to ${mail.to}${mail.cc.length ? ', with a copy to ' + mail.cc.join(', ') : ''}. Subject: ${mail.subject}`);
         }
+        if (what === 'test') { const t = await api('/client-email/test', { auctionId: sid, payeeKey: key, kind, note: note.value.trim() }); b.disabled = false; return toast(`Test sent to ${t.to}. The client didn’t get anything.`); }
         const r = await api('/client-email', { auctionId: sid, payeeKey: key, kind, how: what, note: note.value.trim() });
         if (r.drafted) { b.disabled = false; b.textContent = 'Draft is in Missive ✓'; return toast('The draft is in Missive. Nothing has been sent yet.'); }
         close(); if (S !== at) return; await payeeDone(r.row, end ? '' : 'Saved. We’ll remind you in 3 days if they don’t answer.');
