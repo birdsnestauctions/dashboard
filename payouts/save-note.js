@@ -6,7 +6,7 @@
   const FIELDS = 'input:not([type=hidden]):not([type=search]):not([type=password]):not([type=file]),select,textarea';
   const NOT_FORMS = ['login-form', 'sl-pick']; // signing in and picking from a list aren't changes
   const ADD_BOXES = '#item-new,#room-new,[data-who-new],[id^="un-"],[aria-label="Client percent"],.pf-match select,#ml-note'; // outside a form, but still need their button
-  const QUIET = ['/login', '/slack-follow', '/move-closed', '/profit/pull', '/client-email/test']; // sent to the server, but nobody's typing is in them
+  const QUIET = ['/login', '/slack-follow', '/move-closed', '/profit/pull', '/client-email/test', '/client-mail/test', '/client-mail/preview']; // sent to the server, but nobody's typing is in them
   let tool = { signedIn: () => false, pending: () => ({ count: 0 }), trial: () => '' }, busy = 0, now = null, active = null, going = false, back = false, away = 0, queued = false, line = null;
   const boxes = new Set(), failed = new Set(), base = new WeakMap(), sent = new WeakMap();
 
@@ -28,14 +28,16 @@
   }
   const words = b => b ? b.textContent.trim().replace(/\s+/g, ' ') : '';
   const buttonOf = form => words([...form.querySelectorAll('[type=submit],button:not([type=button])')].filter(shown)[0]) || 'Save';
+  const sendOf = el => words(el.closest('.modal').querySelector('.btn.primary')) || 'Send'; // an email's main button: Send, or Copy the email
   // Everything on the page that still needs a button, the first one first.
   function open() {
     const list = [...document.forms].filter(unsaved).map(f => ({ el: f, button: buttonOf(f) }));
     document.querySelectorAll(ADD_BOXES).forEach(f => {
       if (f.closest('form') || !shown(f) || same(f.value, f.tagName === 'SELECT' ? wasOf(f) : '')) return;
       const near = f.closest('.row,span,.pf-match') || f.parentElement;
-      list.push({ el: f, button: f.id === 'ml-note' ? 'Send' : words(near.querySelector('button')) || 'Add', mail: f.id === 'ml-note' });
+      list.push({ el: f, button: f.id === 'ml-note' ? sendOf(f) : words(near.querySelector('button')) || 'Add', mail: f.id === 'ml-note' });
     });
+    document.querySelectorAll('.mail-look [data-m=undo]:not([hidden])').forEach(b => { if (!list.some(x => x.mail)) list.push({ el: b, button: sendOf(b), mail: true }); }); // Undo shows once an email has been reworded
     const t = tool.trial(); if (t) { const b = document.querySelector(t); if (b) list.push({ el: b, button: words(b) }); }
     return list;
   }
@@ -142,7 +144,7 @@
   const inPopup = bg => open().some(x => bg.contains(x.el));
   document.addEventListener('click', e => {
     const bg = e.target; if (!bg.classList || !bg.classList.contains('modal-bg') || bg.id === 'leave-ask' || !inPopup(bg)) return;
-    e.stopImmediatePropagation(); ask(() => { bg.querySelectorAll('form').forEach(f => base.set(f, values(f))); bg.querySelectorAll('#ml-note').forEach(x => { x.value = ''; }); bg.click(); }, 'Close without saving');
+    e.stopImmediatePropagation(); ask(() => { bg.querySelectorAll('form').forEach(f => base.set(f, values(f))); bg.querySelectorAll('#ml-note').forEach(x => { x.value = ''; }); (bg.querySelector('[data-m=close]') || bg).click(); }, 'Close without saving');
   }, true);
   document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href^="mailto:"],a[href^="tel:"]'); if (a) away = Date.now(); }, true); // these open another app, not another page
   window.addEventListener('beforeunload', e => {
