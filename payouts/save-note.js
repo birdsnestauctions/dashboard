@@ -73,7 +73,7 @@
 
   // ----- what the page tells us -----
   const typed = e => {
-    const f = e.target; if (!f.matches || !f.matches(FIELDS)) return;
+    const f = e.target; if (!f.matches || !f.matches(FIELDS)) return draw(); // rewording an email types straight into the page
     failed.delete(f); if (active && active.contains(f)) active = null;
     if (!f.closest('form,[data-ask],#est-out') && !f.matches(ADD_BOXES + ',#card-q,#lot-q,#pk-q,[type=checkbox],[type=radio],select')) boxes.add(f);
     draw();
