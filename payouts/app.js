@@ -1005,16 +1005,15 @@
     loading('Loading projects…');
     let data; try { data = await api('/overview'); } catch (e) { return fail(e); }
     const line = s => cardLine(s, data), all = data.Sales;
-    const active = bySoonest(all.filter(isActive)), closed = all.filter(s => !isDone(s) && isClosed(s)).sort((x, y) => String(C.closeDay(y)).localeCompare(String(C.closeDay(x)))), gone = all.filter(s => s.stage === 'lost'), ests = byOldest(inPhase(all, 'quotes')), fin = all.filter(s => s.stage === 'paid');
+    const active = bySoonest(all.filter(isActive)), closed = all.filter(s => s.stage === 'paid' || (!isDone(s) && isClosed(s))).sort((x, y) => String(C.closeDay(y)).localeCompare(String(C.closeDay(x)))), gone = all.filter(s => s.stage === 'lost'), ests = byOldest(inPhase(all, 'quotes'));
     setWaiting(all);
     app.innerHTML = nav() + `<div class="wrap">
       <div class="head"><div><h1>Projects</h1><div class="sub">Everything about a project in one place, from the signed contract to the payout.</div></div>${NEW_BUTTONS}</div>
-      <label class="field" for="card-q">Find a project<input type="text" id="card-q" placeholder="Street, town, client or phone" autocomplete="off" style="font-size:16px;padding:11px 12px"></label>
+      <label class="field" for="card-q">Find any project, open or closed<input type="text" id="card-q" placeholder="Street, town, client or phone" autocomplete="off" style="font-size:16px;padding:11px 12px"></label>
       <section class="panel" id="slack-new" hidden></section>
       <section class="panel" data-group><h2>Active projects</h2>${active.map(line).join('') || '<p class="empty">No active projects.</p>'}</section>
-      ${closed.length ? `<details class="panel fold" id="closed-list" data-group><summary>Closed auctions (${closed.length})</summary><div>${closed.map(line).join('')}</div></details>` : ''}
+      ${closed.length ? `<details class="panel fold" id="closed-list" data-group><summary>Closed auctions (${closed.length})</summary><div><p class="meta" style="margin-top:0">Every project whose auction is over, from cleanout and payout through paid. Newest first.</p><label class="field" for="closed-q" style="margin-bottom:8px">Search closed auctions<input type="search" id="closed-q" placeholder="Street, town, client, phone or sale number" autocomplete="off"></label>${closed.map(s => cardLine(s, data, false)).join('')}<p class="empty" id="closed-none" hidden>No closed auction matches that.</p></div></details>` : ''}
       <section class="panel" data-group hidden><h2>Quotes</h2>${ests.map(s => cardLine(s, data, true)).join('')}</section>
-      ${fin.length ? `<details class="panel fold" id="finished-list" data-group><summary>Finished projects (${fin.length})</summary><div>${fin.map(s => cardLine(s, data, false)).join('')}</div></details>` : ''}
       <section class="panel" data-group hidden><h2>Deleted quotes</h2>${gone.map(line).join('')}</section>
       <p class="meta" id="card-none" hidden>Nothing matches that. Try the street name or the client’s last name.</p>
       ${ests.length ? `<p class="meta">${ests.length} open quote${ests.length === 1 ? ' is' : 's are'} under <a href="#quotes">Quotes</a>. A quote joins this list once the contract is signed.</p>` : ''}</div>`;
@@ -1093,22 +1092,26 @@
       : `<div class="auc-nums">${n('Billed to buyers', money(t.billed))}${n('Paid', money(t.paid))}${n('Still owed', money(t.owed), t.owed > 0)}${crowd}${n('Buyers', esc(t.buyers))}</div>`;
     return `<div class="auc" data-auc="${esc(a.id)}"><div class="auc-top"><div>${aucName(a)}<div class="meta">${[day, t && !t.error ? `${t.soldLots} of ${t.lots} lots sold` : ''].filter(Boolean).join(', ')}</div></div><div class="r">${t && !t.error ? `<b class="auc-sold">${money(t.soldFor)}</b><div class="meta">Sold for</div>` : ''}</div></div>${more}</div>`;
   }
+  let closedTurn = 0;
   async function closedNumbers(list) {
-    const todo = list.filter(a => !closedTotals[a.id]);
+    const turn = ++closedTurn, todo = list.filter(a => !closedTotals[a.id]);
     const next = async () => {
       for (let a; (a = todo.shift());) {
-        if (aucTab !== 'closed' || !document.getElementById('auc-list')) return; // they moved on, so stop asking BidPath
+        if (turn !== closedTurn || aucTab !== 'closed' || !document.getElementById('auc-list')) return; // they moved on, so stop asking BidPath
         try { closedTotals[a.id] = await api('/closed/' + a.id); } catch (e) { closedTotals[a.id] = { error: e.message }; }
         const row = document.querySelector(`[data-auc="${CSS.escape(String(a.id))}"]`); if (row) row.outerHTML = closedRow(a);
       }
     };
     await Promise.all([next(), next()]);
   }
-  let closedAll = [];
+  let closedAll = [], closedQ = '', closedTimer = 0;
+  // Name, sale number or month from BidPath, plus the client's name when the auction has a project here.
+  const closedHay = a => { const s = homeSales.find(x => String(x.auctionId) === String(a.id)) || {}, d = new Date(a.closeDate); return [a.name, a.saleNo && 'sale ' + a.saleNo, !isNaN(d) && d.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }), s.name, s.clientName, s.address].filter(Boolean).join(' ').toLowerCase(); };
   function drawClosed() {
-    const el = document.getElementById('auc-list'), shown = closedAll.slice(0, closedShown), left = closedAll.length - shown.length; if (!el) return;
+    const words = closedQ.toLowerCase().split(/\s+/).filter(Boolean), list = closedAll.filter(a => words.every(w => closedHay(a).includes(w)));
+    const el = document.getElementById('auc-rows'), shown = list.slice(0, closedShown), left = list.length - shown.length; if (!el) return;
     el.innerHTML = shown.length ? `${shown.map(closedRow).join('')}${left ? `<button type="button" class="btn small" data-auc-more style="margin-top:10px">Show ${Math.min(5, left)} more</button>` : ''}
-      <p class="meta" style="margin:10px 0 0">Sold for is the total of winning bids, after refunds. Billed adds the buyer’s premium, tax and any shipping.</p>` : '<p class="empty">No closed auctions in BidPath.</p>';
+      <p class="meta" style="margin:10px 0 0">Sold for is the total of winning bids, after refunds. Billed adds the buyer’s premium, tax and any shipping.</p>` : `<p class="empty">${words.length ? 'No closed auction matches that. Try the street, town or sale number.' : 'No closed auctions in BidPath.'}</p>`;
     closedNumbers(shown);
   }
   async function showClosed() {
@@ -1116,14 +1119,17 @@
     const el = document.getElementById('auc-list'); if (!el || aucTab !== 'closed') return;
     if (err) { el.innerHTML = `<p class="empty">${esc(err)}</p>`; return; }
     closedAll = r; Object.keys(closedTotals).forEach(k => { const t = closedTotals[k]; if (t.error || t.noInvoices || Date.now() - Date.parse(t.at) > 600000) delete closedTotals[k]; });
+    el.innerHTML = `<label class="field" for="closed-find">Search closed auctions<input type="search" id="closed-find" placeholder="Street, town, client, month or sale number" autocomplete="off" value="${esc(closedQ)}"></label><div id="auc-rows"></div>`;
     drawClosed();
   }
   app.addEventListener('click', e => {
     const tab = e.target.closest('[data-auc-tab]'), again = e.target.closest('[data-auc-again]');
-    if (tab) { aucTab = tab.dataset.aucTab; closedShown = 5; showAuctions(); const on = document.querySelector(`[data-auc-tab=${aucTab}]`); if (on) on.focus(); }
+    if (tab) { aucTab = tab.dataset.aucTab; closedShown = 5; closedQ = ''; showAuctions(); const on = document.querySelector(`[data-auc-tab=${aucTab}]`); if (on) on.focus(); }
     else if (e.target.closest('[data-auc-more]')) { closedShown += 5; drawClosed(); }
     else if (again) { delete closedTotals[again.dataset.aucAgain]; drawClosed(); }
   });
+
+  app.addEventListener('input', e => { if (e.target.id === 'closed-find') { closedQ = e.target.value; closedShown = 5; clearTimeout(closedTimer); closedTimer = setTimeout(drawClosed, 250); } });
 
   // ---------- home ----------
   // Links anyone may see. Private ones, like the SOP notebook, are added on the page and kept in the payout sheet, because this file is public.
@@ -1219,7 +1225,7 @@
   function filterCards(q) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     let any = false;
-    const shuts = ['closed-list', 'finished-list'].map(x => document.getElementById(x)).filter(Boolean); // these open themselves while someone is searching
+    const shuts = ['closed-list'].map(x => document.getElementById(x)).filter(Boolean); // these open themselves while someone is searching
     shuts.forEach(shut => { if (words.length && shut.dataset.was === undefined) shut.dataset.was = shut.open ? 1 : ''; });
     app.querySelectorAll('[data-group]').forEach(g => {
       let n = 0;
@@ -1259,7 +1265,7 @@
     if (s.slackFile && s.stage !== 'paid' && (!S.follow || old)) followSlack();
     if (cardOpen.messages && !S.msgs) loadMessages();
     if (document.getElementById('est-out')) loadEstimate();
-    land();
+    loadPeople(); land();
   }
   function land() { if (!jump) return; const to = document.getElementById(jump); jump = ''; if (to) { if (to.tagName === 'DETAILS') to.open = true; to.scrollIntoView(); } }
   let jump = ''; // where to land on the page that opens next, so nobody has to scroll back to where they were
@@ -1807,7 +1813,7 @@
   }
   // ---------- who's responsible: picked from the people in Slack, so a reminder can reach them ----------
   let people = null;
-  async function loadPeople() { if (people) return; people = []; try { people = (await api('/people')).people; } catch (e) { people = null; return; }
+  async function loadPeople() { if (people) return; people = []; try { const r = await api('/people'); people = r.people; tellSet = r.tell || null; fillTell(); } catch (e) { people = null; return; }
     const el = document.getElementById('leads'); if (el && S && !el.contains(document.activeElement)) el.innerHTML = leadsHtml(S.data.Sales[0]);
     const list = document.getElementById('people'); if (list) list.innerHTML = peopleOptions(); }
   const peopleOptions = () => (people || []).map(n => `<option value="${esc(n)}">`).join('');
@@ -1831,10 +1837,37 @@
   function noteForm(id, n) {
     return `<form class="note-form" data-note-form="${esc(id)}"><textarea aria-label="Note" data-note-text ${id ? '' : 'data-was=""'} rows="2" placeholder="${id ? '' : 'Anything going on with this project'}" required>${esc(n.text)}</textarea>
       <div class="row" style="align-items:center"><select data-note-kind ${id ? '' : 'data-was=""'} aria-label="What kind of note" style="width:auto">${Object.entries(C.NOTE_KINDS).map(([k, v]) => `<option value="${k}" ${k === (n.kind || '') ? 'selected' : ''}>${v}</option>`).join('')}</select>
-      <label class="tick"><input type="checkbox" data-note-pay ${n.forPayout === 'yes' ? 'checked' : ''}> Commission note</label>
-      <button class="btn primary" type="submit">${id ? 'Save' : 'Add note'}</button>${id ? '<button class="btn link" type="button" data-act="note-cancel">Cancel</button>' : ''}</div></form>`;
+      <label class="tick"><input type="checkbox" data-note-pay ${n.forPayout === 'yes' ? 'checked' : ''}> Commission note</label></div>
+      <div data-tell-box>${tellHtml(n)}</div>
+      <div class="row" style="align-items:center"><button class="btn primary" type="submit">${id ? 'Save' : 'Add note'}</button>${id ? '<button class="btn link" type="button" data-act="note-cancel">Cancel</button>' : ''}</div></form>`;
   }
-  const kindChip = n => n.kind ? `<span class="chip ${n.resolvedAt ? 'ok' : n.kind === 'issue' ? 'bad' : 'warn'}">${esc(C.NOTE_KINDS[n.kind] || '')}${n.resolvedAt ? ', sorted' : ''}</span> ` : '';
+  // Who hears about a problem or request in Slack. Only shows once the server has that switched on.
+  let tellSet = null;
+  const TELL_FIRST = { issue: 'pm', client: 'support', catalog: 'pm' }; // suggested, and the person writing the note can change it
+  function tellHtml(n) {
+    if (!tellSet) return '';
+    const s = S.data.Sales[0], on = String(n.tell || '').split(','), told = toldOf(n), box = (k, name, off) => { const had = told.find(x => x[0] === k); return `<label class="tick"><input type="checkbox" data-note-tell="${k}" ${on.includes(k) ? 'checked' : ''} ${off || had ? 'disabled' : ''}> ${esc(name)}${had ? ' (already told)' : off ? ` <span class="meta">${off}</span>` : ''}</label>`; };
+    return `<fieldset class="tell" data-tell ${n.kind ? '' : 'hidden'}><legend class="label">Message in Slack</legend><div class="row" style="align-items:center">${box('pm', s.manager ? `Project manager, ${s.manager}` : 'Project manager', s.manager ? '' : '(nobody chosen yet)')}${box('support', 'Customer support', tellSet.support ? '' : '(not set up yet)')}${tellSet.lead ? box('lead', tellSet.lead.split(' ')[0]) : ''}<label class="tick"><input type="checkbox" data-note-urgent ${n.urgent === 'yes' ? 'checked' : ''}> <b>Urgent</b></label></div></fieldset>`;
+  }
+  // The names arrive a moment after the page, and someone may already be typing, so only this row is added.
+  function fillTell() { if (S) document.querySelectorAll('[data-tell-box]:empty').forEach(b => { const f = b.closest('form'), k = f.querySelector('[data-note-kind]').value; b.innerHTML = tellHtml({ ...S.data.Notes.find(n => n.id === f.dataset.noteForm), kind: k }); }); }
+  const toldOf = n => String(n.told || '').split('|').filter(Boolean).map(x => [x.slice(0, x.indexOf(':')), x.slice(x.indexOf(':') + 1)]);
+  const toldLine = n => toldOf(n).length ? `. Told in Slack: ${esc(toldOf(n).map(x => x[1]).join(', '))}, ${stampAt(n.toldAt)}.` : '';
+  app.addEventListener('change', e => {
+    const f = e.target.closest('[data-note-form]'), set = f && f.querySelector('[data-tell]'); if (!set) return;
+    const tick = k => { const b = set.querySelector(`[data-note-tell=${k}]`); if (b && !b.disabled) b.checked = true; };
+    if (e.target.matches('[data-note-kind]')) {
+      set.hidden = !e.target.value; if (set.dataset.touched === undefined) { set.querySelectorAll('[data-note-tell]:not([disabled])').forEach(b => { b.checked = false; }); if (e.target.value) tick(TELL_FIRST[e.target.value]); }
+    } else if (e.target.matches('[data-note-tell]')) set.dataset.touched = '';
+    else if (e.target.matches('[data-note-urgent]') && e.target.checked) tick('lead');
+  });
+  // What to say once the note is saved: who was told, or who couldn't be reached and why.
+  function saidNote(what, pings = []) {
+    const and = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1], ok = pings.filter(p => p.status === 'sent'), no = pings.filter(p => p.status !== 'sent');
+    toast(`${what}${ok.length ? ` Told ${and(ok.map(p => p.who))} in Slack.` : ''}${no.map(p => ` Slack didn’t reach ${p.who}: ${p.status}.`).join('')}`, no.length > 0);
+  }
+  const kindChip = n => n.urgent === 'yes' && !n.resolvedAt && n.kind ? '<span class="chip bad">Urgent</span> ' + kindOnly(n) : kindOnly(n);
+  const kindOnly = n => n.kind ? `<span class="chip ${n.resolvedAt ? 'ok' : n.kind === 'issue' ? 'bad' : 'warn'}">${esc(C.NOTE_KINDS[n.kind] || '')}${n.resolvedAt ? ', sorted' : ''}</span> ` : '';
   // Only the newest note shows until someone opens the rest, newest first. The step is worked out when the note is written, so nobody has to pick one.
   function noteListHtml() {
     const list = C.liveNotes(S.data.Notes).slice().sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
@@ -1842,7 +1875,7 @@
     const more = list.length - 1, shown = S.allNotes ? list : list.slice(0, 1);
     return shown.map(n => `<div class="entry">${editingNote === n.id ? noteForm(n.id, n) : `<div class="entry-text">${esc(n.text)}</div>
         ${n.resolvedAt ? `<div class="entry-text meta">Sorted by ${esc(n.resolvedBy)}, ${stampAt(n.resolvedAt)}${n.outcome ? ': ' + esc(n.outcome) : ''} <button class="btn small link" data-note-reopen="${esc(n.id)}">Reopen</button></div>` : ''}
-        <div class="meta">${kindChip(n)}${n.step ? esc(C.STEPS[n.step] || '') + '. ' : ''}${n.forPayout === 'yes' ? '<span class="chip warn">Commission note</span> ' : ''}${noteStamp(n)}
+        <div class="meta">${kindChip(n)}${n.step ? esc(C.STEPS[n.step] || '') + '. ' : ''}${n.forPayout === 'yes' ? '<span class="chip warn">Commission note</span> ' : ''}${noteStamp(n)}${toldLine(n)}
         <button class="btn small link" data-note-edit="${esc(n.id)}">Edit</button><button class="btn small link" data-note-del="${esc(n.id)}">Remove</button></div>`}</div>`).join('') + (more ? `<button class="btn small" data-act="all-notes" aria-expanded="${!!S.allNotes}">${S.allNotes ? 'Hide older notes' : `Show ${more} older note${more === 1 ? '' : 's'}`}</button>` : '');
   }
   let sorting = null; // the problem whose "what happened" box is open
@@ -1850,7 +1883,7 @@
     const open = C.openItems(S.data.Notes).slice().sort((a, b) => String(a.addedAt).localeCompare(String(b.addedAt)));
     if (!open.length) return '';
     return `<section class="panel"><h2>Needs follow-up</h2><div class="flags">${open.map(n => `<div class="flag"><div class="entry-text" style="margin:0">${esc(n.text)}</div>
-      <div class="meta">${kindChip(n)}${esc(C.STEPS[n.step] || '')}. ${noteStamp(n)}</div>
+      <div class="meta">${kindChip(n)}${esc(C.STEPS[n.step] || '')}. ${noteStamp(n)}${toldLine(n)}</div>
       ${sorting === n.id ? `<form class="row" data-sort-form="${esc(n.id)}"><label class="field" style="flex:1;min-width:220px">How was it sorted?<input type="text" id="sort-how" required></label><button class="btn small primary" type="submit">Save</button><button class="btn small link" type="button" data-act="sort-cancel">Cancel</button></form>`
         : `<div class="row"><button class="btn small" data-note-sort="${esc(n.id)}">Mark sorted</button></div>`}</div>`).join('')}</div></section>`;
   }
@@ -2084,7 +2117,12 @@
   }
   app.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.fold) { cardOpen[e.target.dataset.fold] = e.target.open; if (e.target.dataset.fold === 'messages' && e.target.open && S && !S.msgs) loadMessages(); } }, true);
   app.addEventListener('input', e => {
-    if (e.target.id === 'card-q') filterCards(e.target.value);
+    if (e.target.id === 'card-q') { const c = document.getElementById('closed-q'); if (c && c.value) { c.value = ''; document.getElementById('closed-none').hidden = true; } filterCards(e.target.value); }
+    if (e.target.id === 'closed-q') {
+      const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean); let any = false;
+      document.querySelectorAll('#closed-list [data-hay]').forEach(r => { r.hidden = !words.every(w => r.dataset.hay.includes(w)); any = any || !r.hidden; });
+      document.getElementById('closed-none').hidden = any;
+    }
     if (e.target.matches('[data-note-text]') && !e.target.closest('form').dataset.noteForm) noteDraft.text = e.target.value;
     if (e.target.matches('[data-note-kind]') && !e.target.closest('form').dataset.noteForm) noteDraft.kind = e.target.value;
     if (e.target.dataset.roleSigner && e.target.checked) return saveRole({ signer: e.target.dataset.roleSigner }, 'Marked as the signer.');
@@ -2190,9 +2228,9 @@
       e.preventDefault();
       const btn = f.querySelector('[type=submit]'), id = f.dataset.noteForm; btn.disabled = true;
       try {
-        const { note } = await api('/note', { auctionId: S.id, ...(id ? { id } : {}), text: f.querySelector('[data-note-text]').value, ...(id ? {} : { step: C.stepOf(S.data.Sales[0]) }), kind: f.querySelector('[data-note-kind]').value, forPayout: f.querySelector('[data-note-pay]').checked ? 'yes' : '' });
+        const tell = f.querySelector('[data-tell]'), { note, pings } = await api('/note', { auctionId: S.id, ...(id ? { id } : {}), ...(tell ? { tell: [...tell.querySelectorAll('[data-note-tell]:checked')].map(x => x.dataset.noteTell), urgent: tell.querySelector('[data-note-urgent]').checked ? 'yes' : '' } : {}), text: f.querySelector('[data-note-text]').value, ...(id ? {} : { step: C.stepOf(S.data.Sales[0]) }), kind: f.querySelector('[data-note-kind]').value, forPayout: f.querySelector('[data-note-pay]').checked ? 'yes' : '' });
         if (id) { S.data.Notes = S.data.Notes.map(n => n.id === id ? note : n); editingNote = null; } else { S.data.Notes.push(note); noteDraft.text = noteDraft.kind = ''; }
-        toast(id ? 'Note updated.' : 'Note added.'); rerender();
+        saidNote(id ? 'Note updated.' : 'Note added.', pings); rerender();
       } catch (err) { btn.disabled = false; toast(err.message, true); }
     } else if (f.id === 'card-details') {
       e.preventDefault();

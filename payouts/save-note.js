@@ -106,7 +106,7 @@
     const had = [...document.forms].filter(unsaved).map(f => ({ name: nameOf(f), blank: blank(f), values: values(f) }));
     const out = redraw();
     had.forEach(h => {
-      const f = [...document.forms].find(x => nameOf(x) === h.name); if (!f || unsaved(f) || blank(f) !== h.blank) return; // a different person's form, or already kept
+      const f = [...document.forms].find(x => nameOf(x) === h.name); if (!f || blank(f) !== h.blank) return; // a different person's form
       fieldsOf(f).forEach((x, i) => { if (typeof h.values[i] === 'boolean') x.checked = h.values[i]; else x.value = h.values[i]; });
     });
     draw(); return out;
