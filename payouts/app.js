@@ -794,7 +794,7 @@
   }
 
   // ----- looking over a client email before it goes -----
-  let mailSetup = null; // whether emails really send, are left as drafts, or are copied by hand
+  let mailSetup = null; // whether emails go to clients, only tests go out, or they're copied by hand
   async function loadMailSetup() { if (!mailSetup) { try { mailSetup = await api('/client-email'); } catch (e) { if (e.status === 401) throw e; } } }
   function saveFile(name, base64, type) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -809,8 +809,8 @@
         ${end ? `<div><dt>Attached</dt><dd><button type="button" class="btn small link" data-m="pdf">Payout summary (PDF)</button> <a class="btn small link" href="thank-you-card.jpg" data-tool download="${esc(mail.files[1] || '')}" target="_blank" rel="noopener">Thank-you card</a></dd></div>` : ''}</div>
       <div class="mail-body" tabindex="0" aria-label="The email"></div>
       <label class="field" style="margin-top:12px">Add a note of your own (optional)<textarea id="ml-note" rows="2" maxlength="1500"></textarea></label>
-      ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'draft' ? 'This leaves a draft in Missive. Send it from there, then come back and tap “I sent it.”' : 'Email isn’t connected yet. Copy this into a new email, attach the files, send it, then tap “I sent it.”'}</p>`}
-      <div class="row" style="margin-top:12px">${mode === 'send' ? `<button class="btn primary" data-m="email">${end ? 'Send and finish' : 'Send'}</button>` : mode === 'draft' ? '<button class="btn primary" data-m="email">Put a draft in Missive</button>' : '<button class="btn primary" data-m="copy">Copy the email</button>'}
+      ${mode === 'send' ? '' : `<p class="meta" style="margin:10px 0 0">${mode === 'test' ? 'Sending to clients isn’t switched on yet, but you can send yourself a test.' : 'Email isn’t connected yet.'} Copy this into a new email, ${end ? 'attach the files, ' : ''}send it, then tap “I sent it.”</p>`}
+      <div class="row" style="margin-top:12px">${mode === 'send' ? `<button class="btn primary" data-m="email">${end ? 'Send and finish' : 'Send'}</button>` : '<button class="btn primary" data-m="copy">Copy the email</button>'}
         <button class="btn${mode === 'send' ? ' link' : ''}" data-m="hand">${mode === 'send' ? 'I sent it myself' : `I sent it${end ? ', finish' : ''}`}</button>${mode === 'hand' ? '' : '<button class="btn link" data-m="test">Send me a test</button>'}<button class="btn link" data-m="close">Not yet</button></div></div>`;
     document.body.appendChild(bg);
     const box = bg.querySelector('.mail-body').attachShadow({ mode: 'open' }), note = bg.querySelector('#ml-note'); // on its own, so the page's styles don't change how it looks
@@ -833,7 +833,6 @@
         }
         if (what === 'test') { const t = await api('/client-email/test', { auctionId: sid, payeeKey: key, kind, note: note.value.trim() }); b.disabled = false; return toast(`Test sent to ${t.to}. The client didn’t get anything.`); }
         const r = await api('/client-email', { auctionId: sid, payeeKey: key, kind, how: what, note: note.value.trim() });
-        if (r.drafted) { b.disabled = false; b.textContent = 'Draft is in Missive ✓'; return toast('The draft is in Missive. Nothing has been sent yet.'); }
         close(); if (S !== at) return; await payeeDone(r.row, end ? '' : 'Saved. We’ll remind you in 3 days if they don’t answer.');
       } catch (err) { b.disabled = false; toast(err.message, true); }
     });
