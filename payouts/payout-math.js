@@ -336,14 +336,16 @@
   function refundNoteList(sale, lots) {
     const sent = fromJson(sale.refundsSent, {}), out = [];
     fromJson(sale.refundNotes, []).forEach(v => {
-      const noted = r2(v.n.reduce((t, x) => t + (num(x[2]) || 0), 0)), short = r2(noted - v.off), ok = k => sent[k] && num(sent[k].amount) === (k === v.i ? noted : v.h) ? sent[k] : null;
+      const noted = r2(v.n.reduce((t, x) => t + (num(x[2]) || 0), 0)), short = r2(noted - v.off), ok = k => sent[k] && num(sent[k].amount) === (k[0] === 'u' ? (v.u || []).join().length : k === v.i ? noted : v.h) ? sent[k] : null; // the length changes if the note does
       if (v.n.length) {
         const names = ['lot', 'item'].map(k => [k, v.n.filter(x => x[0] === k).map(x => x[1])]).filter(x => x[1].length).map(([k, nos]) => `${k}${nos.length === 1 ? '' : 's'} ${lotRange(nos)}`).join(' and ');
         const by = [...new Set(v.n.map(x => x[4]).filter(Boolean))].join(', '), why = [...new Set(v.n.map(x => x[3]).filter(Boolean))].join('; ');
         const billed = v.l && short > 0.01 ? Math.min(short, noted) : 0;
-        out.push({ kind: 'refundNote', key: v.i, invoiceNo: v.i, amount: noted, why, by, sent: ok(v.i), billed,
+        out.push({ kind: 'refundNote', key: v.i, invoiceNo: v.i, amount: noted, why, by, notes: [...new Set(v.n.map(x => x[5]).filter(Boolean))], sent: ok(v.i), billed,
           text: `Invoice ${v.i}: ${noted ? money(noted) + ' refund' : 'refund'} noted for ${names}${by ? ` (${by})` : ''}. Confirm the refund was sent${billed ? `. ${billed === noted ? 'It’s' : money(billed) + ' of it is'} still on the bill in BidPath` : ''}` });
       }
+      if ((v.u || []).length) out.push({ kind: 'unread', key: 'u' + v.i, invoiceNo: v.i, amount: 0, stamp: v.u.join().length, notes: v.u, sent: ok('u' + v.i),
+        text: `Invoice ${v.i}: a staff note mentions a refund, but doesn’t say which lot in a way the tool can read. Check whether it changes what a client is paid` });
       // Once those items are added to a consignor by hand, there's nothing left to ask.
       const added = (lots || []).filter(l => l.source === 'hand' && String(l.billNo) === v.i).reduce((t, l) => t + (num(l.price) || 0), 0);
       if (v.l && short <= 0.01 && added < v.h - 0.005) out.push({ kind: 'loose', key: 'x' + v.i, invoiceNo: v.i, amount: v.h, sent: ok('x' + v.i),
@@ -443,13 +445,22 @@
 
   // How the team writes refunds on an invoice: "Refund lot #1017 $100. Broken. Refund. MY 12/9/26", or "item #" for an
   // item with no lot. Item numbers and lot numbers are different things, so they're kept apart. Card details are never kept.
+  const NOTE_LINES = /[\r\n]+|<br\s*\/?>/i, plainNote = line => line.replace(/\b(Trans\.?|CC)\s*:.*$/i, '').trim().slice(0, 300); // never the card details
+  // Lines that talk about a refund but aren't written the usual way, so nobody can tell from them which lot it was.
+  function unreadRefundNotes(text) {
+    return String(text || '').split(NOTE_LINES).map(plainNote).filter(l => /\brefund|reimburs|money back|\bcredited|store credit|charge\s?back/i.test(l) && !parseRefundNotes(l).length);
+  }
+  // Every note the team wrote about one lot, word for word.
+  function staffNote(sale, lotNo) {
+    return fromJson(sale.refundNotes, []).flatMap(v => v.n).filter(x => x[0] === 'lot' && String(x[1]) === String(lotNo)).map(x => x[5]).filter(Boolean).join('\n');
+  }
   function parseRefundNotes(text) {
     const out = [];
-    String(text || '').split(/[\r\n]+|<br\s*\/?>/i).forEach(line => { // BidPath sends Windows line endings
+    String(text || '').split(NOTE_LINES).forEach(line => { // BidPath sends Windows line endings
       const m = line.match(/refund\s+(lot|item)\s*#?\s*([A-Za-z0-9-]+)\s*(?:\$\s*([\d,]+(?:\.\d+)?))?(.*)$/i); if (!m) return;
       const rest = m[4].replace(/\b(Trans\.?|CC)\s*:.*$/i, ''), by = (rest.match(/\b([A-Z]{2,3}\s+\d{1,2}\/\d{1,2}\/\d{2,4})\s*$/) || [])[1] || '';
       const why = rest.replace(by, '').replace(/\brefund\b\.?\s*$/i, '').replace(/^[\s.,:-]+|[\s.,]+$/g, '').slice(0, 120);
-      out.push({ kind: m[1].toLowerCase(), lotNo: m[2], amount: m[3] ? Number(m[3].replace(/,/g, '')) : null, why, by });
+      out.push({ kind: m[1].toLowerCase(), lotNo: m[2], amount: m[3] ? Number(m[3].replace(/,/g, '')) : null, why, by, full: plainNote(line) });
     });
     return out;
   }
@@ -471,5 +482,5 @@
   }
 
   return { depositStatus, compute, REASONS, GROUPS, HIGH_VALUE, FEES, CLASS_NAME, removalFee, newTerms, staffRate, lotFeeId, sortRate, feeStatus, lotClass, defaultClientPaid, clientPaid, adjAmount, payeeKeyFor, isGS,
-    money, parseRefundNotes, refundNoteList, suggestReason, r2, truthy };
+    money, parseRefundNotes, unreadRefundNotes, staffNote, refundNoteList, suggestReason, r2, truthy };
 });
