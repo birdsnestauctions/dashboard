@@ -361,8 +361,7 @@
       </section>
       ${sale.type !== 'consignment' ? `<section class="panel" id="client-check">${clientCheckHtml(sale)}</section>` : ''}
       <section class="panel" id="decide"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Needs a decision</h2>${S.only ? '' : checkLine(sale.checkedAt, sale.checksMissed, S.result.flags.length + S.result.looks.length)}</div>${flagsHtml()}</section>
-      ${cons ? '' : `<section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
-      <section class="panel" id="fee-check">${feeCheckHtml()}</section>`}
+      ${cons ? '' : `<section class="panel" id="fees">${feePanelHtml()}</section>`}
       <section class="panel" id="who"><h2>${cons ? 'Consignors' : 'Who gets paid'}</h2>${cons ? consignorsDone() : ''}${payeesHtml()}</section>
       ${S.selected ? `<section class="panel" id="closeout">${closeoutHtml(S.selected)}</section>` : ''}` : `<section class="stats">
         <div class="stat"><div class="label">Fees logged</div><div class="v">${money(r.feeTotal)}</div><div class="n">Deducted from the payout</div></div>
@@ -378,7 +377,7 @@
   // What still has to be settled before this person's total is final, in words. Empty when it is.
   function unsettled(p) {
     const sale = S.data.Sales[0], fees = sale.type === 'consignment' ? C.payeeFeeCheck(p) : C.feeCheck(sale, S.result), n = p.holds.length;
-    return n ? `First settle the ${n === 1 ? 'open decision' : `${n} open decisions`} below.` : C.cleanoutLeft(sale) ? 'First finish the cleanout.' : fees !== 'ok' ? 'First do the fee check below.' : '';
+    return n ? `First settle the ${n === 1 ? 'open decision' : `${n} open decisions`} below.` : C.cleanoutLeft(sale) ? 'First finish the cleanout.' : fees !== 'ok' ? 'First sign off on the fees below.' : '';
   }
   const onlyPayee = () => { const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && p.payout > 0); return due.length === 1 ? due[0].key : null; };
   // The next step to get this person paid, at the top of the page. The full list of steps is further down.
@@ -420,9 +419,8 @@
       </section>
       ${nobody || house ? '' : `<section class="panel" id="client-check">${consignorCheckHtml(p)}</section>`}
       <section class="panel" id="decide"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Needs a decision</h2>${S.only ? '' : checkLine(sale.checkedAt, sale.checksMissed, S.result.flags.length + S.result.looks.length)}</div>${flagsHtml()}</section>
-      <section class="panel" id="fees"><h2>Fees</h2>${feesHtml()}</section>
-      ${nobody || house ? '' : `<section class="panel" id="fee-check">${feeCheckHtml()}</section>
-      <section class="panel" id="closeout">${closeoutHtml(key)}</section>`}
+      <section class="panel" id="fees">${nobody || house ? `<h2>Fees</h2>${feesHtml()}` : feePanelHtml()}</section>
+      ${nobody || house ? '' : `<section class="panel" id="closeout">${closeoutHtml(key)}</section>`}
       <section class="panel"><h2>Refunds on their lots</h2>${saleRefundsHtml()}</section>
       <section class="panel"><h2>${nobody ? 'Lots with no consignor' : 'Their lots'}</h2>${lotsHtml()}</section></div>`;
     if (!nobody && !house && !row.paidAt && !(row.checkTo && row.checkAddress)) offerLast(key);
@@ -498,8 +496,8 @@
       if (f.kind === 'refund' || f.kind === 'highValue') return refundEditor(adjFor(f.lotNo), 'sale');
       if (f.kind === 'setup') return `<div class="flag"><div class="t">Needs setup</div><div class="meta">${esc(f.text)} Check the type, client name and email in the box above, and switch to Consignment if it was a consignment sale.</div>
         <div class="row"><button class="btn small primary" data-act="confirm-setup">Type and client are right</button></div></div>`;
-      if (f.payee && f.payee !== S.only && ['deposit', 'fee'].includes(f.kind) && (apart || S.only)) return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><a class="btn small primary" href="${payeeHref(S.id, f.payee)}" data-jump="${f.kind === 'fee' ? 'fees' : 'fee-check'}">Decide on their page</a></div></div>`;
-      if (f.kind === 'deposit') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-check">Decide in the fee check</button></div></div>`;
+      if (f.payee && f.payee !== S.only && ['deposit', 'fee'].includes(f.kind) && (apart || S.only)) return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><a class="btn small primary" href="${payeeHref(S.id, f.payee)}" data-jump="${f.kind === 'fee' ? 'fees' : 'fee-deposit'}">Decide on their page</a></div></div>`;
+      if (f.kind === 'deposit') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-deposit">Decide under Fees</button></div></div>`;
       if (f.kind === 'fee') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-fees">Decide under Fees</button></div></div>`;
       const l = lotRow(f.lotNo) || {}, at = S.result.flags.indexOf(f);
       if (f.kind === 'mismatch') { const who = k => esc((S.result.payees.find(p => p.key === k) || {}).name || k); return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="meta">${f.lots.length} lot${f.lots.length === 1 ? '' : 's'}, sold for ${money(f.amount)}. Whoever you pick gets paid for ${f.lots.length === 1 ? 'it' : 'them'}. This changes the payout here, not BidPath.</div>
@@ -674,27 +672,20 @@
         ${ff.fields.map(field).join('')}<label class="tick"><input type="checkbox" id="fee-agreed"> Agreed in the contract</label><button class="btn" type="submit">Add</button></div>
         <span class="meta">${esc(ff.help)}</span></form>`;
   }
-  // Everything about fees in one place: decide on each one, count the removed items next to the one chart, add any other.
-  function feesHtml() {
-    const fees = S.data.Fees.filter(f => !['removal', 'perLot'].includes(f.kind) && (!S.only || String(f.payeeKey || 'UNASSIGNED') === S.only));
+  // Everything about fees in one place: one list to charge or waive, the removed items next to the one chart, and any other fee.
+  const feeWho = f => { const rows = f.kind === 'removal' ? S.data.Fees.filter(x => (f.ids || []).includes(x.id)) : [f.row || {}]; return f.auto || f.kind === 'perLot' ? 'Added automatically' : [...new Set(rows.filter(x => x.addedBy).map(x => `Added by ${x.addedBy}, ${stampAt(x.addedAt)}`))].map(esc).join('; '); };
+  function feesHtml(since) { // since: when someone last signed off, so what changed after that stands out
     const isEst = S.data.Sales[0].type !== 'consignment' || !!S.only; // no need to name the consignor on their own page
-    const lines = feeLines();
-    const desc = f => {
-      const k = M.FEES[f.kind] ? f.kind : 'other';
-      if (k === 'sort') return `${f.qty} sort day${Number(f.qty) === 1 ? '' : 's'}${M.sortRate(f) === M.FEES.sort.unit ? '' : ` at ${money(M.sortRate(f))} a day`}`;
-      if (k === 'reserve') return `Reserve on lot ${f.lotNo}${f.itemName ? ' ' + f.itemName : ''}, minimum ${money(f.minimum)}`;
-      if (k === 'access') return `${f.qty} missed appointment${Number(f.qty) === 1 ? '' : 's'}`;
-      return `${f.label || M.FEES[k].name}: ${money(f.amount)}`;
+    const lines = feeLines(), shown = new Set(lines.flatMap(f => f.ids || [])), stray = S.data.Fees.filter(f => !['removal', 'perLot'].includes(f.kind) && !shown.has(f.id) && (!S.only || String(f.payeeKey || 'UNASSIGNED') === S.only));
+    const one = f => {
+      const r = f.row || {}, paid = (f.payee.row || {}).paidAt, own = !f.auto && !['removal', 'perLot'].includes(f.kind), late = since && [r.addedAt, r.decidedAt].some(d => d && new Date(d) > new Date(since));
+      return `<div class="fee-line"><div><b>${esc(f.label)}</b>${isEst ? '' : ` <span class="meta">${esc(f.payee.name)}</span>`}${r.agreed === 'yes' ? ' <span class="chip plain">In the contract</span>' : ''}${late ? ' <span class="chip warn">Changed since</span>' : ''}
+          ${[f.detail, f.note].filter(Boolean).map(x => `<div class="meta">${esc(x)}</div>`).join('')}${f.status === 'waived' ? `<div class="meta">Waived by ${esc(r.decidedBy)}: ${esc(f.waiveReason)}</div>` : ''}<div class="meta">${feeWho(f)}</div></div>
+        <div class="row" style="align-items:center;justify-content:flex-end"><b>${f.status === 'waived' ? `<s>${money(f.waivedAmount)}</s>` : f.amount ? money(f.amount) : 'None'}</b>${feeActions(f)}${own && !paid ? `<button class="btn small link" data-fee-del="${esc(f.ids[0])}">Remove</button>` : ''}</div></div>`;
     };
-    return `<div class="two"><div>
-      <h3>Charge or waive</h3><p class="meta" style="margin:0 0 4px">Every fee needs a decision before the payout can be marked paid. Waived fees stay off the client’s statement.</p>
-      ${lines.length ? `<div class="tbl"><table><tbody>${lines.map(f => `<tr><td><b>${esc(f.label)}</b>${!isEst ? ` <span class="meta">· ${esc(f.payee.name)}</span>` : ''}<div class="meta">${esc(f.detail)}</div>${f.status === 'waived' ? `<div class="meta">Waived by ${esc(f.row.decidedBy)}: ${esc(f.waiveReason)}</div>` : ''}</td>
-        <td class="r">${f.status === 'waived' ? `<s>${money(f.waivedAmount)}</s>` : f.amount ? '−' + money(f.amount) : '—'}</td><td>${feeActions(f)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No fees yet.</p>'}
-      </div><div>
-      <h3>Logged</h3>
-      ${fees.length ? `<div class="tbl"><table><tbody>${fees.map(f => `<tr><td>${esc(desc(f))}${!isEst ? ` <span class="meta">· ${esc(f.payeeKey)}</span>` : ''}${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}<div class="meta">${esc(f.addedBy)}, ${fmtShort(f.addedAt)}</div></td>
-        <td><button class="btn small link" data-fee-del="${esc(f.id)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing logged.</p>'}
-      </div></div>
+    return `<p class="meta" style="margin:0 0 4px">Charge or waive each one. Waived fees stay off the client’s statement.</p>
+      <div id="fee-list">${lines.map(one).join('') || '<p class="empty">No fees yet.</p>'}
+      ${stray.map(f => `<div class="fee-line"><div><b>${esc(f.label || (M.FEES[f.kind] || {}).name || 'Fee')}</b> <span class="meta">${esc(f.payeeKey || '')}</span><div class="meta">Not in anyone’s payout. Remove it, or add it again for the right person.</div></div><button class="btn small link" data-fee-del="${esc(f.id)}">Remove</button></div>`).join('')}</div>
       <div class="with-chart" data-part="removed" style="margin-top:14px;border-top:1px solid var(--rule);padding-top:12px"><div><h3>Removed items</h3>${removedHtml()}</div>${removalChart()}</div>
       <div style="margin-top:14px;border-top:1px solid var(--rule);padding-top:12px"><h3>Add another fee</h3><div id="fee-add">${addFeeHtml()}</div></div>`;
   }
@@ -812,7 +803,7 @@
     return `<div class="closeout">${head}
       ${blocking ? `<div class="badbox">${blocking} decision${blocking === 1 ? '' : 's'} still open ${cons ? 'for this consignor' : 'on this sale'}. Settle them first, then ask the client to confirm.</div>` : ''}
       ${cleaning ? '<div class="badbox">The payout has to wait until the cleanout is finished. <button class="btn small" data-act="cleanout-done">Cleanout finished</button></div>' : ''}
-      ${feeState !== 'ok' ? `<div class="badbox">${feeState === 'changed' ? 'A fee changed after the fee check, so it needs another look.' : 'The fee check hasn’t been done yet.'} <button class="btn small" data-act="go-check">Go to the fee check</button></div>` : ''}
+      ${feeState !== 'ok' ? `<div class="badbox">${feeState === 'changed' ? 'A fee or deposit changed after someone signed off, so the fees need another look.' : 'Nobody has signed off on the fees yet.'} <button class="btn small" data-act="go-check">Go to the sign-off</button></div>` : ''}
       ${moved ? `<div class="badbox">The payout is now ${money(p.payout)}, but ${money(Number(row.payAmount))} was recorded as sent. Find out why, then use Change to record what was really sent.</div>` : ''}
       ${step(1, agreed, 'Email the client to confirm the check', first)}
       ${step(2, sent, 'Send the payment and write it down', second)}
@@ -1313,7 +1304,7 @@
       ${job ? stage('planning', planTitle(), visitHtml() + profileHtml() + planHtml() + askHtml('planning'), ['planning', 'photos'].includes(step) || C.anyAnswer(S.data.Answers, 'planning') || C.anyAnswer(S.data.Answers, 'prep')) + stage('house', 'Photo day', `${walkHtml('walkphoto')}${askHtml('house')}<div class="part" id="scope"><h3>Scope changes</h3>${askHtml('scope')}</div>`, step !== 'planning' || C.anyAnswer(S.data.Answers, 'house') || C.anyAnswer(S.data.Answers, 'scope')) + stage('pickup', 'Pickup day', lookupHtml(s) + walkHtml('walkpickup'), C.isDay(C.pickupDay(s)) && C.pickupDay(s) <= today()) : ''}
       ${job && hasCleanout(s) ? stage('cleanout', 'Cleanout', cleanStageHtml(s), true) : ''}
       ${stage('card-fees', feesTitle(s, est || lost), `${cardFeesHtml(s, est)}
-        ${est || lost ? '' : `<div class="part" data-part="fees"><h3>Add, charge or waive a fee</h3><div>${feesHtml()}</div></div>`}
+        ${est || lost ? '' : `<div class="part" data-part="fees"><h3>All fees</h3><div>${feesHtml()}</div></div>`}
         ${lost ? '' : `<div class="part" data-part="deposit"><h3>Deposit</h3><div id="deposits">${depositHtml(s)}</div></div>`}${est && s.type !== 'consignment' ? '<div class="part row" style="align-items:center"><button class="btn primary" data-act="card-signed">Contract signed</button><span class="meta">Moves this to Projects, with everything carried over.</span></div>' : ''}`, est || lost || ['payout', 'paid'].includes(C.phaseOf(s)))}
     </div>`;
     const old = S.follow && S.follow.at && Date.now() - new Date(S.follow.at) > 300000;
@@ -2064,7 +2055,7 @@
   }
   const noteStamp = n => `<b>${esc(n.addedBy)}</b>, ${stampAt(n.addedAt)}${n.source === 'slack' ? ', from the Slack tab' : ''}${n.editedAt ? `. Edited by ${esc(n.editedBy)}, ${stampAt(n.editedAt)}` : ''}`;
 
-  // Agreed fees and fees added since, side by side. Used on the scorecard and in the payout fee check.
+  // Agreed fees and fees added since, side by side. Used on quotes and on jobs that didn’t go ahead.
   function feeSplitHtml() {
     const lines = C.feeLines({ payees: myPayees() }), agreed = lines.filter(f => (f.row || {}).agreed === 'yes'), added = lines.filter(f => (f.row || {}).agreed !== 'yes');
     const cons = S.data.Sales[0].type === 'consignment', quote = ['estimate', 'lost'].includes(S.data.Sales[0].stage), min = Number(S.data.Sales[0].minFee);
@@ -2081,7 +2072,8 @@
   const ownAgreed = test => S.data.Fees.find(f => f.agreed === 'yes' && test(f)) || (S.data.Sales[0].feesConfirmedAt ? null : S.data.Fees.find(test)) || null;
   const agreedSort = () => ownAgreed(f => f.kind === 'sort'), agreedClean = () => ownAgreed(C.isCleanoutFee);
   function cardFeesHtml(s, est) {
-    if (s.type === 'consignment') return feeSplitHtml();
+    const over = s.stage === 'lost'; // everywhere else, the list of fees below shows the same thing
+    if (s.type === 'consignment') return est || over ? feeSplitHtml() : '';
     const c = agreedClean(), so = agreedSort(), done = !!s.feesConfirmedAt && !cardOpen.agreed;
     const form = done ? `<p class="meta" style="margin:0 0 10px">Agreed fees entered by <b>${esc(s.feesConfirmedBy)}</b>, ${stampAt(s.feesConfirmedAt)}.${Number(s.minFee) ? ` The contract has a ${money(s.minFee)} minimum service fee.` : ''} <button class="btn small link" data-act="edit-agreed">Change</button></p>`
       : `<form id="agreed-form" class="agreed"><h3>${est ? 'What did we quote?' : 'What did the client agree to?'}</h3><p class="meta" style="margin:0 0 8px">${est ? 'These carry over if the client signs. Anything else can be added after that.' : 'Enter these from the signed contract. Leave a box empty if it doesn’t apply.'}</p>
@@ -2090,8 +2082,8 @@
         <label class="field" for="ag-rate">Sorting fee per day ($)<input type="number" id="ag-rate" min="0" step="0.01" value="${esc(M.sortRate(so))}" style="width:150px"></label>
         <label class="field" for="ag-min">Minimum service fee ($)<input type="number" id="ag-min" min="0" step="0.01" placeholder="None" value="${esc(s.minFee)}" style="width:160px"></label>
         <button class="btn primary" type="submit">${est ? 'Save the quote' : 'These match the contract'}</button></div>
-        ${est ? '' : '<p class="meta" style="margin:8px 0 0">For anything else in the contract, use “Add, charge or waive a fee” below and tick “Agreed in the contract.”</p>'}</form>`;
-    return est ? feeSplitHtml() + inner('by-hand', 'Type the quote in by hand', form) : form + feeSplitHtml();
+        ${est ? '' : '<p class="meta" style="margin:8px 0 0">For anything else in the contract, use “Add another fee” below and tick “Agreed in the contract.”</p>'}</form>`;
+    return est ? feeSplitHtml() + inner('by-hand', 'Type the quote in by hand', form) : form + (over ? feeSplitHtml() : '');
   }
   const EDIT = [['name', 'Project name', 'text'], ['clientName', 'Client name', 'text'], ['clientPhone', 'Client phone', 'tel'], ['clientEmail', 'Client email', 'email'], ['address', 'Address', 'text'], ['manager', 'Project manager', 'text'],
     ['photoDate', 'Photo day', 'date'], ['photoEnd', 'Last photo day, if more than one', 'date'], ['previewDue', 'Catalog due to client', 'date'],
@@ -2129,18 +2121,21 @@
       ${fact('Project address', esc(s.address))}${fact('Pickup', C.isDay(day) ? weekday(day) : '')}${fact('Auction title', esc(s.name))}${fact('Sold for, after refunds', money(S.result.soldTotal))}</div>${checkHtml(s)}`;
   }
 
-  // ----- the last look before money goes out -----
-  function feeCheckHtml() {
-    const one = S.only && myPayees()[0], sale = S.data.Sales[0], s = one ? one.row || {} : sale, state = one ? C.payeeFeeCheck(one) : C.feeCheck(sale, S.result), gaps = one ? C.feeGaps({ ...sale, cleanout: '' }, { payees: [one] }, money) : C.feeGaps(sale, S.result, money), notes = C.payoutNotes([...S.data.Notes, ...S.data.Answers.filter(x => C.ASKED[x.key]).map(x => ({ ...x, text: x.note, label: x.key === 'scope' ? 'Scope changes' : '', step: [...C.QUESTIONS.profile, ...C.QUESTIONS.planning].some(q => q[0] === x.key) ? 'planning' : C.QUESTIONS.house.some(q => q[0] === x.key) ? 'photos' : 'cleanout' }))]);
-    return `<div class="head" style="margin-bottom:10px"><div><h2 style="margin:0">Fee check</h2><div class="sub">Make sure every fee is in the payout. <a href="#card/${esc(S.id)}">Open the full project page</a></div></div>
-        ${state === 'ok' ? `<span class="chip ok">Checked by ${esc(s.feesCheckedBy)}, ${stampAt(s.feesCheckedAt)}</span>` : ''}</div>
-      ${state === 'changed' ? `<div class="badbox" style="margin-bottom:10px">A fee changed after ${esc(s.feesCheckedBy)} checked on ${stampAt(s.feesCheckedAt)}. Please look again.</div>` : ''}
-      ${state !== 'ok' && gaps.length ? `<div class="flags" style="margin-bottom:12px">${gaps.map(g => `<div class="flag"><div>${esc(g)}</div></div>`).join('')}</div>` : ''}
-      ${feeSplitHtml()}
-      <h3 style="margin-top:14px">Deposit</h3>${depositHtml(sale, true)}
-      ${C.openItems(S.data.Notes).length ? `<h3 style="margin-top:14px">Still needs follow-up</h3>${C.openItems(S.data.Notes).map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta">${kindChip(n)}${noteStamp(n)}</div></div>`).join('')}` : ''}
-      <h3 style="margin-top:14px">Commission notes</h3>${notes.map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta"><span class="chip plain">${esc(n.label || C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">Commission note</span>' : ''} ${noteStamp(n)}</div></div>`).join('') || '<p class="empty">None.</p>'}
-      ${state === 'ok' ? '' : '<div class="row" style="margin-top:12px"><button class="btn primary" data-act="fees-checked">All fees are covered</button><span class="meta">Records your name and the time. The payout can’t be marked paid until this is done.</span></div>'}`;
+  // ----- fees on a finished auction, and the sign-off that lets the money go out -----
+  const oweOrNot = x => x.kind === 'fee' || x.kind === 'deposit';
+  function feePanelHtml() {
+    const one = S.only && myPayees()[0], sale = S.data.Sales[0], s = one ? one.row || {} : sale, state = one ? C.payeeFeeCheck(one) : C.feeCheck(sale, S.result), gaps = one ? C.feeGaps({ ...sale, cleanout: '' }, { payees: [one] }, money) : C.feeGaps(sale, S.result, money);
+    const notes = C.payoutNotes([...S.data.Notes, ...S.data.Answers.filter(x => C.ASKED[x.key]).map(x => ({ ...x, text: x.note, label: x.key === 'scope' ? 'Scope changes' : '', step: [...C.QUESTIONS.profile, ...C.QUESTIONS.planning].some(q => q[0] === x.key) ? 'planning' : C.QUESTIONS.house.some(q => q[0] === x.key) ? 'photos' : 'cleanout' }))]), follow = C.openItems(S.data.Notes);
+    const paid = one ? s.paidAt : sale.stage === 'paid', open = (one ? one.holds : S.result.flags).filter(oweOrNot).length, by = `<b>${esc(s.feesCheckedBy)}</b>, ${stampAt(s.feesCheckedAt)}`;
+    const part = (title, body, id) => `<div class="part"${id ? ` id="${id}"` : ''}><h3>${title}</h3>${body}</div>`;
+    return `<h2>Fees</h2>${feesHtml(state === 'changed' ? s.feesCheckedAt : '')}
+      ${part('Deposit', depositHtml(sale, true), 'fee-deposit')}
+      ${follow.length ? part('Still needs follow-up', follow.map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta">${kindChip(n)}${noteStamp(n)}</div></div>`).join('')) : ''}
+      ${notes.length ? part('Notes about fees', notes.map(n => `<div class="entry"><div class="entry-text">${esc(n.text)}</div><div class="meta"><span class="chip plain">${esc(n.label || C.STEPS[n.step] || 'Note')}</span>${n.forPayout === 'yes' ? ' <span class="chip warn">Commission note</span>' : ''} ${noteStamp(n)}</div></div>`).join('')) : ''}
+      <div class="part" id="fee-check"><h3>Sign off on the fees</h3>${state === 'ok' ? `<p style="margin:0"><span class="chip ok">Confirmed</span> All fees reviewed and confirmed by ${by}.</p><p class="meta" style="margin:6px 0 0">If a fee or deposit changes, this will ask again.</p>`
+        : `${state === 'changed' ? `<div class="badbox" style="margin-bottom:10px">A fee or deposit changed after <b>${esc(s.feesCheckedBy)}</b> signed off (${stampAt(s.feesCheckedAt)}). Please look again and confirm.</div>` : ''}
+        ${gaps.length ? `<div class="flags" style="margin-bottom:12px">${gaps.map(g => `<div class="flag"><div>${esc(g)}</div></div>`).join('')}</div>` : ''}
+        ${paid ? '<p class="meta" style="margin:0">Nobody signed off on these here.</p>' : `<div class="row" style="align-items:center"><button class="btn primary" data-act="fees-checked" ${open ? 'disabled' : ''}>I’ve reviewed and confirmed all the fees</button><span class="meta">${open ? `First decide the ${open === 1 ? 'one fee or deposit that’s' : `${open} fees or deposits that are`} still open above.` : 'Saves your name and the time. The client can’t be emailed the total or paid until this is done.'}</span></div>`}`}</div>`;
   }
 
   // ----- Slack -----
@@ -2269,9 +2264,9 @@
     if (act === 'reload') return route(true);
     if (act === 'card-reopen') return saveSale({ stage: 'estimate' }, 'Quote is back.');
     if (act === 'edit-agreed') { cardOpen.agreed = true; return rerender(); }
-    if (act === 'fees-checked' && S.only) { const p = myPayees()[0]; jump = 'closeout'; try { await savePayee({ feesCheckedBy: me.name, feesCheckedAt: nowIso(), feesCheckedStamp: C.payeeStamp(p) }); toast('Fee check recorded.'); rerender(); } catch (err) { toast(err.message, true); } return; }
+    if (act === 'fees-checked' && S.only) { const p = myPayees()[0]; jump = 'closeout'; try { await savePayee({ feesCheckedBy: me.name, feesCheckedAt: nowIso(), feesCheckedStamp: C.payeeStamp(p) }); toast('Fees confirmed.'); rerender(); } catch (err) { toast(err.message, true); } return; }
     if (act === 'fees-checked') { const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED'); if (due.length === 1) { S.selected = due[0].key; jump = 'closeout'; } }
-    if (act === 'fees-checked') return saveSale({ feesCheckedBy: me.name, feesCheckedAt: nowIso(), feesCheckedStamp: C.feeStamp(S.result) }, 'Fee check recorded.');
+    if (act === 'fees-checked') return saveSale({ feesCheckedBy: me.name, feesCheckedAt: nowIso(), feesCheckedStamp: C.feeStamp(S.result) }, 'Fees confirmed.');
     if (act === 'note-cancel') { editingNote = null; return rerender(); }
     if (act === 'sort-cancel') { sorting = null; return rerender(); }
     if (act === 'dep-cancel') { usingDeposit = null; return rerender(); }
@@ -2435,6 +2430,7 @@
     }
     if (act === 'refunds-file') return refundsFile();
     if (act === 'go-fees') return document.getElementById('fees').scrollIntoView({ behavior: 'smooth' });
+    if (act === 'go-deposit') return document.getElementById('fee-deposit').scrollIntoView({ behavior: 'smooth' });
     if (act === 'go-check') return document.getElementById('fee-check').scrollIntoView({ behavior: 'smooth' });
     if (act === 'waive-cancel') { waiving = null; return rerender(); }
     if (act === 'rm-sure') { const f = document.getElementById('removal-form'); f.dataset.sure = String(Number(document.getElementById('rm-qty').value)); return f.requestSubmit(); }
