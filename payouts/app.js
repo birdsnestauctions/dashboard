@@ -334,6 +334,7 @@
     const cons = sale.type === 'consignment' && closed;
     if (cons && key) return renderConsignor(key, d);
     if (cons) S.selected = null; // each consignor is closed out on their own page
+    else if (closed && !S.selected) S.selected = onlyPayee(); // one client, so the payment steps are always showing
     const blocking = r.flags.length;
     const sub = pre ? `Not in BidPath yet${sale.photoDate ? ' · photo day ' + fmtDate(sale.photoDate + 'T12:00:00') : ''}`
       : !closed ? `Sale ${esc(sale.saleNo)} · ${sale.bidpathStatus === 'UPCOMING' ? 'upcoming' : 'live'} in BidPath · closes ${fmtDate(sale.closeDate)}`
@@ -346,6 +347,7 @@
       <div id="paid-outside"></div>
       ${hasCleanout(sale) ? cleanoutHtml(sale) : ''}
       ${pre ? linkHtml() : `<div class="meta">Last pulled from BidPath ${sale.lastSync ? new Date(sale.lastSync).toLocaleString() : 'never'}${sale.invoiceAccess === 'no' ? ' · <b>Invoices are blocked for your BidPath login</b>, so buyer balances and refunds made before this sale was added can’t be checked.' : ''}</div>`}
+      ${closed && !cons ? nextStepHtml(S.selected) : ''}
       ${saleSettings(sale)}
       ${closed ? `<section class="stats">
         <div class="stat lead"><div class="label">Estimated payout</div><div class="v">${money(r.payoutTotal)}</div><div class="n">${r.checks} check${r.checks === 1 ? '' : 's'}${blocking ? ' · not final yet' : ''}</div></div>
@@ -369,6 +371,20 @@
     land();
   }
 
+  const onlyPayee = () => { const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && p.payout > 0); return due.length === 1 ? due[0].key : null; };
+  // The next step to get this person paid, at the top of the page. The full list of steps is further down.
+  function nextStepHtml(key) {
+    const p = key && S.result.payees.find(x => x.key === key), row = (p && p.row) || {}, sale = S.data.Sales[0], cons = sale.type === 'consignment';
+    if (!p || row.paidAt || !(p.payout > 0) || (sale.stage === 'paid' && !cons)) return '';
+    const at = Steps.stepOf(row), ach = Steps.methodOf(row) === 'ach', n = { confirm: 0, wait: 0, pay: 1, print: 2, tell: ach ? 2 : 3 }[at.step], pays = cons ? row : sale, hasTo = !!(pays.checkTo && pays.checkAddress), ask = at.step === 'confirm' && !row.confirmAt;
+    const names = ['Email the client to confirm the check', 'Send the payment', ...(ach ? [] : ['Print a copy for the envelope']), 'Email the client that it was sent'];
+    const why = !ask ? '' : !hasTo ? 'First enter who the check goes to, in the next box down.' : !p.email ? 'There’s no email on file, so confirm by phone.' : '';
+    return `<section class="panel" id="next-step"><h2>Getting ${esc(p.name)} paid</h2>
+      <ol class="pay-path">${names.map((t, i) => `<li${i === n ? ' aria-current="step"' : ''}><span class="chip ${i < n ? 'ok' : i === n ? 'warn' : 'plain'}">${i < n ? 'Done' : i + 1}</span> ${t}</li>`).join('')}</ol>
+      ${ask ? '' : `<p style="margin:0 0 10px"><b>${esc(at.text)}.</b></p>`}${why ? `<p class="meta" style="margin:0 0 10px">${why}</p>` : ''}
+      <div class="row">${ask ? `<button class="btn primary" data-mail="confirm" ${why ? 'disabled' : ''}>Look over the email</button>` : ''}<button class="btn ${ask ? '' : 'primary'}" data-select="${esc(key)}">${ask ? 'See all the steps' : 'Go to this step'}</button></div></section>`;
+  }
+
   // Who's been paid on this auction and who hasn't, so nobody gets missed.
   function consignorsDone() {
     const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && p.payout > 0), left = due.filter(p => !(p.row || {}).paidAt);
@@ -386,6 +402,7 @@
         <div class="row">${nobody || house ? '' : `<a class="btn" href="#statement/${esc(S.id)}/${encodeURIComponent(key)}">Print payout summary</a>`}<button class="btn" data-act="sync">Refresh from BidPath</button></div></div>
       ${row.paidAt ? `<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Paid ${fmtDate(row.paidAt)} by ${esc(row.paidBy)}${Steps.describe(row) ? `. ${esc(Steps.describe(row))}` : ''}.</div>` : ''}
       ${house ? '<div class="warnbox">These are BNA’s own items, so nobody gets paid for them.</div>' : ''}
+      ${nobody || house ? '' : nextStepHtml(key)}
       <section class="stats">
         <div class="stat lead"><div class="label">Payout</div><div class="v">${money(p.payout)}</div><div class="n">${p.payout < 0 ? 'They owe us' : n ? 'Not final yet' : 'After fees'}</div></div>
         <div class="stat"><div class="label">Sold for</div><div class="v">${money(p.general + p.special)}</div><div class="n">${p.soldCount} of ${p.lots.length} lots, after refunds</div></div>
@@ -567,7 +584,7 @@
         <td class="r">${p.soldCount}</td><td class="r">${money(p.general)}</td><td class="r">${p.special ? money(p.special) : '—'}</td>
         <td>${p.key === 'CLIENT' ? '<span class="meta">Estate rates</span>' : payAsHtml(p)}</td>
         <td class="r">${p.feeTotal ? '−' + money(p.feeTotal) : '—'}${p.depositTotal ? `<div class="meta">+${money(p.depositTotal)} deposit</div>` : ''}</td><td class="r"><b>${money(p.payout)}</b></td><td>${p.rate === 'house' ? '' : status}</td>
-        <td>${p.rate === 'house' || p.key === 'UNASSIGNED' ? '' : S.data.Sales[0].type === 'consignment' ? `<div class="row" style="flex-wrap:nowrap"><a class="btn small" href="${payeeHref(S.id, p.key)}">Open</a><a class="btn small" href="#statement/${esc(S.id)}/${encodeURIComponent(p.key)}">Print summary</a></div>` : `<button class="btn small ${S.selected === p.key ? 'primary' : ''}" data-select="${esc(p.key)}">Close out</button>`}</td></tr>`;
+        <td>${p.rate === 'house' || p.key === 'UNASSIGNED' ? '' : S.data.Sales[0].type === 'consignment' ? `<div class="row" style="flex-wrap:nowrap"><a class="btn small" href="${payeeHref(S.id, p.key)}">Open</a><a class="btn small" href="#statement/${esc(S.id)}/${encodeURIComponent(p.key)}">Print summary</a></div>` : `<button class="btn small ${S.selected === p.key ? 'primary' : ''}" data-select="${esc(p.key)}">Payment steps</button>`}</td></tr>`;
     }).join('');
     return `<div class="tbl"><table><thead><tr><th>Payee</th><th class="r">Lots</th><th class="r">General</th><th class="r">Gold, silver, vehicles</th><th>Pay as</th><th class="r">Fees</th><th class="r">Payout</th><th>Status</th><th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot><tr><td colspan="6"><b>Total</b></td><td class="r"><b>${money(r.payoutTotal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`;
@@ -751,7 +768,7 @@
     const row = p.row || {}, sale = S.data.Sales[0], cons = sale.type === 'consignment', blocking = p.holds.length, at = Steps.stepOf(row), how = Steps.methodOf(row), ach = how === 'ach', sent = Steps.recorded(row), printed = truthy(row.printed);
     const feeState = cons ? C.payeeFeeCheck(p) : C.feeCheck(sale, S.result), cleaning = C.cleanoutLeft(sale), pays = cons ? row : sale, hasTo = !!(pays.checkTo && pays.checkAddress), panel = cons ? 'Consignor and check' : 'Client and check';
     const moved = sent && String(row.payAmount || '') !== '' && Math.abs(Number(row.payAmount) - p.payout) > 0.004, stop = blocking || cleaning || feeState !== 'ok' || moved || !(p.payout > 0);
-    const head = `<div class="head"><div><h2 style="margin:0">Close out: ${esc(p.name)}</h2><div class="sub">${money(p.payout)} · ${p.soldCount} lots${p.email ? ' · ' + esc(p.email) : ''}</div></div>${cons ? '' : '<button class="btn small" data-select="">Close</button>'}</div>`;
+    const head = `<div class="head"><div><h2 style="margin:0">Payment steps: ${esc(p.name)}</h2><div class="sub">${money(p.payout)} · ${p.soldCount} lots${p.email ? ' · ' + esc(p.email) : ''}</div></div>${cons || onlyPayee() === key ? '' : '<button class="btn small" data-select="">Close</button>'}</div>`;
     const stamp = (by, when) => `${by ? ` by ${esc(by)}` : ''}${when ? `, ${stampAt(when)}` : ''}`;
     if (row.paidAt) return `<div class="closeout">${head}<div class="warnbox" style="background:var(--ok-bg);color:var(--ok)">Finished ${fmtDate(row.paidAt)}${row.paidBy ? ` by ${esc(row.paidBy)}` : ''}.${Steps.describe(row) ? ` ${esc(Steps.describe(row))}.` : ''}</div>
       ${[row.payNote && `Notes: ${esc(row.payNote)}`, row.sentTo && `The client was emailed at ${esc(row.sentTo)}${stamp(row.sentBy, row.sentAt)}.`, row.noEmailWhy && `No email was sent: ${esc(row.noEmailWhy)}`].filter(Boolean).map(t => `<p class="meta" style="margin:0">${t}</p>`).join('')}</div>`;
@@ -787,10 +804,10 @@
       ${cleaning ? '<div class="badbox">The payout has to wait until the cleanout is finished. <button class="btn small" data-act="cleanout-done">Cleanout finished</button></div>' : ''}
       ${feeState !== 'ok' ? `<div class="badbox">${feeState === 'changed' ? 'A fee changed after the fee check, so it needs another look.' : 'The fee check hasn’t been done yet.'} <button class="btn small" data-act="go-check">Go to the fee check</button></div>` : ''}
       ${moved ? `<div class="badbox">The payout is now ${money(p.payout)}, but ${money(Number(row.payAmount))} was recorded as sent. Find out why, then use Change to record what was really sent.</div>` : ''}
-      ${step(1, agreed, 'Ask the client to confirm', first)}
+      ${step(1, agreed, 'Email the client to confirm the check', first)}
       ${step(2, sent, 'Send the payment and write it down', second)}
       ${ach ? '' : step(3, sent && printed, 'Print a copy for the envelope', third)}
-      ${step(letter, false, 'Tell the client and finish', last)}</div>`;
+      ${step(letter, false, 'Email the client that it was sent, and finish', last)}</div>`;
   }
 
   // ----- looking over a client email before it goes -----
