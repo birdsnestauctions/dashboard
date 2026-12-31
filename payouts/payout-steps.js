@@ -113,6 +113,7 @@
   // Each piece is a heading, a paragraph, a box, or a button. They're drawn once for the email and once as plain text.
   function draw(parts) {
     const font = "font-family:'Open Sans','Source Sans 3',Arial,sans-serif", body = parts.map(p => {
+      if (p.html) return p.html; // drawn by whoever made it, with say as the plain text
       if (p.title) return `<h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:27px;line-height:1.2;color:#16403d">${html(p.title)}</h1>`;
       if (p.head) return `<h2 style="margin:26px 0 6px;${font};font-size:15px;letter-spacing:1px;text-transform:uppercase;color:#16403d">${html(p.head)}</h2>`;
       if (p.box) return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px"><tr><td style="background:#d9ede7;border-radius:12px;padding:14px 18px;${font};font-size:16px;line-height:1.5;color:#1c2726">${p.box.map(([k, v]) => `<div style="font-size:13px;color:#3d5a56">${html(k)}</div><div style="margin-bottom:8px"><strong>${html(v).replace(/\n/g, '<br>')}</strong></div>`).join('')}</td></tr></table>`;
@@ -125,7 +126,7 @@
 <tr><td style="padding:14px 28px 12px">${body}</td></tr>
 <tr><td style="background:#567a7b;border-radius:0 0 16px 16px;padding:16px 28px;${font};font-size:15px;line-height:1.6;color:#ffffff"><strong>Bird’s Nest Auctions</strong><br>${PHONE} (call or text)<br><a href="mailto:${CONTACT}" style="color:#ffffff">${CONTACT}</a><br><a href="https://www.${WEBSITE}" style="color:#ffffff">${WEBSITE}</a></td></tr></table></td></tr></table>`;
   }
-  const plain = parts => parts.map(p => p.title || (p.head && p.head.toUpperCase()) || (p.box && p.box.map(([k, v]) => `${k}:\n${v}`).join('\n\n')) || (p.button && `${p.button}: ${p.link}`) || p.text + (p.link ? ` ${p.link}` : '')).join('\n\n')
+  const plain = parts => parts.map(p => p.say || p.title || (p.head && p.head.toUpperCase()) || (p.box && p.box.map(([k, v]) => `${k}:\n${v}`).join('\n\n')) || (p.button && `${p.button}: ${p.link}`) || p.text + (p.link ? ` ${p.link}` : '')).join('\n\n')
     + `\n\nBird’s Nest Auctions\n${PHONE} (call or text)\n${CONTACT}\n${WEBSITE}`;
   const email = (subject, parts, note) => {
     const extra = String(note || '').trim().slice(0, 1500), all = extra ? [...parts.slice(0, 3), { text: extra }, ...parts.slice(3)] : parts;
@@ -167,5 +168,5 @@
       { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
     ], note);
   }
-  return { money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern };
+  return { money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
 });

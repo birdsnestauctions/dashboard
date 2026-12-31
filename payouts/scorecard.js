@@ -387,6 +387,11 @@
     ],
     // 'pd-' says whether the room is finished. 'pw-' is who photographed it, one or more names with commas between, and its answer is 'on' for a room added on the day.
     photorooms: ROOMS.flatMap(([k, t]) => [['pd-room-' + k, t, 'What’s left, and who’s handling it?', [['done', 'Finished'], ['no', 'Not finished'], ['na', 'Doesn’t apply']]], ['pw-room-' + k, t + ' photographer', 'Photographer', [['on', 'On the list']]]]),
+    client: [ // what the emails before payout need. client-emails.js uses these
+      ['photoCall', 'Did you call the client about photo day?', '', [['spoke', 'Yes, we talked'], ['message', 'I left a message']]],
+      ['pickupFrom', 'Pickup starts', 'time'], ['pickupTo', 'Pickup ends', 'time'],
+      ['closedMail', 'Auction results email', '', [['hold', 'Hold it']]],
+    ],
     leads: [['pickupManager', 'Pickup manager', 'Who’s running pickup day']], // the project manager is a detail on the project itself
     photoend: [
       ['pd-notes', 'Exceptions and Follow-up', ''],
