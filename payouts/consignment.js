@@ -10,11 +10,20 @@
     TERMS_ON = '2027-01-01', TERMS = 'the $3 per lot fee started'; // a contract signed before the terms last changed has to be signed again. Change both when they change
   const STEPS = {
     contract: ['Need a contract', 'New, or not signed yet'], dropoff: ['Not in the office', 'Signed, waiting for their items'],
-    photos: ['Photos and cataloging', 'In the office, not finished'], ready: ['Need an auction', 'Cataloged, not in an auction yet'],
+    sorting: ['Waiting to be sorted', 'In the office, not sorted yet'], photos: ['Ready for photos', 'Sorted, photos not finished'], ready: ['Need an auction', 'Cataloged, not in an auction yet'],
     auction: ['In an auction', 'Cataloged and waiting to close'], payout: ['Waiting for payout', 'The auction is over'], done: ['Finished', ''],
   };
   const BAR = Object.keys(STEPS).filter(k => k !== 'done');
   const PHOTOS = { '': 'Not started', started: 'Started', done: 'Completed' }, UNSOLD = { '': 'Not decided', return: 'Give back to them', relist: 'Put in a later auction', donate: 'Donate' };
+  // What the consignment contract lets us charge besides commission and the $3 per lot. Each one starts at the contract's amount and can be changed.
+  const bags = n => n * 25;
+  const FEES = {
+    disposal: { label: 'Disposal fee', qty: 'How many 13-gallon bags', unit: 'bag', cost: bags, help: '$25 per 13-gallon trash bag of items that can’t be sold, are broken, or are on the trash list.' },
+    wrapping: { label: 'Excessive wrapping fee', qty: 'How many 13-gallon bags', unit: 'bag', cost: bags, help: '$25 per 13-gallon bag of wrapping. Boxes and bins don’t count.' },
+    pulled: { label: 'Lot removal fee', qty: 'How many lots', unit: 'lot', cost: n => n >= 15 ? 100 : n >= 5 ? 50 : 0, help: 'For lots they ask us to take out before the auction is posted: $50 for 5 to 14 lots, $100 for 15 or more, nothing under 5.' },
+    tags: { label: 'Tag removal fee', cost: () => 50, help: '$50 if they ask us to take the tags off instead of doing it themselves.' },
+  };
+  const feeName = (k, n) => FEES[k].label + (FEES[k].unit && n ? `, ${n} ${FEES[k].unit}${n === 1 ? '' : 's'}` : '');
   const MARKET = [['listedOn', 'Listed on the estate sale sites'], ['promotedOn', 'Shared on Craigslist and Facebook groups'], ['marketplaceOn', 'Items posted on Facebook Marketplace'], ['marketplaceOff', 'Marketplace posts taken down after the close']];
 
   // ---------- the rules ----------
@@ -31,12 +40,14 @@
     return (mail && list.find(x => low(x.payeeKey) === mail || low(x.email) === mail)) || (code && list.find(x => low(x.payeeKey) === code && (!mail || !x.email))) || null;
   }
   const over = a => !!a && ['payout', 'paid'].includes(C.phaseOf(a)), here = p => C.isDay(p.receivedOn) || p.photoStatus === 'done' || p.photoStatus === 'started';
+  const sorted = p => C.isDay(p.sortedOn) || p.photoStatus === 'done' || p.photoStatus === 'started'; // somebody has seen what's there and split it into lots
   function stepOf(p, data) {
     const a = auctionOf(p, data);
     if (over(a)) { const x = payeeOf(p, a, data); return C.phaseOf(a) === 'paid' || (x && x.paidAt) ? 'done' : 'payout'; }
     if (a && C.phaseOf(a) === 'live') return 'auction';
     if (!C.isDay(p.contractDate)) return 'contract';
     if (!here(p)) return 'dropoff';
+    if (!sorted(p)) return 'sorting';
     if (p.photoStatus !== 'done') return 'photos';
     return a ? 'auction' : 'ready';
   }
@@ -67,13 +78,14 @@
   // ----- getting items in, photographed and out -----
   const waited = (p, t) => C.isDay(p.receivedOn) ? Math.max(0, ago(p.receivedOn, t)) : 0;
   const daysText = n => n ? `${n} day${n === 1 ? '' : 's'}` : 'today';
-  // Who still needs a drop-off appointment, who has one, whose items are here without photos, and whose are done.
+  // Who still needs a drop-off appointment, who has one, whose items need sorting, whose are ready for photos, and whose are done.
   function lanes(data, t) {
-    const out = { appointment: [], booked: [], waiting: [], shot: [] };
-    people(data).filter(p => !over(auctionOf(p, data))).forEach(p => (p.photoStatus === 'done' ? out.shot : here(p) ? out.waiting : C.isDay(p.bringDay) ? out.booked : out.appointment).push(p));
+    const out = { appointment: [], booked: [], sort: [], waiting: [], shot: [] };
+    people(data).filter(p => !over(auctionOf(p, data))).forEach(p => (p.photoStatus === 'done' ? out.shot : here(p) ? sorted(p) ? out.waiting : out.sort : C.isDay(p.bringDay) ? out.booked : out.appointment).push(p));
     const name = (x, y) => String(x.name).localeCompare(String(y.name));
     out.appointment.sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)));
     out.booked.sort((x, y) => x.bringDay.localeCompare(y.bringDay) || name(x, y));
+    out.sort.sort((x, y) => waited(y, t) - waited(x, t) || name(x, y));
     out.waiting.sort((x, y) => waited(y, t) - waited(x, t) || name(x, y));
     out.shot.sort((x, y) => !!auctionOf(x, data) - !!auctionOf(y, data) || name(x, y));
     return out;
@@ -105,7 +117,9 @@
       if (over(a)) {
         const x = payeeOf(p, a, data), fee = Number(p.pickupFee) || 0;
         if (!x && payeesOn(a, data).length) add(2, p, 'None of the lots on their auction match this email or Consignor #', 'Check it');
-        else if (x && !x.paidAt && fee && !(data.Fees || []).some(f => f.id === 'pickup-' + p.auctionId)) add(1, p, `The $${fee} pickup fee isn’t on their payout yet`, 'Add it');
+        else if (x && !x.paidAt && Number(x.payout) < 0 && !x.settledOn) { const due = window.PayoutSteps.owedBy(a); add(due && due < t ? 1 : 3, p, `Their fees came to more than their items sold for. They owe us $${Math.abs(Number(x.payout)).toFixed(2)}${due ? `, due ${weekday(due)}` : ''}`, 'Open it', `#sale/${a.auctionId}/${encodeURIComponent(x.payeeKey)}`); }
+        if (x && !x.paidAt && (data.Fees || []).some(f => String(f.auctionId) === String(p.auctionId))) add(1, p, 'The fees from sorting aren’t on their payout yet', 'Move them');
+        if (x && !x.paidAt && fee && !(data.Fees || []).some(f => f.id === 'pickup-' + p.auctionId)) add(1, p, `The $${fee} pickup fee isn’t on their payout yet`, 'Add it');
         if (!p.unsoldDone && C.isDay(C.pickupDay(a)) && C.pickupDay(a) < t) add(p.unsoldPlan ? 3 : 4, p, p.unsoldPlan ? `Anything that didn’t sell: ${UNSOLD[p.unsoldPlan].toLowerCase()}` : 'Decide what happens to anything that didn’t sell');
         return;
       }
@@ -119,14 +133,21 @@
         else if (d < t) add(1, p, `${by} was ${weekday(d)}. Check the items in, or change the day`);
       }
       const shoot = C.dayOf(p.photoDate), late = live && C.isDay(live) && live >= t && live <= plus(t, 3);
-      if (k === 'dropoff' && C.isDay(C.dayOf(p.bringDay)) && C.dayOf(p.bringDay) >= t && !C.isDay(shoot)) add(3, p, `The ${p.bringBy === 'pickup' ? 'pickup' : 'drop-off'} is booked, but there’s no photo day yet`);
+      if (k === 'dropoff' && C.isDay(C.dayOf(p.bringDay)) && C.dayOf(p.bringDay) >= t && !C.isDay(shoot)) add(4, p, `The ${p.bringBy === 'pickup' ? 'pickup' : 'drop-off'} is booked, but there’s no photo day yet`);
+      if (k === 'sorting' && !late) {
+        const n = waited(p, t), plan = C.dayOf(p.sortDay), lots = count(p.estLots) ? `About ${count(p.estLots)} lots` : 'Their items';
+        if (C.isDay(shoot) && shoot <= t) add(1, p, `Photos ${shoot === t ? 'are today' : 'were planned for ' + weekday(shoot)}, and their items aren’t sorted yet`);
+        else if (C.isDay(plan) && plan < t) add(1, p, `Sorting was planned for ${weekday(plan)}, and it isn’t marked done`);
+        else if (n >= WAIT_DAYS) add(1, p, `${lots} here for ${daysText(n)}, and they aren’t sorted yet`);
+        else if (!C.isDay(plan)) add(3, p, `${lots} need sorting before photos, and no time is set for it`);
+      }
       if (k === 'photos' && !late) {
         const n = waited(p, t), lots = count(p.estLots) ? `About ${count(p.estLots)} lots` : 'Their items';
         if (C.isDay(shoot) && shoot < t) add(1, p, `Photos were planned for ${weekday(shoot)}, and they aren’t marked completed`);
         else if (n >= WAIT_DAYS) add(C.isDay(shoot) ? 2 : 1, p, `${lots} here for ${daysText(n)}. ${C.isDay(shoot) ? `Photos are planned for ${shoot === t ? 'today' : weekday(shoot)}` : 'There’s no photo day yet'}`);
-        else if (!C.isDay(shoot)) add(2, p, `${lots} in the office, and there’s no photo day yet`);
+        else if (!C.isDay(shoot)) add(2, p, `${lots} sorted and ready for photos, and there’s no photo day yet`);
       }
-      if (['dropoff', 'photos'].includes(k) && C.isDay(live) && live >= t && live <= plus(t, 3)) add(0.5, p, `${name} goes live ${live === t ? 'today' : weekday(live)}, and their items ${k === 'photos' ? 'aren’t all photographed and cataloged' : 'aren’t in the office'}`);
+      if (['dropoff', 'sorting', 'photos'].includes(k) && C.isDay(live) && live >= t && live <= plus(t, 3)) add(0.5, p, `${name} goes live ${live === t ? 'today' : weekday(live)}, and their items ${k === 'photos' ? 'aren’t all photographed and cataloged' : k === 'sorting' ? 'aren’t sorted or photographed' : 'aren’t in the office'}`);
       const need = contractNeed(p, data, t);
       if (need) add(here(p) || (a && C.phaseOf(a) === 'live') ? 1 : 3, p, need === 'terms' ? `Their contract is from before ${TERMS}. They need to sign the new one` : 'It’s been more than a year since their last drop-off. They need to sign a new contract');
       if (here(p) && !p.clientEmail) add(3, p, 'There’s no email address, so they can’t be sent their results');
@@ -187,7 +208,7 @@
     }
     async function addShift() {
       const data = ov || await get();
-      popup('Add a photo shift', `<p class="sub">Drop-offs and photo days get steered to the shifts planned here.</p>${dayIn('day', 'Day', '', 'required')}<p class="meta" style="margin:0" data-week></p>`, async form => {
+      popup('Add a photo shift', `<p class="sub">New drop-offs get offered the next shift after there’s been time to sort.</p>${dayIn('day', 'Day', '', 'required')}<p class="meta" style="margin:0" data-week></p>`, async form => {
         if (form.day.value < today()) throw new Error('That day has passed.');
         await setShift(form.day.value, true);
       }).addEventListener('change', e => { if (e.target.name === 'day') e.target.form.querySelector('[data-week]').textContent = weekSays(data, e.target.value); });
@@ -205,7 +226,7 @@
 
     // ----- the at-a-glance: where everyone's items are -----
     function glance(data, t) {
-      const l = lanes(data, t), lots = list => list.reduce((n, p) => n + count(p.estLots), 0), old = l.waiting.length ? waited(l.waiting[0], t) : 0, none = l.waiting.filter(p => !C.isDay(C.dayOf(p.photoDate))), speed = pace(data, t);
+      const l = lanes(data, t), lots = list => list.reduce((n, p) => n + count(p.estLots), 0), old = Math.max(0, ...[...l.sort, ...l.waiting].map(p => waited(p, t))), none = l.waiting.filter(p => !C.isDay(C.dayOf(p.photoDate))), both = [...l.sort, ...l.waiting], speed = pace(data, t);
       const btn = (act, p, text, main) => `<button type="button" class="btn small ${main ? 'primary' : ''}" data-act="${act}" data-id="${esc(p.auctionId)}" aria-label="${esc(`${text}, ${p.name}`)}">${text}</button>`;
       const shoot = p => { const d = C.dayOf(p.photoDate); return !C.isDay(d) ? '<span class="chip warn">No photo day</span>' : `<span class="chip ${d < t ? 'bad' : 'plain'}">Photos ${d === t ? 'today' : day(d)}</span>`; };
       const about = p => (itemsOf(p).length ? howMuch(itemsOf(p)) + ', ' : '') + (p.estLots ? `about ${esc(p.estLots)} lots` : 'lots not counted'), signed = p => { const need = contractNeed(p, data, t); return need ? ` <span class="chip warn">${need === 'unsigned' ? 'Contract not signed' : 'Needs a new contract'}</span>` : ''; };
@@ -213,11 +234,12 @@
       const lane = (title, sub, list, draw, none_) => `<div class="cg-lane"><div class="cg-top"><b class="cg-n">${list.length}</b><div><h3>${title}</h3><div class="meta">${sub}</div></div></div><ul>${list.slice(0, 5).map(draw).join('') || `<li class="empty">${none_}</li>`}</ul>${list.length > 5 ? `<details><summary>${list.length - 5} more</summary><ul>${list.slice(5).map(draw).join('')}</ul></details>` : ''}</div>`;
       const here_ = p => { const n = waited(p, t); return `<span class="${n >= WAIT_DAYS ? 'short' : ''}">${C.isDay(p.receivedOn) ? n ? `Here ${daysText(n)}` : 'Came today' : 'In the office'}</span>, ${about(p)}`; };
       return `<section class="panel" id="cg-glance"><div class="head"><h2 style="margin:0">Where everyone’s items are</h2>${speed ? `<div class="meta">Lately, photos are done ${speed.days ? `${speed.days} day${speed.days === 1 ? '' : 's'} after` : 'the same day'} items arrive, on average.</div>` : ''}</div>
-        ${l.waiting.length ? `<p class="cg-sum"><b>About ${lots(l.waiting)} lots are in the office waiting for photos.</b> ${old ? `The oldest came in ${daysText(old)} ago. ` : ''}${none.length ? `${none.length} consignor${none.length === 1 ? ' has' : 's have'} no photo day.` : 'They all have a photo day.'}</p>` : '<p class="cg-sum"><b>Nothing in the office is waiting for photos.</b></p>'}
-        ${shiftsHtml(data, t, l.waiting.length)}
+        ${both.length ? `<p class="cg-sum"><b>About ${lots(both)} lots are in the office and not photographed yet.</b> ${[l.sort.length && `About ${lots(l.sort)} still need sorting`, l.waiting.length && `${l.sort.length ? 'about' : 'About'} ${lots(l.waiting)} are ready for photos`].filter(Boolean).join(', and ')}. ${old ? `The oldest came in ${daysText(old)} ago. ` : ''}${none.length ? `${some(none.length, 'consignor is', 'consignors are')} ready for photos with no photo day.` : ''}</p>` : '<p class="cg-sum"><b>Nothing in the office is waiting for sorting or photos.</b></p>'}
+        ${shiftsHtml(data, t, both.length)}
         <div class="cg-lanes">${lane('Need a drop-off appointment', 'Nothing booked yet', l.appointment, p => card(p, about(p).replace(/^./, c => c.toUpperCase()), (p.bringBy === 'pickup' ? '<span class="chip plain">We pick up</span>' : '') + signed(p), btn('cg-book', p, p.bringBy === 'pickup' ? 'Book pickup' : 'Book drop-off', true)), 'Everyone has one.')}
           ${lane('Drop-off booked', l.booked.length ? `About ${lots(l.booked)} lots on the way` : 'Items on the way', l.booked, p => card(p, `<span class="${C.dayOf(p.bringDay) < t ? 'short' : ''}">${p.bringBy === 'pickup' ? 'We pick up' : 'Drop-off'} ${C.dayOf(p.bringDay) === t ? 'today' : day(p.bringDay)}</span>, ${about(p)}`, shoot(p) + signed(p), btn('cg-in', p, 'Check in', C.dayOf(p.bringDay) <= t) + btn('cg-book', p, 'Change')), 'Nothing booked.')}
-          ${lane('In the office, not photographed', l.waiting.length ? `About ${lots(l.waiting)} lots` : 'Here, photos not finished', l.waiting, p => card(p, here_(p) + (p.shelf ? `, ${esc(p.shelf)}` : ''), shoot(p) + (p.photoStatus === 'started' ? ' <span class="chip ok">Started</span>' : '') + signed(p), btn('cg-shoot', p, C.isDay(C.dayOf(p.photoDate)) ? 'Change photo day' : 'Set photo day', !C.isDay(C.dayOf(p.photoDate))) + btn('cg-shot', p, 'Photos done')), 'All caught up.')}
+          ${lane('Waiting to be sorted', l.sort.length ? `About ${lots(l.sort)} lots` : 'Here, not sorted yet', l.sort, p => { const d = C.dayOf(p.sortDay); return card(p, here_(p) + (p.shelf ? `, ${esc(p.shelf)}` : ''), (C.isDay(d) ? `<span class="chip ${d < t ? 'bad' : 'plain'}">Sorting ${d === t ? 'today' : day(d)}</span> ` : '') + (C.isDay(C.dayOf(p.photoDate)) ? shoot(p) : '') + signed(p), btn('cg-sort', p, 'Sorted', true)); }, 'All caught up.')}
+          ${lane('Ready for photos', l.waiting.length ? `About ${lots(l.waiting)} lots` : 'Sorted, photos not finished', l.waiting, p => card(p, here_(p) + (p.shelf ? `, ${esc(p.shelf)}` : ''), shoot(p) + (p.photoStatus === 'started' ? ' <span class="chip ok">Started</span>' : '') + signed(p), btn('cg-shoot', p, C.isDay(C.dayOf(p.photoDate)) ? 'Change photo day' : 'Set photo day', !C.isDay(C.dayOf(p.photoDate))) + btn('cg-shot', p, 'Photos done')), 'All caught up.')}
           ${lane('Photographed', l.shot.length ? `About ${lots(l.shot)} lots` : 'Ready to sell', l.shot, p => { const a = auctionOf(p, data); return card(p, a ? esc(a.name) : about(p).replace(/^./, c => c.toUpperCase()), a ? '' : '<span class="chip warn">Not in an auction</span>', a ? '' : sel('batch', p.auctionId, p.batch, choices(data, p), `Auction for ${p.name}`)); }, 'Nobody yet.')}</div></section>`;
     }
 
@@ -261,6 +283,55 @@
     app.addEventListener('click', e => { const b = e.target.closest('[data-pager^="cons-"]'); if (b) list(b.dataset.pager, '', Number(b.dataset.page)); });
     app.addEventListener('toggle', e => { const q = document.getElementById('card-q'); if (['cons-closed', 'cons-people', 'cons-lots'].includes(e.target.id) && !(q && q.value)) opened[e.target.id] = e.target.open; }, true);
 
+    // ----- the $3 per lot fee: charged by itself from the contract's start date, unless the office says otherwise -----
+    const graceDay = data => { const x = (data.Answers || []).find(a => a.id === 'ALL-lotfee'); return x && C.isDay(x.note) ? x.note : ''; }, long = d => `${day(d)}, ${d.slice(0, 4)}`;
+    const graceText = data => { const d = graceDay(data); return d ? `<b>Grace period:</b> nobody is charged the $3 per lot fee on auctions closing before ${long(d)}.` : `The $3 per lot fee is charged on every auction closing January 1, 2027 or later, unless it’s taken off for a consignor.`; };
+    async function lotFee(row, said) {
+      await api('/lot-fee', row); const S = T.current(); toast(said); ov = null;
+      if (S) { const now = await get(), p = now.Sales.find(x => String(x.auctionId) === S.id); if (p) Object.assign(S.data.Sales[0], p); S.data.Fees = (now.Fees || []).filter(f => String(f.auctionId) === S.id); }
+      T.redraw();
+    }
+    async function grace() {
+      const data = ov || await get(), d = graceDay(data);
+      popup('Grace period for everyone', `<p class="sub">Nobody is charged the $3 per lot fee on an auction that closes before this day. Anyone already paid stays as they are.</p>${dayIn('until', 'Start charging on', d)}<p class="meta" style="margin:0">Leave it blank for no grace period. To take the fee off just one person, open that consignor.</p>`, form => lotFee({ all: true, until: form.until.value }, form.until.value ? 'Grace period saved.' : 'No grace period. The fee is charged as usual.'));
+    }
+    function takeOff(p) {
+      popup(`Take the $3 lot fee off for ${esc(p.name)}`, `<label class="field">For how long<select name="how"><option value="">This time only</option><option value="until" ${p.lotFeeUntil ? 'selected' : ''}>A grace period, until a day I pick</option></select></label>
+        <label class="field" data-until ${p.lotFeeUntil ? '' : 'hidden'}>Start charging them on<input type="date" name="until" value="${esc(p.lotFeeUntil)}"></label><label class="field">Why<input type="text" name="why" value="${esc(p.lotFeeWhy)}" required maxlength="300" autocomplete="off"></label><p class="meta" style="margin:0">It shows as waived on their payout in the office, and it’s left off their payout summary.</p>`, form => {
+        const until = form.how.value ? form.until.value : ''; if (form.how.value && !until) throw new Error('Choose the day to start charging them.');
+        return lotFee({ who: p.auctionId, why: form.why.value.trim(), until }, 'The lot fee is off.');
+      }, 'Take it off').addEventListener('change', e => { if (e.target.name === 'how') e.target.form.querySelector('[data-until]').hidden = !e.target.value; });
+    }
+    // Where the lot fee stands for one consignor, on their own page.
+    function lotFeeHtml(p, a, x, data) {
+      if (p.staffItems === 'yes' || (x && x.paidAt)) return '';
+      const close = a && C.isDay(C.closeDay(a)) ? C.closeDay(a) : '', own = p.lotFeeWhy && (!C.isDay(p.lotFeeUntil) || !close || close < p.lotFeeUntil), all = graceDay(data), n = count(p.estLots);
+      const row = x && (data.Fees || []).find(f => f.id === window.PayoutMath.lotFeeId(a, x.payeeKey)), by = row && row.status === 'charged' ? 'charged' : row && row.status === 'waived' && !own ? 'waived' : '';
+      const says = by === 'charged' ? 'Charged. Someone put it back on their payout.' : by ? `Taken off on their payout: ${esc(row.waiveReason)}` : own ? `Taken off by ${esc(p.lotFeeBy)}${C.isDay(p.lotFeeUntil) ? ` until ${long(p.lotFeeUntil)}` : ''}: ${esc(p.lotFeeWhy)}` : close && !window.PayoutMath.newTerms({ closeDate: close }) ? 'Not charged, because their auction closed before it started.' : all && (!close || close < all) ? `Not charged on auctions closing before ${long(all)}.` : `Charged on every lot, sold or not${n ? `. About $${n * 3} for ${n} lots` : ''}.`;
+      return `<div class="fee-line"><div><b>$3 per lot fee</b><div class="meta">${says}</div></div><div class="row">${p.lotFeeWhy ? `<button type="button" class="btn small" data-act="cg-fee-on">Charge it</button>` : by === 'waived' || (close && !window.PayoutMath.newTerms({ closeDate: close })) ? '' : '<button type="button" class="btn small" data-act="cg-fee-off">Take it off</button>'}</div></div>`;
+    }
+    const feeRow = (id, k, n, amount, note) => ({ id: `${id}-${k}-${Date.now().toString(36)}`, auctionId: id, payeeKey: 'CLIENT', kind: 'other', label: feeName(k, n), qty: n || '', amount, note: note || '', status: 'open', agreed: 'yes', addedBy: T.me(), addedAt: new Date().toISOString() });
+    async function putFees(id, rows) { if (!rows.length) return; await save('Fees', rows); const S = T.current(); if (S && S.id === String(id)) S.data.Fees.push(...rows); if (ov) (ov.Fees = ov.Fees || []).push(...rows); }
+    function addFee(p) {
+      const body = k => `${FEES[k].qty ? `<label class="field">${FEES[k].qty}<input type="number" name="qty" min="1" step="1" required></label>` : ''}<label class="field">Amount ($)<input type="number" name="amount" min="0.01" step="0.01" required value="${FEES[k].qty ? '' : FEES[k].cost()}"></label>`;
+      const bg = popup('Add a fee', `<label class="field">Fee<select name="kind">${Object.entries(FEES).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('')}</select></label><p class="meta" style="margin:0" data-help>${FEES.disposal.help}</p><div class="grid" data-more>${body('disposal')}</div><label class="field">Note<input type="text" name="note" placeholder="Optional" autocomplete="off"></label>`, async form => {
+        const k = form.kind.value, n = form.qty ? count(form.qty.value) : 0;
+        await putFees(p.auctionId, [feeRow(p.auctionId, k, n, Number(form.amount.value), form.note.value.trim())]); toast('Fee added.'); T.redraw();
+      }, 'Add fee'), form = bg.querySelector('form');
+      form.kind.addEventListener('change', () => { form.querySelector('[data-help]').textContent = FEES[form.kind.value].help; form.querySelector('[data-more]').innerHTML = body(form.kind.value); });
+      form.addEventListener('input', e => { if (e.target.name === 'qty') form.amount.value = FEES[form.kind.value].cost(count(e.target.value)) || ''; });
+    }
+    // Marking a drop-off sorted: the real lot count, anything that can't be sold, and the photo day.
+    async function sortIt(id) {
+      const [data, p] = await one(id), next = nextShift(data, today(), id), had = C.dayOf(p.photoDate);
+      const bg = popup(`${esc(p.name)}’s items are sorted`, `<p class="sub">This moves them to Ready for photos.</p><div class="grid">${lotsIn(p)}${dayIn('photoDate', 'Photo day', C.isDay(had) && had >= today() ? had : next)}<label class="field">Bags that can’t be sold<input type="number" name="disposal" min="0" step="1" placeholder="0"></label><label class="field">Bags of extra wrapping<input type="number" name="wrapping" min="0" step="1" placeholder="0"></label></div><p class="meta" style="margin:0">Each 13-gallon bag is $25 in the contract. It goes on their payout as a fee, and the office can still waive it.</p><p class="meta" style="margin:0" data-busy></p>`, async form => {
+        if (!count(form.estLots.value)) throw new Error('Enter about how many lots there are.');
+        await put(id, { sortedOn: today(), estLots: form.estLots.value.trim(), photoDate: form.photoDate.value }, 'Sorted and ready for photos.');
+        await putFees(id, ['disposal', 'wrapping'].filter(k => count(form[k].value)).map(k => feeRow(id, k, count(form[k].value), FEES[k].cost(count(form[k].value))))); T.redraw();
+      }, 'Ready for photos');
+      busy(bg.querySelector('form'), data, id);
+    }
+
     async function board(keep, to) {
       if (to === 'closed' && !keep) opened['cons-closed'] = true;
       if (!keep || !ov) loading('Loading consignment…');
@@ -268,7 +339,7 @@
       const t = today(), ps = people(data), going = ps.filter(p => !finished(p, data));
       const wait = byName(going.filter(p => !auctionOf(p, data))), past = auctions(data).filter(over).sort((x, y) => String(C.closeDay(y)).localeCompare(String(C.closeDay(x)))), pay = past.filter(a => C.phaseOf(a) === 'payout').length, gone = data.Sales.filter(s => isPerson(s) && s.stage === 'lost');
       const todo = [...T.saleToDo({ ...data, Sales: data.Sales.filter(isOne) }), ...toDo(data, weekday, t)].sort((x, y) => x.rank - y.rank), shown = all ? todo : todo.slice(0, 6);
-      const soon = [...going.filter(p => !here(p) && !over(auctionOf(p, data))).map(p => [C.dayOf(p.bringDay), p.bringBy === 'pickup' ? 'We pick up items' : 'Drop-off', p]), ...going.filter(p => p.photoStatus !== 'done' && !over(auctionOf(p, data))).map(p => [C.dayOf(p.photoDate), 'Photos', p]), ...auctions(data).flatMap(a => [[C.dayOf(a.liveDate), 'Goes live', a], [C.closeDay(a), 'Closes', a], [C.pickupDay(a), 'Pickup', a]])].filter(([d]) => C.isDay(d) && d >= t && d <= plus(t, 14)).sort((x, y) => x[0].localeCompare(y[0]));
+      const soon = [...going.filter(p => !here(p) && !over(auctionOf(p, data))).map(p => [C.dayOf(p.bringDay), p.bringBy === 'pickup' ? 'We pick up items' : 'Drop-off', p]), ...going.filter(p => !sorted(p) && !over(auctionOf(p, data))).map(p => [C.dayOf(p.sortDay), 'Sorting', p]), ...going.filter(p => p.photoStatus !== 'done' && !over(auctionOf(p, data))).map(p => [C.dayOf(p.photoDate), 'Photos', p]), ...auctions(data).flatMap(a => [[C.dayOf(a.liveDate), 'Goes live', a], [C.closeDay(a), 'Closes', a], [C.pickupDay(a), 'Pickup', a]])].filter(([d]) => C.isDay(d) && d >= t && d <= plus(t, 14)).sort((x, y) => x[0].localeCompare(y[0]));
       const main = `${open(data).map(a => auctionHtml(a, data)).join('') || '<section class="panel"><h2>Auctions</h2><p class="empty">No consignment auction is planned yet.</p></section>'}
           <section class="panel" data-group><h2>Not in an auction yet</h2>${table(wait, data, { moving: true, none: 'Everyone is in an auction.' })}</section>`;
       lists['cons-people'] = everyone(data); lists['cons-closed'] = past.map(a => closedRow(a, data, asks));
@@ -279,7 +350,7 @@
         <div data-quiet>${glance(data, t)}</div>
         <div class="two" data-quiet><section class="panel" id="todo"><h2>Needs attention</h2>${shown.map(x => `<a class="todo" href="${esc(x.to)}"><b>${esc(x.s.name)}</b><span class="${x.rank < 2 ? 'late' : ''}">${esc(x.text)}</span>${x.fix ? `<span class="btn small">${esc(x.fix)}</span>` : ''}</a>`).join('') || '<p class="empty">Nothing right now.</p>'}${todo.length > shown.length ? `<button class="btn small" data-act="cg-all" style="margin-top:10px">Show ${todo.length - shown.length} more</button>` : ''}</section>
           <section class="panel" id="cg-soon"><h2>Next 14 days</h2>${soon.map(([d, what, s]) => `<a class="todo" href="#card/${esc(s.auctionId)}"><b>${weekday(d)}</b><span>${what}, ${esc(s.name)}${what === 'Photos' && s.estLots ? `, about ${esc(s.estLots)} lots` : ''}</span></a>`).join('') || '<p class="empty">Nothing scheduled.</p>'}</section></div>
-        <div data-quiet><h2 style="margin:6px 0 0">Consignors we’re working with now</h2><p class="meta" style="margin:2px 0 0">Grouped by the auction they’re going in.</p></div>
+        <div data-quiet><h2 style="margin:6px 0 0">Consignors we’re working with now</h2><p class="meta" style="margin:2px 0 0">Grouped by the auction they’re going in.</p><p class="cg-fee">${graceText(data)} <button type="button" class="btn small" data-act="cg-grace">${graceDay(data) ? 'Change the grace period' : 'Set a grace period'}</button></p></div>
         ${main}
         ${longList('cons-people', `All consignors (${lists['cons-people'].length})`, 'Everyone with a record here or a payout on a past consignment auction.', ['Search all consignors', 'Name, Consignor #, email or phone'])}
         ${past.length ? longList('cons-closed', `Closed auctions (${past.length})${pay ? ` <span class="meta">${pay} waiting for payout</span>` : ''}`, 'Open one for its consignors, payouts, refunds and lots. Newest first.', ['Search closed auctions', 'Auction, consignor or sale number']) : ''}
@@ -303,16 +374,18 @@
         <div><a href="#consignment" class="meta">← Consignment</a><div class="head"><div><h1>${esc(p.name)}</h1><div class="sub">${esc([p.consignorNo && 'Consignor # ' + p.consignorNo, p.staffItems === 'yes' && 'Staff', a && a.name].filter(Boolean).join(' · ')) || 'Consignor'}</div></div><div class="row">${lost ? '' : '<button class="btn" data-act="cg-again">Consigning again</button>'}</div></div>
         ${lost ? '' : `<div class="bar-row"><div class="track-bar" aria-hidden="true">${BAR.map((q, i) => `<i class="${i < at ? 'on' : i === at ? 'now' : ''}"></i>`).join('')}</div><div class="meta">Now: <b>${STEPS[k][0]}</b></div></div>`}</div>
         ${lost ? `<div class="warnbox head" style="align-items:center"><span>This consignor was deleted.</span><button class="btn small" data-act="cg-back" data-id="${esc(id)}">Put them back</button></div>` : ''}
-        ${next.map(y => `<div class="warnbox">${esc(y.text)}.${y.fix === 'Add it' ? ' <button class="btn small" data-act="cg-fee">Add it to the payout</button>' : y.fix === 'Done' ? ' <button class="btn small" data-act="cg-moved">That’s done</button>' : y.fix === 'Check it' ? ` <a class="btn small" href="#sale/${esc(a.auctionId)}">See who’s on the auction</a>` : ''}</div>`).join('')}
+        ${next.map(y => `<div class="warnbox">${esc(y.text)}.${y.fix === 'Add it' ? ' <button class="btn small" data-act="cg-fee">Add it to the payout</button>' : y.fix === 'Move them' ? ' <button class="btn small" data-act="cg-fees-move">Put them on the payout</button>' : y.fix === 'Open it' ? ` <a class="btn small" href="#sale/${esc(a.auctionId)}/${encodeURIComponent(x.payeeKey)}">Open their payout</a>` : y.fix === 'Done' ? ' <button class="btn small" data-act="cg-moved">That’s done</button>' : y.fix === 'Check it' ? ` <a class="btn small" href="#sale/${esc(a.auctionId)}">See who’s on the auction</a>` : ''}</div>`).join('')}
         <div class="top-two"><section class="panel"><h2>Steps</h2><ol class="news cg-list">
           ${li(!need, 'Contract signed', `<div class="row">${dateBox('contractDate', p, 'Signed on')}</div><p class="meta">${need === 'unsigned' ? 'Their items can’t go in an auction until it’s signed.' : need ? 'Put the new date in once the new contract is signed.' : 'It covers them until they go more than a year without a drop-off, or our terms change.'}</p>`)}
           ${li(C.isDay(p.accountOn), 'BidPath account', `<div class="row">${dateBox('accountOn', p, 'Set up, marked as a consignor, and login sent')}</div>`)}
           ${li(here(p), 'Getting the items here', `<div class="row"><label class="field">How${sel('bringBy', id, p.bringBy, [['', 'They drop off'], ['pickup', 'We pick up']], 'How the items get here')}</label>${dateBox('bringDay', p, p.bringBy === 'pickup' ? 'Pickup day' : 'Drop-off day').replace(/<button.*?<\/button>/, '')}${p.bringBy === 'pickup' ? textBox('pickupFee', p, 'Pickup fee', 'inputmode="decimal" placeholder="0" style="width:90px"') : ''}</div>
             ${here(p) ? `<div class="cg-came">${came.length ? `<b>${howMuch(came)}</b><ul>${came.map(x => `<li>${esc(x.n)} ${x.kind === 'item' ? '' : x.n === 1 ? 'box: ' : 'boxes: '}${esc(x.what)}${x.where ? ` <span class="meta">${esc(x.where)}</span>` : ''}</li>`).join('')}</ul>` : '<p class="meta" style="margin:0">Nothing has been listed yet.</p>'}${p.arrivedNote ? `<p style="margin:0">${esc(p.arrivedNote)}</p>` : ''}<div class="cg-pics" data-pics="${esc(id)}"></div><p class="meta" style="margin:0">${[C.isDay(p.receivedOn) && `Checked in ${day(p.receivedOn)}${p.arrivedBy ? ` by ${esc(p.arrivedBy)}` : ''}`, p.estLots && `about ${esc(p.estLots)} lots`].filter(Boolean).join(', ')}</p></div>` : `<div class="row">${textBox('estLots', p, 'About how many lots', 'inputmode="numeric" style="width:90px"')}</div>`}
-            <div class="row">${here(p) || over(a) ? '' : `<button type="button" class="btn ${C.isDay(p.bringDay) ? '' : 'primary'}" data-act="cg-book" data-id="${esc(id)}">${C.isDay(p.bringDay) ? 'Change the booking' : 'Book the drop-off and photos'}</button>`}<a class="btn ${!here(p) && C.isDay(p.bringDay) ? 'primary' : ''}" href="#checkin/${esc(id)}">${here(p) ? 'Open the check-in' : 'Check in their items'}</a></div>`)}
+            <div class="row">${here(p) || over(a) ? '' : `<button type="button" class="btn ${C.isDay(p.bringDay) ? '' : 'primary'}" data-act="cg-book" data-id="${esc(id)}">${C.isDay(p.bringDay) ? 'Change the booking' : 'Book the drop-off'}</button>`}<a class="btn ${!here(p) && C.isDay(p.bringDay) ? 'primary' : ''}" href="#checkin/${esc(id)}">${here(p) ? 'Open the check-in' : 'Check in their items'}</a></div>`)}
+          ${li(here(p) && sorted(p), 'Sorting', `<div class="row">${sorted(p) ? '' : dateBox('sortDay', p, 'Planned for').replace(/<button.*?<\/button>/, '')}${C.isDay(p.sortedOn) ? dateBox('sortedOn', p, 'Sorted on') : ''}</div>${!sorted(p) ? `<p class="meta">See what they brought and split it into lots, so it’s ready when the photographers come in.</p>${here(p) ? `<div class="row"><button type="button" class="btn primary" data-act="cg-sort" data-id="${esc(id)}">Sorted, ready for photos</button></div>` : ''}` : ''}`)}
           ${li(p.photoStatus === 'done', 'Photos and cataloging', `<div class="row">${dateBox('photoDate', p, 'Photo day').replace(/<button.*?<\/button>/, '')}${sel('photoStatus', id, p.photoStatus, Object.entries(PHOTOS), 'Photos and cataloging')}</div>`)}
           ${li(!!a, 'Auction', `<div class="row">${over(a) ? `<b>${esc(a.name)}</b>` : sel('batch', id, p.batch, choices(data, p), 'Auction')}${a ? `<a class="btn small" href="#card/${esc(a.auctionId)}">Open the auction</a>` : '<button class="btn small" data-act="cg-plan">Plan an auction</button>'}</div>`)}
-          ${li(!!(x && x.paidAt), 'Payout', over(a) ? x ? `<div class="row" style="align-items:center"><span>${T.money(x.payout)}, ${esc(x.paidAt ? 'paid ' + stampAt(x.paidAt) : T.payStep(x))}</span><a class="btn small" href="#sale/${esc(a.auctionId)}/${encodeURIComponent(x.payeeKey)}">Open their payout</a></div>` : '<p class="meta">None of the lots match them yet.</p>' : `<p class="meta">Starts after the auction closes.${fee ? ` The $${esc(fee)} pickup fee comes out of it.` : ''}</p>`)}
+          ${over(a) && x && x.paidAt ? '' : li(false, 'Fees', `${lotFeeHtml(p, a, x, data)}${(S.data.Fees || []).map(f => `<div class="fee-line"><div><b>${esc(f.label)}</b>${f.note ? `<div class="meta">${esc(f.note)}</div>` : ''}<div class="meta">Added by ${esc(f.addedBy)}, ${stampAt(f.addedAt)}</div></div><div class="row" style="align-items:center"><b>${T.money(Number(f.amount))}</b><button type="button" class="btn small link" data-act="cg-fee-out" data-id="${esc(f.id)}">Remove</button></div></div>`).join('')}<div class="row">${over(a) && x ? `<a class="btn small" href="#sale/${esc(a.auctionId)}/${encodeURIComponent(x.payeeKey)}">See every fee on their payout</a>` : '<button type="button" class="btn small" data-act="cg-fee-add">Add a fee</button>'}</div>${(S.data.Fees || []).length ? '<p class="meta">These move to their payout when the auction closes, and get checked there.</p>' : ''}`)}
+          ${li(!!(x && x.paidAt), 'Payout', over(a) ? x ? `<div class="row" style="align-items:center"><span>${Number(x.payout) < 0 ? `They owe us ${T.money(Math.abs(x.payout))}${x.settledOn ? `, paid ${day(x.settledOn)}` : ''}` : `${T.money(x.payout)}, ${esc(x.paidAt ? 'paid ' + stampAt(x.paidAt) : T.payStep(x))}`}</span><a class="btn small" href="#sale/${esc(a.auctionId)}/${encodeURIComponent(x.payeeKey)}">Open their payout</a></div>` : '<p class="meta">None of the lots match them yet.</p>' : `<p class="meta">Starts after the auction closes.${fee ? ` The $${esc(fee)} pickup fee comes out of it.` : ''}</p>`)}
           ${li(!!p.unsoldDone, 'Anything that didn’t sell', `<div class="row"><label class="field">Plan${sel('unsoldPlan', id, p.unsoldPlan, Object.entries(UNSOLD), 'Plan for unsold items')}</label>${over(a) ? dateBox('unsoldDone', p, 'Taken care of on') : ''}</div>`)}
         </ol></section>
         <div style="display:grid;gap:18px;align-content:start"><section class="panel"><h2>Details</h2>
@@ -332,14 +405,14 @@
       if (!keep || !ov) loading('Loading the check-in…');
       let data; try { data = await get(); } catch (e) { return fail(e); }
       const p = people(data).find(x => String(x.auctionId) === String(id)); if (!p) return fail(new Error('That consignor isn’t here anymore.'));
-      const t = today(), had = itemsOf(p), need = contractNeed(p, data, t), done = p.photoStatus === 'done', places = [...new Set(people(data).flatMap(x => [...itemsOf(x).map(y => y.where), x.shelf]).filter(x => x && !x.includes(', ')))].sort();
+      const t = today(), had = itemsOf(p), need = contractNeed(p, data, t), done = p.photoStatus === 'done', isSorted = here(p) && sorted(p), places = [...new Set(people(data).flatMap(x => [...itemsOf(x).map(y => y.where), x.shelf]).filter(x => x && !x.includes(', ')))].sort();
       app.innerHTML = nav() + `<div class="wrap form-page cg-in"><div><a href="#card/${esc(id)}" class="meta">← ${esc(p.name)}</a><h1>Check in items</h1><div class="sub">${esc([p.name, (auctionOf(p, data) || {}).name].filter(Boolean).join(' · '))}</div></div>
         ${need ? `<div class="warnbox">${need === 'unsigned' ? 'The contract isn’t signed yet.' : need === 'terms' ? `Their contract is from before ${TERMS}. Have them sign the new one while they’re here.` : 'It’s been more than a year since their last drop-off. Have them sign a new contract while they’re here.'}</div>` : ''}
         <section class="panel"><h2>Photos of the drop-off</h2><p class="meta" style="margin:0 0 10px">Take a few before anything gets moved. They save right away, and only people signed in to this tool can see them.</p><div class="cg-pics" data-pics="${esc(id)}" data-edit></div><label class="btn primary cg-file">Add photos<input type="file" id="cg-file" accept="image/*" multiple data-id="${esc(id)}"></label></section>
         <form id="cg-in" data-id="${esc(id)}"><section class="panel"><h2>What came in</h2><div id="cg-lines">${(had.length ? had : [{}]).map(x => line(x, '')).join('')}</div><datalist id="cg-places">${places.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
           <div class="row" style="align-items:center;margin-top:12px"><button type="button" class="btn" data-act="cg-line-add">Add another line</button><b id="cg-sum" aria-live="polite">${howMuch(had)}</b></div>
           <label class="field" style="margin-top:14px">Anything else worth knowing<textarea name="arrivedNote" rows="2" placeholder="e.g. damage, or something they want back">${esc(p.arrivedNote)}</textarea></label></section>
-          <section class="panel"><div class="grid">${dayIn('receivedOn', 'Checked in on', p.receivedOn || t, 'required')}${lotsIn(p)}${done ? '' : dayIn('photoDate', 'Photo day', C.isDay(C.dayOf(p.photoDate)) && (here(p) || C.dayOf(p.photoDate) >= t) ? p.photoDate : nextShift(data, t, id) || t, 'required')}</div>${done ? '' : '<p class="meta" data-busy></p>'}</section>
+          <section class="panel"><div class="grid">${dayIn('receivedOn', 'Checked in on', p.receivedOn || t, 'required')}${lotsIn(p)}${done ? '' : (isSorted ? '' : dayIn('sortDay', 'Sorting planned for', C.isDay(C.dayOf(p.sortDay)) && (here(p) || C.dayOf(p.sortDay) >= t) ? p.sortDay : plusWork(t))) + dayIn('photoDate', 'Photo day, if it’s set', C.isDay(C.dayOf(p.photoDate)) && (here(p) || C.dayOf(p.photoDate) >= t) ? p.photoDate : nextShift(data, plus(t, 1), id))}</div>${done ? '' : `${isSorted ? '' : '<p class="meta" style="margin-bottom:0">Items get sorted before the photographers come in.</p>'}<p class="meta" data-busy></p>`}</section>
           <div class="row" style="align-items:center"><button class="btn primary" type="submit">Save check-in</button><span class="meta">${p.arrivedAt ? `Checked in by ${esc(p.arrivedBy)}, ${stampAt(p.arrivedAt)}${p.arrivedEditAt ? `. Last changed by ${esc(p.arrivedEditBy)}, ${stampAt(p.arrivedEditAt)}` : ''}` : ''}</span></div></form></div>`;
       const form = document.getElementById('cg-in'); if (!done) busy(form, data, id);
       form.addEventListener('input', () => { document.getElementById('cg-sum').textContent = howMuch(lineVals(form)); });
@@ -350,8 +423,8 @@
       if (!list.length) throw new Error('Add at least one line for what came in.');
       const bad = list.find(x => !(count(x.n) > 0) || !x.what || !x.where); if (bad) throw new Error(`${bad.what || 'One of the lines'} still needs ${!(count(bad.n) > 0) ? 'how many' : !bad.what ? 'what it is' : 'where it is in the office'}.`);
       if (!count(form.estLots.value)) throw new Error('Enter about how many lots there are. A guess is fine.');
-      if (form.photoDate && form.photoDate.value < form.receivedOn.value && p.photoStatus !== 'started') throw new Error('The photo day is before the items came in. Check the dates.');
-      const at = new Date().toISOString(), row = { arrivedItems: JSON.stringify(list.map(x => ({ ...x, n: count(x.n) }))), shelf: [...new Set(list.map(x => x.where))].join(', '), arrivedNote: form.arrivedNote.value.trim(), receivedOn: form.receivedOn.value, estLots: form.estLots.value.trim(), ...(form.photoDate ? { photoDate: form.photoDate.value } : {}), ...(p.arrivedAt ? { arrivedEditBy: T.me(), arrivedEditAt: at } : { arrivedBy: T.me(), arrivedAt: at }) };
+      if (form.photoDate && form.photoDate.value && form.photoDate.value < form.receivedOn.value && p.photoStatus !== 'started') throw new Error('The photo day is before the items came in. Check the dates.');
+      const at = new Date().toISOString(), row = { arrivedItems: JSON.stringify(list.map(x => ({ ...x, n: count(x.n) }))), shelf: [...new Set(list.map(x => x.where))].join(', '), arrivedNote: form.arrivedNote.value.trim(), receivedOn: form.receivedOn.value, estLots: form.estLots.value.trim(), ...(form.photoDate ? { photoDate: form.photoDate.value } : {}), ...(form.sortDay ? { sortDay: form.sortDay.value } : {}), ...(p.arrivedAt ? { arrivedEditBy: T.me(), arrivedEditAt: at } : { arrivedBy: T.me(), arrivedAt: at }) };
       b.disabled = true; try { await save('Sales', [{ auctionId: id, ...row }]); } finally { b.disabled = false; }
       Object.assign(p, row); toast('Checked in.'); location.hash = '#card/' + id;
     }
@@ -417,7 +490,7 @@
         <label class="field">How the items get here<select name="bringBy"><option value="">They drop off</option><option value="pickup">We pick up</option></select></label><label class="field">Drop-off or pickup day, if it’s set<input type="date" name="bringDay"></label><label class="field">Photo day, if it’s set<input type="date" name="photoDate"></label>
         <label class="field">Auction, if you know it<select name="batch"><option value="">Not chosen yet</option>${open(data).map(a => `<option value="${esc(a.auctionId)}">${esc(a.name)}</option>`).join('')}</select></label></div>
         <label class="tick"><input type="checkbox" name="staffItems" ${from && from.staffItems === 'yes' ? 'checked' : ''}> These are staff items</label>`, async form => {
-        const r = await api('/create', { ...read(form), type: 'consignment', stage: 'estimate', ...(from ? { accountOn: from.accountOn, ...(carry ? { contractDate: C.dayOf(from.contractDate) } : {}) } : {}) });
+        const r = await api('/create', { ...read(form), type: 'consignment', stage: 'estimate', ...(from ? { accountOn: from.accountOn, ...(carry ? { contractDate: C.dayOf(from.contractDate) } : {}), ...(from.lotFeeWhy && C.isDay(from.lotFeeUntil) && from.lotFeeUntil > today() ? { lotFeeWhy: from.lotFeeWhy, lotFeeUntil: from.lotFeeUntil, lotFeeBy: from.lotFeeBy } : {}) } : {}) });
         ov = null; toast('Consignor added.'); location.hash = '#card/' + r.id;
       });
     }
@@ -428,24 +501,33 @@
     function busy(form, data, id) {
       const say = () => {
         const d = form.photoDate.value, x = d && shifts(data, '0000-01-01', id).find(y => y.day === d), week = weekSays(data, d, id), box = form.querySelector('[data-busy]');
-        box.textContent = !d ? '' : [x && x.list.length ? `Also that day: ${x.list.map(y => y.name + (y.estLots ? `, about ${y.estLots} lots` : '')).join('; ')}.` : 'Nobody else is planned for photos that day.', week].filter(Boolean).join(' ');
+        box.textContent = !d ? 'No photo day yet. You can set it once the items are sorted.' : [form.bringDay && d === form.bringDay.value && 'That’s the day the items arrive, so leave time to sort them first.', form.sortDay && form.sortDay.value > d && 'That’s before the items are due to be sorted.',x && x.list.length ? `Also that day: ${x.list.map(y => y.name + (y.estLots ? `, about ${y.estLots} lots` : '')).join('; ')}.` : 'Nobody else is planned for photos that day.', week].filter(Boolean).join(' ');
         box.className = week.startsWith('That makes') ? 'warnbox' : 'meta';
       };
-      form.photoDate.addEventListener('change', say); say(); return say;
+      ['photoDate', 'sortDay', 'bringDay'].forEach(f => form[f] && form[f].addEventListener('change', say)); say(); return say;
     }
+    const plusWork = d => { let x = plus(d, 1); while (new Date(x + 'T12:00:00').getDay() % 6 === 0) x = plus(x, 1); return x; }; // the next weekday
     const nextShift = (data, from, but) => (shifts(data, from, but)[0] || {}).day || '';
-    // Booking the drop-off books the photos too. They start on the same day, and either one can be changed.
+    // Booking the drop-off plans what comes after it: time to sort on the next weekday, then the first photo shift after that.
     async function book(id) {
-      const [data, p] = await one(id), we = p.bringBy === 'pickup', next = auctionOf(p, data) || nextOpen(data, today()), word = we ? 'pickup' : 'drop-off', coming = shifts(data, today(), id).slice(0, 4), soon = coming.length ? coming[0].day : '';
-      const bg = popup(`Book ${esc(p.name)}’s ${word} and photos`, `${coming.length ? `<div><span>Photo shifts coming up. Pick one to have the items arrive and get photographed that day.</span><div class="row" style="margin-top:6px">${coming.map(x => `<button type="button" class="btn small" data-shift="${x.day}">${x.day === today() ? 'Today' : day(x.day)}${x.lots ? `, about ${x.lots} lots so far` : ''}</button>`).join('')}</div></div>` : ''}<div class="grid"><label class="field">How the items get here<select name="bringBy"><option value="">They drop off</option><option value="pickup" ${we ? 'selected' : ''}>We pick up</option></select></label>${lotsIn(p)}${dayIn('bringDay', 'Day the items arrive', p.bringDay || soon, 'required')}${dayIn('photoDate', 'Photo day', p.photoDate || (C.isDay(C.dayOf(p.bringDay)) ? nextShift(data, C.dayOf(p.bringDay), id) : soon), 'required')}
-        <label class="field">Auction<select name="batch">${choices(data, p).map(([k, v]) => `<option value="${esc(k)}" ${next && String(next.auctionId) === String(k) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div><p class="meta" style="margin:0" data-busy></p>${contractNeed(p, data, today()) ? `<div class="warnbox">${C.isDay(p.contractDate) ? 'They need to sign a new contract' : 'The contract isn’t signed yet'}. Get it signed before their items go in an auction.</div>` : ''}`, async form => {
-        const v = Object.fromEntries(new FormData(form)); if (v.photoDate < v.bringDay) throw new Error('The photo day is before the items arrive. Check the dates.');
+      const [data, p] = await one(id), we = p.bringBy === 'pickup', next = auctionOf(p, data) || nextOpen(data, today()), word = we ? 'pickup' : 'drop-off', set = f => C.isDay(C.dayOf(p[f])), shiftAfter = d => { const x = shifts(data, d, id).find(y => y.planned || y.list.length); return x ? x.day : ''; };
+      const first = set('bringDay') ? C.dayOf(p.bringDay) : '', sortOn = set('sortDay') ? C.dayOf(p.sortDay) : first && plusWork(first), choicesOf = () => shifts(data, plus(form.bringDay.value || today(), 1), id).slice(0, 4);
+      const bg = popup(`Book ${esc(p.name)}’s ${word}`, `<div class="grid"><label class="field">How the items get here<select name="bringBy"><option value="">They drop off</option><option value="pickup" ${we ? 'selected' : ''}>We pick up</option></select></label>${lotsIn(p)}${dayIn('bringDay', 'Day the items arrive', first, 'required')}${dayIn('sortDay', 'Time to sort them', sortOn)}${dayIn('photoDate', 'Photo day, if it’s set', set('photoDate') ? p.photoDate : first && shiftAfter(sortOn))}
+        <label class="field">Auction<select name="batch">${choices(data, p).map(([k, v]) => `<option value="${esc(k)}" ${next && String(next.auctionId) === String(k) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div><div data-shifts></div><p class="meta" style="margin:0" data-busy></p>${contractNeed(p, data, today()) ? `<div class="warnbox">${C.isDay(p.contractDate) ? 'They need to sign a new contract' : 'The contract isn’t signed yet'}. Get it signed before their items go in an auction.</div>` : ''}`, async form => {
+        const v = Object.fromEntries(new FormData(form)); if (v.photoDate && v.photoDate < v.bringDay) throw new Error('The photo day is before the items arrive. Check the dates.'); if (v.sortDay && v.sortDay < v.bringDay) throw new Error('Sorting is before the items arrive. Check the dates.');
         if (v.batch !== (p.batch || '')) { const how = await moving(p, v.batch, data); if (!how) throw new Error('Nothing was saved. Choose their auction and press Save again.'); Object.assign(v, how); }
         await put(id, v, 'Booked.');
       });
-      const form = bg.querySelector('form'), say = busy(form, data, id); let own = !!p.photoDate && C.dayOf(p.photoDate) !== C.dayOf(p.bringDay);
-      form.photoDate.addEventListener('change', () => { own = true; }); form.bringDay.addEventListener('change', () => { if (!own || !form.photoDate.value) { const d = form.bringDay.value, n = d && nextShift(data, d, id); form.photoDate.value = n && weekOf(n) === weekOf(d) ? n : d; say(); } }); // the shift that week, if there's one still to come
-      bg.addEventListener('click', e => { const b = e.target.closest('[data-shift]'); if (b) { form.bringDay.value = form.photoDate.value = b.dataset.shift; own = false; say(); } });
+      const form = bg.querySelector('form'), say = busy(form, data, id), own = { sortDay: set('sortDay'), photoDate: set('photoDate') };
+      const offer = () => { const list = choicesOf(); form.querySelector('[data-shifts]').innerHTML = list.length ? `<span>Photo shifts after that day</span><div class="row" style="margin-top:6px">${list.map(x => `<button type="button" class="btn small" data-shift="${x.day}">${day(x.day)}${x.lots ? `, about ${x.lots} lots so far` : ''}</button>`).join('')}</div>` : ''; };
+      form.addEventListener('change', e => {
+        if (e.target.name === 'sortDay' || e.target.name === 'photoDate') own[e.target.name] = !!e.target.value;
+        if (e.target.name === 'bringDay' && e.target.value) { if (!own.sortDay) form.sortDay.value = plusWork(e.target.value); offer(); }
+        if ((e.target.name === 'bringDay' || e.target.name === 'sortDay') && form.bringDay.value && !own.photoDate) form.photoDate.value = shiftAfter(form.sortDay.value || plus(form.bringDay.value, 1));
+        say();
+      });
+      bg.addEventListener('click', e => { const b = e.target.closest('[data-shift]'); if (b) { form.photoDate.value = b.dataset.shift; own.photoDate = true; say(); } });
+      offer();
     }
     async function shootDay(id) {
       const [data, p] = await one(id), bg = popup(`Photo day for ${esc(p.name)}`, `<div class="grid">${dayIn('photoDate', 'Photo day', C.dayOf(p.photoDate) || nextShift(data, today(), id) || today(), 'required')}${lotsIn(p)}</div><p class="meta" style="margin:0" data-busy></p>`, form => put(id, Object.fromEntries(new FormData(form))));
@@ -513,6 +595,13 @@
         if (act === 'cg-pic-out') { b.disabled = true; await api('/picture-remove', { id }); b.closest('figure').remove(); toast('Photo removed.'); return; }
         if (act === 'cg-shoot') return await shootDay(id);
         if (act === 'cg-shot') { b.disabled = true; return await put(id, { photoStatus: 'done' }, 'Photos and cataloging completed.'); }
+        if (act === 'cg-sort') return await sortIt(id);
+        if (act === 'cg-grace') return await grace();
+        if (act === 'cg-fee-off') return takeOff(S.data.Sales[0]);
+        if (act === 'cg-fee-on') { b.disabled = true; return await lotFee({ who: S.id, clear: true }, 'The lot fee is back on.'); }
+        if (act === 'cg-fee-add') return addFee(S.data.Sales[0]);
+        if (act === 'cg-fee-out') { b.disabled = true; await api('/remove', { tab: 'Fees', row: { id } }); S.data.Fees = S.data.Fees.filter(f => f.id !== id); if (ov) ov.Fees = (ov.Fees || []).filter(f => f.id !== id); toast('Fee removed.'); return T.redraw(); }
+        if (act === 'cg-fees-move') { b.disabled = true; return await lotFee({ who: S.id }, 'On their payout.'); }
         if (act === 'cg-shift') return await addShift();
         if (act === 'cg-shift-out') { b.disabled = true; return await setShift(id, false); }
         if (act === 'cg-moved') { b.disabled = true; return await put(S.id, { movedFrom: '' }, 'Marked as done.'); }
@@ -533,5 +622,5 @@
     });
     return { board, person, checkIn, list, onAuction, clear: () => { ov = null; Object.keys(lists).forEach(k => delete lists[k]); } };
   }
-  window.Consignment = { page, isPerson, isAuction, isOne, toDo, stepOf, lanes, pace, shifts, contractNeed, people, auctions, STEPS };
+  window.Consignment = { page, isPerson, isAuction, isOne, toDo, stepOf, lanes, pace, shifts, contractNeed, people, auctions, STEPS, FEES, feeName };
 })();
