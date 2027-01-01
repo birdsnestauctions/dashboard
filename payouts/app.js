@@ -55,7 +55,7 @@
   function fail(e) { if (e.status === 401 && !session) return; // the sign-in form is already showing
     app.innerHTML = nav() + `<div class="wrap"><div class="badbox">${esc(e.message)}</div><p><button class="btn" data-act="reload">Try again</button></p></div>`; }
 
-  const TABS = [['', 'Home'], ['quotes', 'Quotes'], ['cards', 'Projects'], ['cleanout', 'Cleanout'], ['consignment', 'Consignment'], ['payout', 'Payout']];
+  const TABS = [['', 'Home'], ['quotes', 'Quotes'], ['consignment', 'Consignment'], ['cards', 'Projects'], ['cleanout', 'Cleanout'], ['payout', 'Payout']];
   // Example walkthrough items never show in the live tool, only in the practice copy. The real lists turn them on.
   const walksOn = k => !window.Scorecard.WALKS[k].example || !!window.PRACTICE;
   const FORMS = ['visit', 'walkphoto', 'walkpickup'];
