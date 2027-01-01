@@ -66,6 +66,26 @@
     const k = methodOf(row);
     return `${METHODS[k].name}${row.checkNo ? ` #${row.checkNo}` : ''}, ${k === 'ach' ? 'sent' : 'mailed'} ${spoken(String(row.mailedOn).slice(0, 10))}`;
   }
+  // ---------- the commission account, and what was really paid ----------
+  const list = t => { try { const x = JSON.parse(t || '[]'); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
+  const cents = n => Math.round((Number(n) || 0) * 100) / 100, LONG_NUMBER = /\d(?:[ -]?\d){7,}/;
+  const has = v => String(v == null ? '' : v).trim() !== '';
+  const paidAmount = row => has(row.payAmount) ? cents(row.payAmount) : cents(row.payout);
+  const history = row => list(row.checkHistory);
+  // in = operating to commission, out = commission back to operating. needed is what the payouts come to: what was really paid, or the tool's total.
+  function commission(sale, payees) {
+    const moves = list(sale.moves), net = cents(moves.reduce((t, m) => t + (m.dir === 'out' ? -1 : 1) * cents(m.amount), 0));
+    const needed = cents(payees.reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
+    return { moves, net, needed, left: cents(needed - net) };
+  }
+  function moveProblem(m, now) {
+    if (!['in', 'out'].includes(m.dir)) return 'Choose which way the money moved.';
+    if (!(Number(m.amount) > 0)) return 'Enter the amount.';
+    if (!isDay(m.on)) return 'Enter the date it was moved.';
+    if (m.on > eastern(now || new Date())) return 'That date hasn’t happened yet.';
+    return LONG_NUMBER.test(String(m.note || '')) ? 'Please leave bank account numbers out.' : '';
+  }
+
   // What's wrong with a payment someone is recording, in plain words, or ''. Bank details never get saved here.
   function paymentProblem(row, now) {
     const m = METHODS[row.payMethod], day = String(row.mailedOn || '');
@@ -175,5 +195,5 @@
       { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
     ], note);
   }
-  return { money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
+  return { paidAmount, history, commission, moveProblem, cents, isDay, eastern, LONG_NUMBER, money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
 });
