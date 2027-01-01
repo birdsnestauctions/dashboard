@@ -60,7 +60,7 @@
   const tabOf = s => { if (s.type === 'consignment') return TABS.find(t => t[0] === 'consignment'); const k = window.Scorecard.phaseOf(s); return TABS.find(t => t[0] === k) || TABS[2]; };
   function nav() {
     const at = decodeURIComponent(location.hash.slice(1)).split('/')[0];
-    const on = ['card', 'sale', 'statement', 'pickup', ...FORMS].includes(at) ? (S ? tabOf(S.data.Sales[0])[0] : '-') : at === 'refunds' || at === 'paid' ? 'payout' : at === 'prep' || at === 'live' ? 'cards' : at;
+    const on = ['card', 'sale', 'statement', 'pickup', ...FORMS].includes(at) ? (S ? tabOf(S.data.Sales[0])[0] : '-') : at === 'refunds' || at === 'paid' ? 'payout' : at === 'prep' || at === 'live' ? 'cards' : at === 'checkin' ? 'consignment' : at;
     return `<nav class="top noprint"><div class="in"><a href="#"><img src="logo.webp" alt="Bird’s Nest Auctions home"></a>
       <div class="links">${[...TABS, ...(me && me.profit ? [['profit', 'Profit']] : [])].map(([k, t]) => `<a href="#${k}"${on === k ? ' class="on"' : ''}>${t}</a>`).join('')}</div>
       <div class="who">${esc(me ? me.name : '')} <button class="btn small" data-act="signout">Sign out</button></div></div></nav>`;
@@ -147,13 +147,14 @@
     return `<span class="chip ${n || gap ? 'warn' : 'ok'}">${n ? many(n) : gap ? 'Partly checked' : 'Checked, all clear'}</span> <span class="meta">Checked ${stampAt(at)}.${gap ? ` BidPath wouldn’t show ${gap}, so that part wasn’t checked.` : ''}</span>`;
   }
   // Everything to settle, across every auction waiting to be paid out.
-  function decisionsHtml(list) {
+  // one: just this auction's, for its own page.
+  function decisionsHtml(list, one) {
     if (!list) return '';
     const busy = list.filter(d => d.items.length), clear = list.filter(d => !d.items.length && d.checkedAt && !d.missed), rest = list.filter(d => !d.items.length && !clear.includes(d)), n = busy.reduce((t, d) => t + d.items.length, 0);
     const line = d => f => `<li><div><b>${esc(f.text)}</b>${f.payeeName && f.kind !== 'mismatch' ? `<div class="meta">${esc(f.payeeName)}</div>` : ''}${f.holds ? '' : '<div class="meta">Doesn’t hold up the payout</div>'}</div>
       <div class="amt">${f.amount === '' ? '' : money(f.amount)}</div><a class="btn small" href="${f.payee && f.kind !== 'mismatch' && f.holds ? payeeHref(d.auctionId, f.payee) : `#sale/${esc(d.auctionId)}`}" data-jump="decide">Open</a></li>`;
-    return `<section class="panel" id="needs"><div class="head"><h2 style="margin:0">Needs a decision${n ? ` (${n})` : ''}</h2>${list.length ? '<button class="btn small" data-act="check-all">Check every auction now</button>' : ''}</div>
-      <p class="meta" style="margin:4px 0 0">Refunds and anything that looks off, from every auction waiting to be paid. Checked each morning.</p>
+    return `<section class="panel" id="needs"><div class="head"><h2 style="margin:0">${one ? 'Refunds and questions' : 'Needs a decision'}${n ? ` (${n})` : ''}</h2>${list.length && !one ? '<button class="btn small" data-act="check-all">Check every auction now</button>' : ''}</div>
+      <p class="meta" style="margin:4px 0 0">Refunds and anything that looks off, ${one ? 'on this auction' : 'from every auction waiting to be paid'}. Checked each morning.</p>
       ${busy.map(d => `<div class="needs"><div class="row"><a href="#sale/${esc(d.auctionId)}"><b>${esc(d.name)}</b></a>${checkLine(d.checkedAt, d.missed, d.items.length)}</div>
         <ul>${d.items.slice(0, 6).map(line(d)).join('')}</ul>${d.items.length > 6 ? `<details><summary>${d.items.length - 6} more</summary><ul>${d.items.slice(6).map(line(d)).join('')}</ul></details>` : ''}</div>`).join('')}
       ${rest.map(d => `<div class="needs"><div class="row"><a href="#sale/${esc(d.auctionId)}"><b>${esc(d.name)}</b></a>${checkLine(d.checkedAt, d.missed, 0)}</div></div>`).join('')}
@@ -208,7 +209,7 @@
         <div class="stat ${owed ? 'bad' : ''}"><div class="label">Still owed by buyers</div><div class="v">${money(owed)}</div><div class="n">Collect before paying out</div></div>
         <div class="stat"><div class="label">Decisions to make</div><div class="v">${open}</div><div class="n">Holding up a payout</div></div>
       </section>
-      ${cons.length ? `<a class="todo cg-link" href="#consignment"><b>Consignment</b><span>${cons.length} closed auction${cons.length === 1 ? '' : 's'}, about ${money(cons.reduce((n, s) => n + (Number(s.estPayout) || 0), 0))} to pay out${consAsks ? `, ${consAsks} decision${consAsks === 1 ? '' : 's'} to make` : ''}. Counted in the totals above.</span><span class="btn small">Open Consignment</span></a>` : ''}
+      ${cons.length ? `<a class="todo cg-link" href="#consignment/closed"><b>Consignment</b><span>${cons.length} closed auction${cons.length === 1 ? '' : 's'}, about ${money(cons.reduce((n, s) => n + (Number(s.estPayout) || 0), 0))} to pay out${consAsks ? `, ${consAsks} decision${consAsks === 1 ? '' : 's'} to make` : ''}. Counted in the totals above.</span><span class="btn small">Open Consignment</span></a>` : ''}
       ${decisionsHtml(asks && asks.filter(d => !theirs.has(String(d.auctionId))))}
       <section class="panel" style="padding:12px 0 0"><h2 style="padding:0 16px">Pending payouts</h2>${payoutTable(data, sales.filter(s => s.type !== 'consignment')).html}</section>
       <p class="meta">Looking for one that’s already paid? See <a href="#paid">Finished payouts</a>.</p>
@@ -1277,10 +1278,12 @@
   function filterCards(q) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     let any = false;
-    const shuts = ['closed-list'].map(x => document.getElementById(x)).filter(Boolean); // these open themselves while someone is searching
+    const shuts = ['closed-list', 'cons-closed', 'cons-people'].map(x => document.getElementById(x)).filter(Boolean); // these open themselves while someone is searching
     shuts.forEach(shut => { if (words.length && shut.dataset.was === undefined) shut.dataset.was = shut.open ? 1 : ''; });
+    app.querySelectorAll('[data-quiet]').forEach(x => { x.hidden = !!words.length; }); // out of the way while someone is searching
     app.querySelectorAll('[data-group]').forEach(g => {
       let n = 0;
+      if (g.dataset.pages !== undefined) { n = consignment().list(g.id, q); g.hidden = !n && !!words.length; if (n) any = true; return; } // these have pages, so they look things up themselves
       g.querySelectorAll('[data-hay]').forEach(r => { const hit = words.every(w => r.dataset.hay.includes(w)) && (words.length || !r.dataset.done); r.hidden = !hit; if (hit) n++; });
       if (words.length || g.querySelector('[data-hay]')) g.hidden = !n && !(g.dataset.keep !== undefined && !words.length);
       if (n) any = true;
@@ -2419,7 +2422,8 @@
     cameFrom = TABS.find(t => t[0] === parts[0]) || cameFrom;
     if (!keep && !['sale', 'statement', 'card', 'pickup', ...FORMS].includes(parts[0])) S = null;
     if (parts[0] === 'card' && parts[1]) return renderCard(parts[1], keep);
-    if (parts[0] === 'consignment') return consignment().board(keep);
+    if (parts[0] === 'consignment') return consignment().board(keep, parts[1]);
+    if (parts[0] === 'checkin' && parts[1]) return consignment().checkIn(parts[1], keep);
     if (parts[0] === 'pickup' && parts[1]) return renderPickup(parts[1]);
     if (FORMS.includes(parts[0]) && parts[1] && (parts[0] === 'visit' || walksOn(parts[0]))) return renderForm(parts[0], parts[1]);
     if (TABS.some(t => t[0] === parts[0])) { if (!keep && !movedNow) moveClosed(); movedNow = false; }
