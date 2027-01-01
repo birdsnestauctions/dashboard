@@ -293,7 +293,7 @@
   // ---------- sale page ----------
   let S = null; // { id, data, result, base, selected }
   async function loadSale(id) {
-    const data = await api('/sale/' + id);
+    const [data] = await Promise.all([api('/sale/' + id), loadMailSetup()]);
     if (!data.Sales.length) throw new Error('This sale isn’t in the portal yet.');
     if (!S || S.id !== String(id)) { feeKind = 'sort'; waiving = null; }
     ['Notes', 'Deposits', 'Contacts', 'Answers'].forEach(t => { data[t] = data[t] || []; });
@@ -796,19 +796,16 @@
     const later = t => `<p class="meta" style="margin:0">${t}</p>`;
 
     const okd = row.clientReply === 'confirmed' && !at.moved, agreed = okd || at.step === 'pay' || at.step === 'bank' || sent, toAsk = !!unsettled(p);
-    const callFirst = `<div class="flag"><label class="tick"><input type="checkbox" id="ach-called"> I called them at ${sale.clientPhone && !cons ? `<b>${esc(sale.clientPhone)}</b>, ` : ''}the number we already had, and they want ACH</label><div class="row"><button class="btn small primary" data-reply="ach">Save</button><button class="btn small link" data-asking="">Cancel</button></div><p class="meta" style="margin:0">An email alone isn’t enough, because someone else could be writing from their account.</p></div>`;
-    const replies = `<div class="row"><button class="btn small" data-reply="confirmed">${esc(Steps.REPLIES.confirmed)}</button><button class="btn small" data-reply="changed">${esc(Steps.REPLIES.changed)}</button>${mailSetup && mailSetup.ach && !ach ? `<button class="btn small" data-asking="ach">${esc(Steps.REPLIES.ach)}</button>` : ''}</div>`;
-    const first = sent ? later(okd ? `The client confirmed.${noted}` : row.clientReply === 'ach' ? `They asked for ACH, confirmed by phone.${noted}` : row.confirmAt ? `Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}.` : 'Not asked.')
+    const replies = `<div class="row"><button class="btn small" data-reply="confirmed">${esc(Steps.REPLIES.confirmed)}</button><button class="btn small" data-reply="changed">${esc(Steps.REPLIES.changed)}</button></div>`;
+    const first = sent ? later(okd ? `The client confirmed.${noted}` : row.confirmAt ? `Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}.` : 'Not asked.')
       : `${ach ? later(`<b>Paying by ACH.</b> <button class="btn small link" data-ach="check">Pay by check instead</button>`) : hasTo ? `<p class="meta" style="white-space:pre-line">Check to <b>${esc(pays.checkTo)}</b>, mailed to:\n${esc(pays.checkAddress)}</p>` : `<p class="warnbox">The check name or mailing address hasn’t been entered yet. Add it under “${panel}” above.</p>`}
         ${at.moved ? `<div class="warnbox">The payout changed. The client was shown <b>${money(Number(row.confirmPayout))}</b>, and it’s now <b>${money(p.payout)}</b>. Email them the updated summary, or call them and tap “They already confirmed.”</div>`
           : okd ? later(`The client confirmed this.${noted}`)
           : row.clientReply === 'changed' ? `<div class="warnbox">They asked for a change. For the name or address, call them at the number we already have, then update “${panel}” above. For a number, fix it above, and we’ll offer to send the updated summary. When it’s right, tap “${esc(Steps.REPLIES.confirmed)}.”</div>${replies}`
-            : row.clientReply === 'ach' ? later(`They want ACH, confirmed by phone.${noted}`)
               : row.confirmAt ? `${at.remind ? `<div class="warnbox">It’s been ${Steps.WAIT_DAYS + at.late} days with no answer. Go ahead and send the payment.</div>` : later(`Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}. If they don’t answer by ${fmtShort(at.day + 'T12:00:00')}, go ahead and send the payment.`)}<p style="margin:10px 0 6px"><b>What did they say?</b></p>${replies}`
                 : `${later('Send this a few days before the payment goes out. Their payout summary is attached, so there’s time to fix anything before the check is mailed.')}`}
-        ${!row.confirmAt && !row.clientReply && mailSetup && mailSetup.ach && !ach ? '<div><button class="btn small link" data-asking="ach">They want ACH instead of a check</button></div>' : ''}
-        ${asking === payeeId() + '|ach' ? callFirst : ''}
-        <div class="row" style="margin-top:10px">${okd || (row.clientReply === 'ach' && !at.moved) ? '' : `<button class="btn ${row.confirmAt && !at.moved ? 'small' : 'primary'}" data-mail="confirm" ${(hasTo || ach) && p.email && !toAsk ? '' : 'disabled'}>${at.moved ? 'Look over the updated email' : row.confirmAt ? 'Ask again' : 'Look over the email'}</button>`}${(row.confirmAt || row.clientReply) && !at.moved ? '' : '<button class="btn" data-reply="confirmed">They already confirmed</button>'}</div>
+        ${achOn() && !ach ? '<div><button class="btn small link" data-ach="ach">Pay by ACH instead</button></div>' : ''}
+        <div class="row" style="margin-top:10px">${okd ? '' : `<button class="btn ${row.confirmAt && !at.moved ? 'small' : 'primary'}" data-mail="confirm" ${(hasTo || ach) && p.email && !toAsk ? '' : 'disabled'}>${at.moved ? 'Look over the updated email' : row.confirmAt ? 'Ask again' : 'Look over the email'}</button>`}${(row.confirmAt || row.clientReply) && !at.moved ? '' : '<button class="btn" data-reply="confirmed">They already confirmed</button>'}</div>
         ${toAsk && !okd && (!row.confirmAt || at.moved) ? later(`${unsettled(p)} The client will see the total, so the email waits until it’s final.`) : ''}${p.email ? '' : later(`There’s no email on file. Add one ${cons ? 'under “Consignor and check”' : 'on the project page'}, or confirm by phone.`)}`;
     // ACH: the client types their bank details into Stripe's page. Here we only keep that the link went out and that they finished.
     const payTo = esc(pays.checkTo || p.name), stripe = (to, text) => `<a class="btn" href="https://dashboard.stripe.com/global-payouts/${to}" target="_blank" rel="noopener">${text}</a>`;
@@ -816,7 +813,8 @@
       : `${row.achLinkAt ? (at.remind ? '<div class="warnbox">Their link has run out. If Stripe still says their details are missing, send a new one.</div>' : later(`Link sent${stamp(row.achLinkBy, row.achLinkAt)}. It works until ${fmtShort(at.day + 'T12:00:00')}, or until they’ve opened it twice.`))
         : `<p class="meta">In Stripe, add <b>${payTo}</b> as a recipient${p.email ? ` with <b>${esc(p.email)}</b>` : ''} and choose “Pay via email”. Stripe emails them a secure page to enter their own bank details. The link works for ${Steps.LINK_DAYS} days.</p>`}
         <p class="meta">Meanwhile, check that our Stripe balance will cover <b>${money(p.payout)}</b>. Money pulled from our bank takes 3 to 5 business days to get there.</p>
-        <div class="row">${stripe('recipients', 'Open recipients in Stripe')}<button class="btn ${row.achLinkAt && !at.remind ? 'small' : 'primary'}" data-ach="link">${row.achLinkAt ? 'I sent a new link' : 'I sent the link'}</button></div>
+        ${row.achCalledAt ? later(`Called${stamp(row.achCalledBy, row.achCalledAt)}.`) : `<div class="flag"><label class="tick"><input type="checkbox" id="ach-called"> <span>I called them at ${sale.clientPhone && !cons ? `<b>${esc(sale.clientPhone)}</b>, ` : ''}the number we already had, and they want ACH</span></label><p class="meta" style="margin:0">Do this before sending the link, in case someone else got into their email.</p></div>`}
+        <div class="row" style="margin-top:10px">${stripe('recipients', 'Open recipients in Stripe')}<button class="btn ${row.achLinkAt && !at.remind ? 'small' : 'primary'}" data-ach="link">${row.achLinkAt ? 'I sent a new link' : 'I sent the link'}</button></div>
         <label class="tick" style="margin-top:12px"><input type="checkbox" id="ach-name"> Stripe shows their bank details are in, and the recipient’s name is <b>${payTo}</b></label><div class="row"><button class="btn small" data-ach="ready">Bank details are in</button></div>
         <p class="meta" style="margin:0">If we’ve paid them by ACH before, they may already be in Stripe. Tick the box and skip the link.</p>`;
     const postStep = !sent ? later('Once the payment is recorded, check that Stripe sent it.') : row.achPostedAt ? later(`Stripe showed it as Posted. Checked${stamp(row.achPostedBy, row.achPostedAt)}.`)
@@ -845,6 +843,7 @@
 
   // ----- looking over a client email before it goes -----
   let mailSetup = null; // whether emails go to clients, only tests go out, or they're copied by hand
+  const achOn = () => !!(mailSetup && mailSetup.ach);
   async function loadMailSetup() { if (!mailSetup) { try { mailSetup = await api('/client-email'); } catch (e) { if (e.status === 401) throw e; } } }
   function saveFile(name, base64, type) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -1343,7 +1342,7 @@
   let noteDraft = { id: '', text: '', kind: '' }, editingNote = null, cardOpen = {};
   // What the Consignment tab (consignment.js) borrows from here, so there's one copy of each.
   let consPage = null;
-  const consignment = () => consPage = consPage || window.Consignment.page({ api, save, esc, app, nav, toast, money, weekday, today, loading, fail, stampAt, payoutTable, decisions: decisionsHtml, saleToDo: toDo, payStep: p => Steps.stepOf(p).text.toLowerCase(),
+  const consignment = () => consPage = consPage || window.Consignment.page({ api, save, esc, app, nav, toast, money, weekday, today, loading, fail, stampAt, payoutTable, decisions: decisionsHtml, saleToDo: toDo, payStep: p => Steps.stepOf(p).text.toLowerCase(), choices: () => achOn() ? Steps.CHOICES : null, payoutSetup: loadMailSetup,
     current: () => S, redraw: () => rerender(), me: () => (me ? me.name : ''), notes: notesHtml, followUp: followUpHtml, after: () => { loadPeople(); land(); } });
   async function renderCard(id, keep) {
     if (!S || S.id !== String(id)) { loading('Loading project…'); try { await loadSale(id); } catch (e) { return fail(e); } }
@@ -2170,6 +2169,7 @@
     return `<form id="check-form" style="display:grid;gap:12px"><p class="meta" style="margin:0">Type these in from the contract. The project address is often the estate, not where the client gets mail.</p>
       <div class="grid" style="align-items:start"><label class="field">Make check payable to<input type="text" id="ck-to" value="${esc(s.checkTo)}" autocomplete="off"></label>
       <label class="field">Mail the check to<textarea id="ck-addr" rows="3" autocomplete="off">${esc(s.checkAddress)}</textarea></label></div>
+      ${achOn() ? `<label class="field" style="max-width:260px">How they want to be paid<select id="ck-how"><option value="">Not asked yet</option>${Object.entries(Steps.CHOICES).map(([k, x]) => `<option value="${k}" ${k === s.payChoice ? 'selected' : ''}>${x}</option>`).join('')}</select></label><p class="meta" style="margin:0">Ask when they sign the contract. For ACH, Stripe asks them for their bank details later. Never write those down here.</p>` : ''}
       ${calledTick(clientRow(), 'ck-called', s.clientPhone)}
       <div class="row"><button class="btn primary" type="submit">Save check details</button><button class="btn" type="button" data-act="check-same">Same as the client’s name and project address</button>
       ${s.checkToBy && (s.checkTo || s.checkAddress) ? `<span class="meta">Entered by ${esc(s.checkToBy)}, ${stampAt(s.checkToAt)}</span>` : ''}</div></form>`;
@@ -2427,9 +2427,10 @@
       try { await savePayee({ ...row, ...called('cn-called'), ...(check ? { checkToBy: me.name, checkToAt: nowIso() } : {}) }); toast('Saved.'); rerender(); } catch (err) { toast(err.message, true); }
     } else if (f.id === 'check-form') {
       e.preventDefault();
-      const s = S.data.Sales[0], row = { checkTo: document.getElementById('ck-to').value.trim(), checkAddress: document.getElementById('ck-addr').value.trim() };
-      if (row.checkTo === (s.checkTo || '') && row.checkAddress === (s.checkAddress || '')) return toast('Nothing changed.');
-      cardOpen.check = false; await saveSale({ ...row, ...called('ck-called'), checkToBy: me.name, checkToAt: nowIso() }, 'Check details saved.');
+      const s = S.data.Sales[0], row = { checkTo: document.getElementById('ck-to').value.trim(), checkAddress: document.getElementById('ck-addr').value.trim() }, how = document.getElementById('ck-how'), pick = how && how.value !== (s.payChoice || '') ? { payChoice: how.value, payChoiceBy: me.name, payChoiceAt: nowIso() } : null;
+      if (row.checkTo === (s.checkTo || '') && row.checkAddress === (s.checkAddress || '') && !pick) return toast('Nothing changed.');
+      cardOpen.check = false; const check = row.checkTo !== (s.checkTo || '') || row.checkAddress !== (s.checkAddress || '');
+      if (await saveSale({ ...(check ? { ...row, ...called('ck-called'), checkToBy: me.name, checkToAt: nowIso() } : {}), ...pick }, 'Saved.') && pick) { await loadSale(S.id); rerender(); }
     } else if (f.id === 'extra-form') {
       e.preventDefault(); const what = document.getElementById('cl-what').value.trim();
       const row = { id: `${S.id}-${Date.now().toString(36)}x`, auctionId: S.id, payeeKey: 'CLIENT', kind: 'other', label: what ? `Extra cleanout: ${what}` : 'Extra cleanout cost', amount: document.getElementById('cl-extra').value, status: 'open', addedBy: me.name, addedAt: nowIso() };
@@ -2651,21 +2652,18 @@
     const ak = t.closest('[data-asking]'); if (ak) { asking = ak.dataset.asking ? `${payeeId()}|${ak.dataset.asking}` : ''; return rerender(); }
     const rp = t.closest('[data-reply]');
     if (rp) {
-      const v = rp.dataset.reply, tick = document.getElementById('ach-called');
-      if (v === 'ach' && !(tick && tick.checked)) return toast('Call them first, then tick the box.', true);
-      rp.disabled = true;
-      const was = S.result.payees.find(x => x.key === S.selected).row || {};
-      // Choosing ACH before we've emailed them only sets how they're paid. They still get to look over the numbers.
-      try { await savePayee(v === 'ach' && !was.confirmAt ? { payBy: 'ach', calledAt: nowIso(), calledBy: me.name } : { clientReply: v, replyBy: me.name, replyAt: nowIso(), ...(v === 'changed' ? {} : { confirmPayout: S.result.payees.find(x => x.key === S.selected).payout }), ...(v === 'ach' ? { payBy: 'ach', calledAt: nowIso(), calledBy: me.name } : {}) }); asking = ''; toast('Saved.'); rerender(); } catch (err) { rp.disabled = false; toast(err.message, true); }
+      const v = rp.dataset.reply; rp.disabled = true;
+      try { await savePayee({ clientReply: v, replyBy: me.name, replyAt: nowIso(), ...(v === 'changed' ? {} : { confirmPayout: S.result.payees.find(x => x.key === S.selected).payout }) }); asking = ''; toast('Saved.'); rerender(); } catch (err) { rp.disabled = false; toast(err.message, true); }
       return;
     }
     const ac = t.closest('[data-ach]');
     if (ac) {
-      const v = ac.dataset.ach, by = me.name, now = nowIso(), tick = document.getElementById('ach-name');
+      const v = ac.dataset.ach, by = me.name, now = nowIso(), tick = document.getElementById('ach-name'), call = document.getElementById('ach-called');
+      if ((v === 'link' || v === 'ready') && call && !call.checked) return toast('Call them first, then tick the box.', true);
       if (v === 'ready' && !(tick && tick.checked)) return toast('Check the name in Stripe first, then tick the box.', true);
-      const row = { link: { achLinkAt: now, achLinkBy: by }, ready: { achReadyAt: now, achReadyBy: by }, posted: { achPostedAt: now, achPostedBy: by }, check: { payBy: '', clientReply: '', replyBy: '', replyAt: '', achLinkAt: '', achLinkBy: '', achReadyAt: '', achReadyBy: '' } }[v];
+      const row = { ach: { payBy: 'ach' }, link: { achLinkAt: now, achLinkBy: by }, ready: { achReadyAt: now, achReadyBy: by }, posted: { achPostedAt: now, achPostedBy: by }, check: { payBy: 'check', achCalledAt: '', achCalledBy: '', achLinkAt: '', achLinkBy: '', achReadyAt: '', achReadyBy: '' } }[v]; if (call && call.checked) Object.assign(row, { achCalledAt: now, achCalledBy: by });
       ac.disabled = true;
-      try { await savePayee(row); asking = ''; paying = null; toast(v === 'check' ? 'Back to a check, to the name and address on file.' : 'Saved.'); rerender(); } catch (err) { ac.disabled = false; toast(err.message, true); }
+      try { await savePayee(row); asking = ''; paying = null; toast(v === 'check' ? 'Changed to a check.' : v === 'ach' ? 'Changed to ACH.' : 'Saved.'); rerender(); } catch (err) { ac.disabled = false; toast(err.message, true); }
       return;
     }
     if (t.closest('[data-pay-change]')) { const row = S.result.payees.find(x => x.key === S.selected).row || {}; paying = { of: payeeId(), payMethod: Steps.methodOf(row), checkNo: row.checkNo || '', mailedOn: String(row.mailedOn || '').slice(0, 10), payNote: row.payNote || '' }; return rerender(); }

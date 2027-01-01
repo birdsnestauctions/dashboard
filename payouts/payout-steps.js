@@ -30,7 +30,7 @@
     other: { name: 'Something else', said: 'payment', number: 'Number, if it has one' },
   };
   const LINK_DAYS = 3; // how long Stripe's link works. It also stops after it's opened twice
-  const REPLIES = { confirmed: 'They said it’s right', changed: 'They asked for a change', ach: 'They want ACH' };
+  const REPLIES = { confirmed: 'They said it’s right', changed: 'They asked for a change' };
 
   // ---------- days, in New Hampshire ----------
   const eastern = d => { const x = new Date(d); return isNaN(x) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(x); };
@@ -45,7 +45,7 @@
   // A check recorded before there were methods has a number and a date, and counts as a check.
   const methodOf = row => METHODS[row.payMethod] ? row.payMethod : row.checkNo && row.mailedOn ? 'check' : '';
   const recorded = row => !!(methodOf(row) && isDay(String(row.mailedOn || '').slice(0, 10)));
-  // Paid by ACH: what was sent once it's recorded, and what the client asked for until then.
+  // Paid by ACH: what was sent once it's recorded, and what the client chose until then. They're asked at the contract or drop-off.
   const byAch = row => !!row && (recorded(row) ? methodOf(row) === 'ach' : row.payBy === 'ach');
   // The client was shown a total, and it isn't the total any more. confirmPayout is what they were shown, or agreed to on the phone.
   const totalMoved = (row, payout) => !!row && !row.paidAt && !recorded(row) && !!(row.confirmAt || row.clientReply) && String(row.confirmPayout == null ? '' : row.confirmPayout) !== '' && Math.abs(Number(row.confirmPayout) - Number(payout)) > 0.004;
@@ -60,9 +60,9 @@
     }
     if (totalMoved(row, row.payout)) return { step: 'confirm', act: true, moved: true, text: 'The payout changed, ask the client again' };
     if (row.clientReply === 'changed') return { step: 'confirm', act: true, text: 'Client asked for a change' };
-    const ach = byAch(row), replied = row.clientReply === 'confirmed' || row.clientReply === 'ach';
+    const ach = byAch(row), replied = row.clientReply === 'confirmed';
     if (ach && !row.achReadyAt && (replied || (row.confirmAt && daysFrom(today, plus(eastern(row.confirmAt), WAIT_DAYS)) <= 0))) {
-      if (!row.achLinkAt) return { step: 'bank', act: true, text: 'Send their link for bank details' };
+      if (!row.achLinkAt) return { step: 'bank', act: true, text: row.achCalledAt ? 'Send their link for bank details' : 'Call them, then send their link for bank details' };
       const day = plus(eastern(row.achLinkAt), LINK_DAYS), left = daysFrom(today, day);
       return left > 0 ? { step: 'bank', day, left, text: `Waiting on their bank details until ${spoken(day)}` } : { step: 'bank', act: true, remind: true, day, text: 'Their bank details link ran out, send a new one' };
     }
@@ -212,5 +212,6 @@
       { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
     ], note);
   }
-  return { LINK_DAYS, byAch, owedBy, paidAmount, history, commission, moveProblem, cents, isDay, eastern, LONG_NUMBER, money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
+  const CHOICES = { check: 'Check', ach: 'ACH' };
+  return { CHOICES, LINK_DAYS, byAch, owedBy, paidAmount, history, commission, moveProblem, cents, isDay, eastern, LONG_NUMBER, money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
 });
