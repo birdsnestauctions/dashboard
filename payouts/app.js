@@ -625,7 +625,7 @@
   const feeForms = () => S.data.Sales[0].type !== 'consignment' ? FEE_FORM : { ...Object.fromEntries(Object.entries(window.Consignment.FEES).map(([k, f]) => [k, { label: f.label, as: 'other', fields: f.qty ? ['qty', 'amount', 'note'] : ['amount', 'note'], qty: f.qty, help: f.help, cost: f.cost }])), pickup: FEE_FORM.pickup, other: FEE_FORM.other };
   let feeKind = 'sort';
   const MANY_REMOVED = 100;
-  let waiving = null; // the fee whose waive form is open
+  let waiving = null, gracing = false; // the fee whose waive form is open, and whether it's the grace period form
   const feeKey = f => f.kind === 'removal' ? 'removal:' + f.payee.key : f.ids[0];
   const feeLines = () => myPayees().flatMap(p => p.fees.map(f => ({ ...f, payee: p })));
 
@@ -659,7 +659,8 @@
     if (f.auto || !(f.amount || f.waivedAmount)) return '';
     const k = esc(feeKey(f)), lotFee = f.kind === 'perLot', paid = (f.payee.row || {}).paidAt;
     // The per-lot fee is charged unless someone waives it, so there is no "open" step.
-    if (lotFee && !paid && waiving !== feeKey(f)) return `<div class="row" style="align-items:center"><span class="chip ${f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'charged' ? 'Charged' : 'Waived'}</span>${f.status === 'charged' ? `<button class="btn small" data-fee-waive="${k}">Waive</button>` : `<button class="btn small link" data-fee-set="charged" data-fee-key="${k}">Undo</button>`}</div>`;
+    if (lotFee && !paid && waiving !== feeKey(f)) return `<div class="row" style="align-items:center"><span class="chip ${f.status === 'charged' ? 'ok' : 'plain'}">${f.status === 'charged' ? 'Charged' : 'Waived'}</span>${f.status === 'charged' ? `<button class="btn small" data-fee-waive="${k}">Waive</button>${S.only ? `<button class="btn small" data-fee-waive="${k}" data-grace="1">Give a grace period</button>` : ''}` : /^Grace period/.test(f.waiveReason || '') ? `<button class="btn small link" data-act="grace-end">End the grace period</button>` : `<button class="btn small link" data-fee-set="charged" data-fee-key="${k}">Undo</button>`}</div>`;
+    if (lotFee && !paid && gracing) return `<form class="row" id="grace-form"><label class="field" for="grace-until">Start charging them on<input type="date" id="grace-until" required></label><label class="field" for="waive-why">Why?<input type="text" id="waive-why" required maxlength="300"></label><button class="btn small primary" type="submit">Save</button><button class="btn small link" type="button" data-act="waive-cancel">Cancel</button><span class="meta" style="flex-basis:100%">Every auction of theirs that closes before that day has no $3 lot fee.</span></form>`;
     if (f.status === 'open' || (lotFee && !paid)) return waiving === feeKey(f)
       ? `<form class="row" data-waive-form="${k}"><label class="field" for="waive-why">Why waive it?<input type="text" id="waive-why" required></label><button class="btn small primary" type="submit">Waive</button><button class="btn small link" type="button" data-act="waive-cancel">Cancel</button></form>`
       : `<div class="row"><button class="btn small primary" data-fee-set="charged" data-fee-key="${k}">Charge</button><button class="btn small" data-fee-waive="${k}">Waive</button></div>`;
@@ -674,6 +675,11 @@
       rows.forEach(r => { const old = S.data.Fees.find(f => f.id === r.id); old ? Object.assign(old, r) : S.data.Fees.push(r); });
       waiving = null; toast({ charged: 'Fee charged.', waived: 'Fee waived.', open: 'Fee reopened.' }[status]); rerender();
     } catch (err) { toast(err.message, true); }
+  }
+  // No $3 lot fee for this consignor until a day, on this auction and any others of theirs that close before it.
+  async function setGrace(row) {
+    try { const id = S.id, only = S.only; await api('/lot-fee', { auctionId: id, key: only, ...row }); waiving = null; gracing = false; await loadSale(id); S.only = only; toast(row.end ? 'Grace period ended. The lot fee is back on.' : 'Grace period saved.'); } catch (err) { toast(err.message, true); }
+    rerender();
   }
   function addFeeHtml() {
     const isEst = S.data.Sales[0].type !== 'consignment', keys = payeeKeys();
@@ -2504,6 +2510,7 @@
     if (act === 'go-fees') return document.getElementById('fees').scrollIntoView({ behavior: 'smooth' });
     if (act === 'go-deposit') return document.getElementById('fee-deposit').scrollIntoView({ behavior: 'smooth' });
     if (act === 'go-check') return document.getElementById('fee-check').scrollIntoView({ behavior: 'smooth' });
+    if (act === 'grace-end') { t.disabled = true; return setGrace({ end: true }); }
     if (act === 'waive-cancel') { waiving = null; return rerender(); }
     if (act === 'rm-sure') { const f = document.getElementById('removal-form'); f.dataset.sure = String(Number(document.getElementById('rm-qty').value)); return f.requestSubmit(); }
     if (act === 'add-fee') {
@@ -2527,7 +2534,7 @@
       return;
     }
     const fs = t.closest('[data-fee-set]'); if (fs) return decideFee(fs.dataset.feeKey, fs.dataset.feeSet);
-    const fw = t.closest('[data-fee-waive]'); if (fw) { waiving = fw.dataset.feeWaive; rerender(); document.getElementById('waive-why').focus(); return; }
+    const fw = t.closest('[data-fee-waive]'); if (fw) { waiving = fw.dataset.feeWaive; gracing = !!fw.dataset.grace; rerender(); document.getElementById(gracing ? 'grace-until' : 'waive-why').focus(); return; }
     if (act === 'paid-outside') {
       const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && !(p.row || {}).paidAt);
       document.getElementById('paid-outside').innerHTML = `<section class="panel"><h2>Paid outside the portal</h2>
@@ -2760,6 +2767,7 @@
   });
   app.addEventListener('submit', async e => {
     const form = e.target;
+    if (form.id === 'grace-form') { e.preventDefault(); return setGrace({ until: document.getElementById('grace-until').value, why: document.getElementById('waive-why').value.trim() }); }
     if (!form.dataset.waiveForm && !['fee-form', 'removal-form', 'cleanout-fee'].includes(form.id)) return;
     e.preventDefault();
     const isEst = S.data.Sales[0].type !== 'consignment';
