@@ -191,8 +191,24 @@
       { text: 'Thank you!' },
     ], note);
   }
-  // row holds what was recorded: payMethod, mailedOn.
-  function sentEmail({ sale, who, row, payout, note, now }) {
+  // row holds what was recorded: payMethod, mailedOn. A consignor already consigns with us, so theirs doesn't introduce it.
+  // staff: one of our own people consigned it. Google doesn't take reviews from employees, so they aren't asked for one.
+  function sentEmail({ sale, who, row, payout, note, now, staff }) {
+    const review = (why, ask) => [{ head: 'Would you leave us a review?' }, { text: `Would you take a few minutes to leave us a Google review? ${why}` }, { text: ask, soft: true }, { button: 'Leave a Google review', link: REVIEW }];
+    const rest = sale.type === 'consignment' ? [
+      { text: 'We truly appreciate the opportunity to work with you. Thank you for consigning with us!' },
+      ...(staff ? [] : review('It truly helps other people find us, and lets them know their items are in good hands.', 'What stood out most about consigning with Bird’s Nest?')),
+      { head: 'Consign with us again' },
+      { text: 'We accept consignments year-round. If you’d like to consign with us again, just reach out. You can text or email photos anytime.' },
+      ...(staff ? [] : [{ head: 'Know someone who needs us?' }, { text: 'If someone you know has items to sell, we’d be honored if you shared our information.' }]),
+    ] : [
+      { text: 'We truly appreciate the opportunity to work with you. Thank you for choosing us!' },
+      ...review('It truly helps other families find us, and lets them know they’re in good hands.', 'What stood out most about working with Bird’s Nest?'),
+      { head: 'We’re still here to help' },
+      { text: 'From single specialty items to small collections, we accept consignments year-round at our Derry, NH headquarters. Questions about an item? Text or email photos anytime.', link: CONSIGN, linkText: 'See how consigning works' },
+      { head: 'Know someone who needs us?' },
+      { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
+    ];
     const k = methodOf(row) || 'check', day = String(row.mailedOn || '').slice(0, 10), when = !day || day === eastern(now || new Date()) ? 'today' : `on ${spoken(day)}`, ach = k === 'ach', amount = M.money(payout);
     const mailed = k !== 'ach' && k !== 'other';
     return email(ach ? 'We sent your Bird’s Nest Auctions payment' : mailed ? `Your Bird’s Nest Auctions ${METHODS[k].said} is in the mail` : 'Your Bird’s Nest Auctions payment is on its way', [
@@ -201,15 +217,7 @@
       { text: ach ? `We sent your ACH payment of ${amount} for ${sale.name} ${when}. Banks can take a few business days to post it. Your payout summary is attached.`
         : mailed ? `We mailed your ${METHODS[k].said} for ${amount} for ${sale.name} ${when}. Your payout summary is attached, and there’s a printed copy in the envelope.`
           : `We sent your payment of ${amount} for ${sale.name} ${when}. Your payout summary is attached.` },
-      { text: 'We truly appreciate the opportunity to work with you. Thank you for choosing us!' },
-      { head: 'Would you leave us a review?' },
-      { text: 'Would you take a few minutes to leave us a Google review? It truly helps other families find us, and lets them know they’re in good hands.' },
-      { text: 'What stood out most about working with Bird’s Nest?', soft: true },
-      { button: 'Leave a Google review', link: REVIEW },
-      { head: 'We’re still here to help' },
-      { text: 'From single specialty items to small collections, we accept consignments year-round at our Derry, NH headquarters. Questions about an item? Text or email photos anytime.', link: CONSIGN, linkText: 'See how consigning works' },
-      { head: 'Know someone who needs us?' },
-      { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
+      ...rest,
     ], note);
   }
   const CHOICES = { check: 'Check', ach: 'ACH' };
