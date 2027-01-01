@@ -202,7 +202,7 @@
     const sales = data.Sales.filter(s => C.phaseOf(s) === 'payout'), cons = sales.filter(s => s.type === 'consignment'), { total, late, lateN, soon, soonN, owed, open, checks } = payoutTable(data, sales);
     const theirs = new Set(cons.map(s => String(s.auctionId))), consAsks = (asks || []).filter(d => theirs.has(String(d.auctionId))).reduce((n, d) => n + d.items.length, 0);
     app.innerHTML = nav() + `<div class="wrap">
-      <div class="head"><div><h1>Payout</h1><div class="sub">Checks are due 28 days after pickup.</div></div>
+      <div class="head"><div><h1>Payout</h1><div class="sub">Checks are due 28 days after pickup, or 28 days after the auction for consignors.</div></div>
         <div class="row"><a class="btn" href="#refunds">Refunds</a><a class="btn" href="#paid">Finished payouts</a><button class="btn" data-act="add-sale">Add from BidPath</button></div></div>
       <section class="stats">
         <div class="stat lead"><div class="label">Set aside for payouts</div><div class="v">${money(total)}</div><div class="n">${sales.length} closed sale${sales.length === 1 ? '' : 's'}, ${checks} checks · estimate</div></div>
