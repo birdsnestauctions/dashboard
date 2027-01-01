@@ -278,7 +278,8 @@
           detail: `${p.removed} item${p.removed === 1 ? '' : 's'} removed${fee ? '' : ', under 10 so no fee'}` });
       }
       if (sale.type === 'consignment' && newTerms(sale) && p.lots.length && p.key !== 'UNASSIGNED' && p.rate !== 'house') {
-        const n = p.lots.length, id = lotFeeId(sale, p.key), row = feeRows.find(f => String(f.id) === id) || {};
+        const n = p.lots.length, id = lotFeeId(sale, p.key), own = feeRows.find(f => String(f.id) === id), free = String(sale.lotFeeWhy || '').trim(); // the whole auction can have a grace period
+        const row = own || (free ? { status: 'waived', waiveReason: free, decidedBy: sale.lotFeeBy } : {});
         if (p.rate !== 'staff' || row.status === 'charged') p.fees.push({ kind: 'perLot', row, ids: [id], label: FEES.perLot.name, amount: n * FEES.perLot.unit, status: feeStatus(row) === 'waived' ? 'waived' : 'charged',
           detail: `${n} lot${n === 1 ? '' : 's'} × $${FEES.perLot.unit}, sold or not` });
       }

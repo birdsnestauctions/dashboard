@@ -119,6 +119,10 @@
     const result = M.compute(input), base = M.compute({ ...input, lots: rows.map(l => was[String(l.lotNo)] ? { ...l, price: was[String(l.lotNo)].origPrice, status: 'SOLD' } : l), adjustments: [] });
     return summary(sale, result.payees.find(p => p.key === key), base.payees.find(p => p.key === key));
   }
+  // When a consignor's fees come to more than their items sold for, they owe the rest within 14 days of the close, per the contract.
+  const OWED_DAYS = 14;
+  const closeOf = sale => { const c = String(sale.closeDate || ''); return isDay(c) ? c : c && !isNaN(new Date(c)) ? eastern(new Date(c)) : ''; };
+  const owedBy = sale => { const d = closeOf(sale); return d ? plus(d, OWED_DAYS) : ''; };
   // p is the payout as it stands. b is the same one before any refunds.
   function summary(sale, p, b) {
     const estate = sale.type !== 'consignment', staff = p.rate === 'staff', pct = staff ? Math.round(M.staffRate(sale) * 100) : 0, less = M.r2(b.share - p.share), calc = [];
@@ -137,10 +141,10 @@
     p.fees.filter(f => f.amount > 0).forEach(f => minus(f.label, f.amount, f.detail));
     if (less > 0) minus('adjustments', less);
     if (p.depositTotal > 0) add('Plus the deposit you paid', p.depositTotal);
-    const owes = p.payout < 0;
+    const owes = p.payout < 0, due = owes && !estate ? owedBy(sale) : '';
     add(owes ? 'Balance you owe' : 'Balance due to you', Math.abs(p.payout), { kind: 'total' });
-    return { calc, lots, owes, payout: p.payout, soldFor: M.r2(lots.reduce((t, l) => t + l.price, 0)), // every lot in the list, vehicles and special rates too
-      note: staff ? `Staff consignments are paid at ${pct}%.` : estate ? 'Sales above $10,000 pay 65% to you. Gold and sterling (65%) and vehicles (90%) are paid at their own rates and count toward the $10,000.' : 'Gold and sterling pay 65% from the first dollar.' };
+    return { calc, lots, owes, due, payout: p.payout, soldFor: M.r2(lots.reduce((t, l) => t + l.price, 0)), // every lot in the list, vehicles and special rates too
+      note: (due ? `The fees came to more than the items sold for. Per your agreement, the balance is due by ${spoken(due)}. ` : '') + (staff ? `Staff consignments are paid at ${pct}%.` : estate ? 'Sales above $10,000 pay 65% to you. Gold and sterling (65%) and vehicles (90%) are paid at their own rates and count toward the $10,000.' : 'Gold and sterling pay 65% from the first dollar.') };
   }
 
   // ---------- the emails ----------
@@ -208,5 +212,5 @@
       { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
     ], note);
   }
-  return { LINK_DAYS, byAch, paidAmount, history, commission, moveProblem, cents, isDay, eastern, LONG_NUMBER, money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
+  return { LINK_DAYS, byAch, owedBy, paidAmount, history, commission, moveProblem, cents, isDay, eastern, LONG_NUMBER, money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
 });
