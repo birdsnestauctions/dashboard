@@ -84,11 +84,13 @@
   const has = v => String(v == null ? '' : v).trim() !== '';
   const paidAmount = row => has(row.payAmount) ? cents(row.payAmount) : cents(row.payout);
   const history = row => list(row.checkHistory);
+  // ACH goes out of the operating account through Stripe, so it's never moved to commission.
   // in = operating to commission, out = commission back to operating. needed is what the payouts come to: what was really paid, or the tool's total.
   function commission(sale, payees) {
     const moves = list(sale.moves), net = cents(moves.reduce((t, m) => t + (m.dir === 'out' ? -1 : 1) * cents(m.amount), 0));
-    const needed = cents(payees.reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
-    return { moves, net, needed, left: cents(needed - net) };
+    const byStripe = cents(payees.filter(p => p.ach).reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
+    const needed = cents(payees.filter(p => !p.ach).reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
+    return { moves, net, needed, byStripe, left: cents(needed - net) };
   }
   function moveProblem(m, now) {
     if (!['in', 'out'].includes(m.dir)) return 'Choose which way the money moved.';
@@ -170,8 +172,8 @@
     return { subject, html: draw(all), text: plain(all) };
   };
 
-  // who: { name, checkTo, checkAddress }. ach: whether to offer ACH. A client already being paid that way isn't asked about a check.
-  function confirmEmail({ sale, who, row, payout, ach, note, now }) {
+  // who: { name, checkTo, checkAddress }. A client being paid by ACH isn't asked about a check. Stripe emails them for their bank details.
+  function confirmEmail({ sale, who, row, payout, note, now }) {
     const again = totalMoved(row, payout), bank = byAch(row), how = bank ? 'and how we’ll pay you' : 'how your check will be made out, and where it’s going';
     return email(`${again ? 'Updated payout: please' : 'Please'} confirm your payout details for ${sale.name}`, [
       { title: 'Is this right for your payout?' },
@@ -181,7 +183,6 @@
       { box: [['Your payout', M.money(payout)], ...(bank ? [['How we’ll pay you', 'Bank transfer (ACH)']] : [['Make the check payable to', who.checkTo], ['Mail it to', who.checkAddress]])] },
       { text: 'If it all looks right, just reply “Looks good.” If you have a question about a number, or something needs to change, reply and tell us so we can fix it before your ' + (bank ? 'payment is sent.' : 'check is mailed.') },
       { text: 'To protect your payment, we’ll call you at the phone number we already have for you before we change ' + (bank ? 'how you’re paid or where the money goes.' : 'who the check is made out to or where it goes.') },
-      ...(ach && !bank ? [{ head: 'Prefer a bank transfer?' }, { text: 'We can pay you by ACH instead. Reply “ACH” and we’ll call you at the phone number we already have. Then you’ll get an email from Stripe, our payment service, with a secure link to enter your bank details yourself. Please don’t give bank account numbers to us by email or phone.' }] : []),
       { text: `If we don’t hear from you by ${spoken(plus(eastern(now || new Date()), WAIT_DAYS), true)}, we’ll use the details above so your payment isn’t held up.` },
       { text: 'Thank you!' },
     ], note);

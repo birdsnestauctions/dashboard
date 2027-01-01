@@ -389,7 +389,7 @@
     if (!p || row.paidAt || !(p.payout > 0) || (sale.stage === 'paid' && !cons)) return '';
     const at = Steps.stepOf({ ...row, payout: p.payout }), ach = Steps.byAch(row), left = unsettled(p), n = (ach ? { confirm: 0, wait: 0, bank: 1, pay: 2, post: 3, tell: 4 } : { confirm: 0, wait: 0, pay: 1, print: 2, tell: 3 })[at.step], pays = cons ? row : sale, hasTo = !!(pays.checkTo && pays.checkAddress), ask = at.step === 'confirm' && (!row.confirmAt || at.moved);
     const names = ach ? ['Email the client to confirm', 'Get their bank details through Stripe', 'Send the ACH payment', 'Check that it went through', 'Email the client that it was sent'] : ['Email the client to confirm the check', 'Send the payment', 'Print a copy for the envelope', 'Email the client that it was sent'];
-    const why = !ask ? '' : left ? `${left} The client will see the total, so this email waits until it’s final.` : !hasTo ? 'First enter who the check goes to, in the next box down.' : !p.email ? 'There’s no email on file, so confirm by phone.' : '';
+    const why = !ask ? '' : left ? `${left} The client will see the total, so this email waits until it’s final.` : !hasTo && !ach ? 'First enter who the check goes to, in the next box down.' : !p.email ? 'There’s no email on file, so confirm by phone.' : '';
     return `<section class="panel" id="next-step"><h2>Getting ${esc(p.name)} paid</h2>
       <ol class="pay-path">${names.map((t, i) => `<li${i === n ? ' aria-current="step"' : ''}><span class="chip ${i < n ? 'ok' : i === n ? 'warn' : 'plain'}">${i < n ? 'Done' : i + 1}</span> ${t}</li>`).join('')}</ol>
       ${ask && !at.moved ? '' : `<p style="margin:0 0 10px"><b>${esc(at.text)}.</b>${at.moved ? ` They were shown ${money(Number(row.confirmPayout))}, and it’s now ${money(p.payout)}.` : ''}</p>`}${why ? `<p class="meta" style="margin:0 0 10px">${why}</p>` : ''}
@@ -791,8 +791,9 @@
             : row.clientReply === 'ach' ? later(`They want ACH, confirmed by phone.${noted}`)
               : row.confirmAt ? `${at.remind ? `<div class="warnbox">It’s been ${Steps.WAIT_DAYS + at.late} days with no answer. Go ahead and send the payment.</div>` : later(`Asked ${esc(row.confirmTo)}${stamp(row.confirmBy, row.confirmAt)}. If they don’t answer by ${fmtShort(at.day + 'T12:00:00')}, go ahead and send the payment.`)}<p style="margin:10px 0 6px"><b>What did they say?</b></p>${replies}`
                 : `${later('Send this a few days before the payment goes out. Their payout summary is attached, so there’s time to fix anything before the check is mailed.')}`}
+        ${!row.confirmAt && !row.clientReply && mailSetup && mailSetup.ach && !ach ? '<div><button class="btn small link" data-asking="ach">They want ACH instead of a check</button></div>' : ''}
         ${asking === payeeId() + '|ach' ? callFirst : ''}
-        <div class="row" style="margin-top:10px">${okd || (row.clientReply === 'ach' && !at.moved) ? '' : `<button class="btn ${row.confirmAt && !at.moved ? 'small' : 'primary'}" data-mail="confirm" ${hasTo && p.email && !toAsk ? '' : 'disabled'}>${at.moved ? 'Look over the updated email' : row.confirmAt ? 'Ask again' : 'Look over the email'}</button>`}${(row.confirmAt || row.clientReply) && !at.moved ? '' : '<button class="btn" data-reply="confirmed">They already confirmed</button>'}</div>
+        <div class="row" style="margin-top:10px">${okd || (row.clientReply === 'ach' && !at.moved) ? '' : `<button class="btn ${row.confirmAt && !at.moved ? 'small' : 'primary'}" data-mail="confirm" ${(hasTo || ach) && p.email && !toAsk ? '' : 'disabled'}>${at.moved ? 'Look over the updated email' : row.confirmAt ? 'Ask again' : 'Look over the email'}</button>`}${(row.confirmAt || row.clientReply) && !at.moved ? '' : '<button class="btn" data-reply="confirmed">They already confirmed</button>'}</div>
         ${toAsk && !okd && (!row.confirmAt || at.moved) ? later(`${unsettled(p)} The client will see the total, so the email waits until it’s final.`) : ''}${p.email ? '' : later(`There’s no email on file. Add one ${cons ? 'under “Consignor and check”' : 'on the project page'}, or confirm by phone.`)}`;
     // ACH: the client types their bank details into Stripe's page. Here we only keep that the link went out and that they finished.
     const payTo = esc(pays.checkTo || p.name), stripe = (to, text) => `<a class="btn" href="https://dashboard.stripe.com/global-payouts/${to}" target="_blank" rel="noopener">${text}</a>`;
@@ -2624,7 +2625,9 @@
       const v = rp.dataset.reply, tick = document.getElementById('ach-called');
       if (v === 'ach' && !(tick && tick.checked)) return toast('Call them first, then tick the box.', true);
       rp.disabled = true;
-      try { await savePayee({ clientReply: v, replyBy: me.name, replyAt: nowIso(), ...(v === 'changed' ? {} : { confirmPayout: S.result.payees.find(x => x.key === S.selected).payout }), ...(v === 'ach' ? { payBy: 'ach', calledAt: nowIso(), calledBy: me.name } : {}) }); asking = ''; toast('Saved.'); rerender(); } catch (err) { rp.disabled = false; toast(err.message, true); }
+      const was = S.result.payees.find(x => x.key === S.selected).row || {};
+      // Choosing ACH before we've emailed them only sets how they're paid. They still get to look over the numbers.
+      try { await savePayee(v === 'ach' && !was.confirmAt ? { payBy: 'ach', calledAt: nowIso(), calledBy: me.name } : { clientReply: v, replyBy: me.name, replyAt: nowIso(), ...(v === 'changed' ? {} : { confirmPayout: S.result.payees.find(x => x.key === S.selected).payout }), ...(v === 'ach' ? { payBy: 'ach', calledAt: nowIso(), calledBy: me.name } : {}) }); asking = ''; toast('Saved.'); rerender(); } catch (err) { rp.disabled = false; toast(err.message, true); }
       return;
     }
     const ac = t.closest('[data-ach]');
