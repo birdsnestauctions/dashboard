@@ -3,7 +3,9 @@
 //
 //   confirm   Ask the client to check the name and address on their check
 //   wait      Give them WAIT_DAYS to answer
+//   bank      ACH only: the client enters their bank details on Stripe's own page. They're never kept here
 //   pay       Send the payment and record what went out
+//   post      ACH only: check that Stripe shows it went through
 //   print     Put a copy of the payout summary in the envelope (not for ACH)
 //   tell      Email the client that it went out. That finishes the payout
 //   done
@@ -27,7 +29,8 @@
     ach: { name: 'ACH', said: 'payment', number: '' },
     other: { name: 'Something else', said: 'payment', number: 'Number, if it has one' },
   };
-  const REPLIES = { confirmed: 'They said it’s right', changed: 'They asked for a change', ach: 'They want ACH' };
+  const LINK_DAYS = 3; // how long Stripe's link works. It also stops after it's opened twice
+  const REPLIES = { confirmed: 'They said it’s right', changed: 'They asked for a change' };
 
   // ---------- days, in New Hampshire ----------
   const eastern = d => { const x = new Date(d); return isNaN(x) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(x); };
@@ -42,6 +45,8 @@
   // A check recorded before there were methods has a number and a date, and counts as a check.
   const methodOf = row => METHODS[row.payMethod] ? row.payMethod : row.checkNo && row.mailedOn ? 'check' : '';
   const recorded = row => !!(methodOf(row) && isDay(String(row.mailedOn || '').slice(0, 10)));
+  // Paid by ACH: what was sent once it's recorded, and what the client chose until then. They're asked at the contract or drop-off.
+  const byAch = row => !!row && (recorded(row) ? methodOf(row) === 'ach' : row.payBy === 'ach');
   // The client was shown a total, and it isn't the total any more. confirmPayout is what they were shown, or agreed to on the phone.
   const totalMoved = (row, payout) => !!row && !row.paidAt && !recorded(row) && !!(row.confirmAt || row.clientReply) && String(row.confirmPayout == null ? '' : row.confirmPayout) !== '' && Math.abs(Number(row.confirmPayout) - Number(payout)) > 0.004;
   function stepOf(row, now) {
@@ -49,16 +54,23 @@
     const today = eastern(now || new Date());
     if (row.paidAt) return { step: 'done', text: 'Paid' };
     if (recorded(row)) {
-      if (methodOf(row) !== 'ach' && !M.truthy(row.printed)) return { step: 'print', act: true, text: 'Print a copy for the envelope' };
+      if (byAch(row) && !row.achPostedAt) return { step: 'post', act: true, text: 'Check that the ACH went through' };
+      if (!byAch(row) && !M.truthy(row.printed)) return { step: 'print', act: true, text: 'Print a copy for the envelope' };
       return { step: 'tell', act: true, text: 'Tell the client it was sent' };
     }
     if (totalMoved(row, row.payout)) return { step: 'confirm', act: true, moved: true, text: 'The payout changed, ask the client again' };
     if (row.clientReply === 'changed') return { step: 'confirm', act: true, text: 'Client asked for a change' };
-    if (row.clientReply === 'confirmed') return { step: 'pay', act: true, text: 'Client confirmed, send the payment' };
+    const ach = byAch(row), replied = row.clientReply === 'confirmed';
+    if (ach && !row.achReadyAt && (replied || (row.confirmAt && daysFrom(today, plus(eastern(row.confirmAt), WAIT_DAYS)) <= 0))) {
+      if (!row.achLinkAt) return { step: 'bank', act: true, text: row.achCalledAt ? 'Send their link for bank details' : 'Call them, then send their link for bank details' };
+      const day = plus(eastern(row.achLinkAt), LINK_DAYS), left = daysFrom(today, day);
+      return left > 0 ? { step: 'bank', day, left, text: `Waiting on their bank details until ${spoken(day)}` } : { step: 'bank', act: true, remind: true, day, text: 'Their bank details link ran out, send a new one' };
+    }
+    if (replied) return { step: 'pay', act: true, text: ach ? 'Send the ACH payment' : 'Client confirmed, send the payment' };
     if (!row.confirmAt) return { step: 'confirm', text: 'Ask the client to confirm' };
     const day = plus(eastern(row.confirmAt), WAIT_DAYS), left = daysFrom(today, day);
-    if (left <= 0) return { step: 'pay', act: true, remind: true, day, late: -left, text: row.clientReply === 'ach' ? 'Send the ACH payment' : `No answer in ${plural(WAIT_DAYS - left, 'day')}, send the payment` };
-    return { step: 'wait', day, left, text: row.clientReply === 'ach' ? 'Client wants ACH' : `Waiting on the client until ${spoken(day)}` };
+    if (left <= 0) return { step: 'pay', act: true, remind: true, day, late: -left, text: `No answer in ${plural(WAIT_DAYS - left, 'day')}, send the payment` };
+    return { step: 'wait', day, left, text: `Waiting on the client until ${spoken(day)}` };
   }
   // "Money order 555, mailed December 30"
   function describe(row) {
@@ -72,11 +84,13 @@
   const has = v => String(v == null ? '' : v).trim() !== '';
   const paidAmount = row => has(row.payAmount) ? cents(row.payAmount) : cents(row.payout);
   const history = row => list(row.checkHistory);
+  // ACH goes out of the operating account through Stripe, so it's never moved to commission.
   // in = operating to commission, out = commission back to operating. needed is what the payouts come to: what was really paid, or the tool's total.
   function commission(sale, payees) {
     const moves = list(sale.moves), net = cents(moves.reduce((t, m) => t + (m.dir === 'out' ? -1 : 1) * cents(m.amount), 0));
-    const needed = cents(payees.reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
-    return { moves, net, needed, left: cents(needed - net) };
+    const byStripe = cents(payees.filter(p => p.ach).reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
+    const needed = cents(payees.filter(p => !p.ach).reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
+    return { moves, net, needed, byStripe, left: cents(needed - net) };
   }
   function moveProblem(m, now) {
     if (!['in', 'out'].includes(m.dir)) return 'Choose which way the money moved.';
@@ -162,24 +176,39 @@
     return { subject, html: draw(all), text: plain(all) };
   };
 
-  // who: { name, checkTo, checkAddress }. ach: whether a payment service is set up to take the client's bank details.
-  function confirmEmail({ sale, who, row, payout, ach, note, now }) {
-    const again = totalMoved(row, payout);
+  // who: { name, checkTo, checkAddress }. A client being paid by ACH isn't asked about a check. Stripe emails them for their bank details.
+  function confirmEmail({ sale, who, row, payout, note, now }) {
+    const again = totalMoved(row, payout), bank = byAch(row), how = bank ? 'and how we’ll pay you' : 'how your check will be made out, and where it’s going';
     return email(`${again ? 'Updated payout: please' : 'Please'} confirm your payout details for ${sale.name}`, [
       { title: 'Is this right for your payout?' },
       { text: hello(who.name) },
-      { text: again ? `The total for ${sale.name} has changed since our last email. Your updated payout summary is attached and replaces the earlier one. Please look over the numbers, how your check will be made out, and where it’s going.`
-        : `We’re getting your payout ready for ${sale.name}. Your payout summary is attached. Before we mail your check, please look over the numbers, how it will be made out, and where it’s going.` },
-      { box: [['Your payout', M.money(payout)], ['Make the check payable to', who.checkTo], ['Mail it to', who.checkAddress]] },
-      { text: 'If it all looks right, just reply “Looks good.” If you have a question about a number, or something needs to change, reply and tell us so we can fix it before your check is mailed.' },
-      { text: 'To protect your payment, we’ll call you at the phone number we already have for you before we change who the check is made out to or where it goes.' },
-      ...(ach ? [{ head: 'Prefer a bank transfer?' }, { text: 'We can pay you by ACH instead. Reply “ACH” and we’ll call you, then send you a secure link to enter your bank details yourself. Please don’t send bank account numbers by email.' }] : []),
+      { text: again ? `The total for ${sale.name} has changed since our last email. Your updated payout summary is attached and replaces the earlier one. Please look over the numbers${bank ? ' ' : ', '}${how}.`
+        : `We’re getting your payout ready for ${sale.name}. Your payout summary is attached. ${bank ? `Before we send your payment, please look over the numbers ${how}.` : 'Before we mail your check, please look over the numbers, how it will be made out, and where it’s going.'}` },
+      { box: [['Your payout', M.money(payout)], ...(bank ? [['How we’ll pay you', 'Bank transfer (ACH)']] : [['Make the check payable to', who.checkTo], ['Mail it to', who.checkAddress]])] },
+      { text: 'If it all looks right, just reply “Looks good.” If you have a question about a number, or something needs to change, reply and tell us so we can fix it before your ' + (bank ? 'payment is sent.' : 'check is mailed.') },
+      { text: 'To protect your payment, we’ll call you at the phone number we already have for you before we change ' + (bank ? 'how you’re paid or where the money goes.' : 'who the check is made out to or where it goes.') },
       { text: `If we don’t hear from you by ${spoken(plus(eastern(now || new Date()), WAIT_DAYS), true)}, we’ll use the details above so your payment isn’t held up.` },
       { text: 'Thank you!' },
     ], note);
   }
-  // row holds what was recorded: payMethod, mailedOn.
-  function sentEmail({ sale, who, row, payout, note, now }) {
+  // row holds what was recorded: payMethod, mailedOn. A consignor already consigns with us, so theirs doesn't introduce it.
+  // staff: one of our own people consigned it. Google doesn't take reviews from employees, so they aren't asked for one.
+  function sentEmail({ sale, who, row, payout, note, now, staff }) {
+    const review = (why, ask) => [{ head: 'Would you leave us a review?' }, { text: `Would you take a few minutes to leave us a Google review? ${why}` }, { text: ask, soft: true }, { button: 'Leave a Google review', link: REVIEW }];
+    const rest = sale.type === 'consignment' ? [
+      { text: 'We truly appreciate the opportunity to work with you. Thank you for consigning with us!' },
+      ...(staff ? [] : review('It truly helps other people find us, and lets them know their items are in good hands.', 'What stood out most about consigning with Bird’s Nest?')),
+      { head: 'Consign with us again' },
+      { text: 'We accept consignments year-round. If you’d like to consign with us again, just reach out. You can text or email photos anytime.' },
+      ...(staff ? [] : [{ head: 'Know someone who needs us?' }, { text: 'If someone you know has items to sell, we’d be honored if you shared our information.' }]),
+    ] : [
+      { text: 'We truly appreciate the opportunity to work with you. Thank you for choosing us!' },
+      ...review('It truly helps other families find us, and lets them know they’re in good hands.', 'What stood out most about working with Bird’s Nest?'),
+      { head: 'We’re still here to help' },
+      { text: 'From single specialty items to small collections, we accept consignments year-round at our Derry, NH headquarters. Questions about an item? Text or email photos anytime.', link: CONSIGN, linkText: 'See how consigning works' },
+      { head: 'Know someone who needs us?' },
+      { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
+    ];
     const k = methodOf(row) || 'check', day = String(row.mailedOn || '').slice(0, 10), when = !day || day === eastern(now || new Date()) ? 'today' : `on ${spoken(day)}`, ach = k === 'ach', amount = M.money(payout);
     const mailed = k !== 'ach' && k !== 'other';
     return email(ach ? 'We sent your Bird’s Nest Auctions payment' : mailed ? `Your Bird’s Nest Auctions ${METHODS[k].said} is in the mail` : 'Your Bird’s Nest Auctions payment is on its way', [
@@ -188,16 +217,9 @@
       { text: ach ? `We sent your ACH payment of ${amount} for ${sale.name} ${when}. Banks can take a few business days to post it. Your payout summary is attached.`
         : mailed ? `We mailed your ${METHODS[k].said} for ${amount} for ${sale.name} ${when}. Your payout summary is attached, and there’s a printed copy in the envelope.`
           : `We sent your payment of ${amount} for ${sale.name} ${when}. Your payout summary is attached.` },
-      { text: 'We truly appreciate the opportunity to work with you. Thank you for choosing us!' },
-      { head: 'Would you leave us a review?' },
-      { text: 'Would you take a few minutes to leave us a Google review? It truly helps other families find us, and lets them know they’re in good hands.' },
-      { text: 'What stood out most about working with Bird’s Nest?', soft: true },
-      { button: 'Leave a Google review', link: REVIEW },
-      { head: 'We’re still here to help' },
-      { text: 'From single specialty items to small collections, we accept consignments year-round at our Derry, NH headquarters. Questions about an item? Text or email photos anytime.', link: CONSIGN, linkText: 'See how consigning works' },
-      { head: 'Know someone who needs us?' },
-      { text: 'If someone you know is navigating a downsizing or estate clean-out, we’d be honored if you shared our information.' },
+      ...rest,
     ], note);
   }
-  return { owedBy, paidAmount, history, commission, moveProblem, cents, isDay, eastern, LONG_NUMBER, money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
+  const CHOICES = { check: 'Check', ach: 'ACH' };
+  return { CHOICES, LINK_DAYS, byAch, owedBy, paidAmount, history, commission, moveProblem, cents, isDay, eastern, LONG_NUMBER, money: M.money, WAIT_DAYS, METHODS, REPLIES, CONTACT, stepOf, totalMoved, methodOf, recorded, describe, paymentProblem, statement, summary, confirmEmail, sentEmail, eastern, PHONE, email, hello, html, spoken, plus, isDay }; // client-emails.js uses the last seven
 });

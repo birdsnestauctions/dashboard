@@ -421,7 +421,9 @@
       popup('Check in items', `<label class="field">Who’s dropping off?<select name="who">${list.map(p => `<option value="${esc(p.auctionId)}">${esc(p.name)}${C.isDay(p.bringDay) ? `, ${day(p.bringDay)}` : ''}</option>`).join('')}</select></label><p class="meta" style="margin:0">Not on the list? Close this and press New consignor.</p>`, form => { const to = form.who.value; setTimeout(() => { location.hash = '#checkin/' + to; }, 0); }, 'Start');
     }
     const F = [['name', 'Name', 'text', 'required'], ['clientPhone', 'Phone', 'tel'], ['clientEmail', 'Email of the person who signed', 'email'], ['address', 'Address', 'text'], ['consignorNo', 'Consignor # (their initials)', 'text'], ['statusNote', 'Short note for the list', 'text']];
-    const detailsForm = p => `<form id="cg-details" style="display:grid;gap:12px"><div class="grid">${F.map(([f, l, ty, more]) => `<label class="field">${l}<input type="${ty}" name="${f}" value="${esc(p[f])}" ${more || ''} autocomplete="off"></label>`).join('')}</div><label class="tick"><input type="checkbox" name="staffItems" ${p.staffItems === 'yes' ? 'checked' : ''}> These are staff items</label><div><button class="btn primary" type="submit">Save details</button></div></form>`;
+    // Asked when they sign or drop off. The server puts it on their payout. Bank details only ever go into Stripe.
+    const howPaid = v => T.choices() ? `<label class="field">How they want to be paid<select name="payChoice"><option value="">Not asked yet</option>${Object.entries(T.choices()).map(([k, x]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${x}</option>`).join('')}</select></label>` : '';
+    const detailsForm = p => `<form id="cg-details" style="display:grid;gap:12px"><div class="grid">${F.map(([f, l, ty, more]) => `<label class="field">${l}<input type="${ty}" name="${f}" value="${esc(p[f])}" ${more || ''} autocomplete="off"></label>`).join('')}${howPaid(p.payChoice)}</div><label class="tick"><input type="checkbox" name="staffItems" ${p.staffItems === 'yes' ? 'checked' : ''}> These are staff items</label><div><button class="btn primary" type="submit">Save details</button></div></form>`;
     const read = form => { const o = {}; new FormData(form).forEach((v, k) => { if (k !== 'pick') o[k] = String(v).trim(); }); o.staffItems = form.staffItems && form.staffItems.checked ? 'yes' : ''; o.clientName = o.name; return o; };
 
     // ----- the consignment part of an auction's own page -----
@@ -452,14 +454,15 @@
     const free = data => byName(people(data).filter(p => !auctionOf(p, data)));
     const move = (ids, to) => ids.length ? save('Sales', ids.map(id => ({ auctionId: id, batch: to }))) : null;
     async function newPerson(from) {
-      const data = ov || await get();
+      await T.payoutSetup(); const data = ov || await get();
       const again = from ? contractNeed({ ...from, auctionId: '', batch: '', receivedOn: '', bringDay: '' }, data, today()) : '', carry = from && !again;
       popup(from ? 'Consigning again' : 'New consignor', `<p class="sub">${from ? 'This starts a new record for their next items. The last one stays as it is. ' + (carry ? `Their contract from ${day(from.contractDate)} still covers them, so it carries over.` : again === 'terms' ? `They need to sign a new contract, because theirs is from before ${TERMS}.` : again === 'year' ? 'They need to sign a new contract, because it’s been more than a year since their last drop-off.' : 'They still need to sign a contract.') : 'Start with whatever you know. You can add the rest later.'}</p>
-        <div class="grid">${F.map(([f, l, ty, more]) => `<label class="field">${l}<input type="${ty}" name="${f}" value="${from && f !== 'statusNote' ? esc(from[f]) : ''}" ${more || ''} autocomplete="off"></label>`).join('')}<label class="field">About how many lots<input type="text" inputmode="numeric" name="estLots"></label>
+        <div class="grid">${F.map(([f, l, ty, more]) => `<label class="field">${l}<input type="${ty}" name="${f}" value="${from && f !== 'statusNote' ? esc(from[f]) : ''}" ${more || ''} autocomplete="off"></label>`).join('')}${howPaid(from && from.payChoice)}<label class="field">About how many lots<input type="text" inputmode="numeric" name="estLots"></label>
         <label class="field">How the items get here<select name="bringBy"><option value="">They drop off</option><option value="pickup">We pick up</option></select></label><label class="field">Drop-off or pickup day, if it’s set<input type="date" name="bringDay"></label><label class="field">Photo day, if it’s set<input type="date" name="photoDate"></label>
         <label class="field">Auction, if you know it<select name="batch"><option value="">Not chosen yet</option>${open(data).map(a => `<option value="${esc(a.auctionId)}">${esc(a.name)}</option>`).join('')}</select></label></div>
         <label class="tick"><input type="checkbox" name="staffItems" ${from && from.staffItems === 'yes' ? 'checked' : ''}> These are staff items</label>`, async form => {
-        const r = await api('/create', { ...read(form), type: 'consignment', stage: 'estimate', ...(from ? { accountOn: from.accountOn, ...(carry ? { contractDate: C.dayOf(from.contractDate) } : {}) } : {}) });
+        const o = read(form); if (o.payChoice) Object.assign(o, { payChoiceBy: T.me(), payChoiceAt: new Date().toISOString() });
+        const r = await api('/create', { ...o, type: 'consignment', stage: 'estimate', ...(from ? { accountOn: from.accountOn, ...(carry ? { contractDate: C.dayOf(from.contractDate) } : {}) } : {}) });
         ov = null; toast('Consignor added.'); location.hash = '#card/' + r.id;
       });
     }
@@ -552,7 +555,8 @@
     app.addEventListener('submit', async e => {
       if (e.target.id === 'cg-in') { e.preventDefault(); try { await saveCheckIn(e.target); } catch (err) { toast(err.message, true); } return; }
       if (e.target.id !== 'cg-details') return; e.preventDefault();
-      try { await put(T.current().id, read(e.target)); } catch (err) { toast(err.message, true); }
+      const o = read(e.target); if (o.payChoice !== undefined) { if (o.payChoice === (T.current().data.Sales[0].payChoice || '')) delete o.payChoice; else Object.assign(o, { payChoiceBy: T.me(), payChoiceAt: new Date().toISOString() }); }
+      try { await put(T.current().id, o); } catch (err) { toast(err.message, true); }
     });
     app.addEventListener('click', async e => {
       const b = e.target.closest('[data-act^="cg-"]'); if (!b) return; const act = b.dataset.act, id = b.dataset.id, S = T.current();
