@@ -4,7 +4,7 @@
 //   photo    What to expect on photo day. Ready a week ahead, so the client has time to prepare
 //   catalog  Their catalog, sent when the project manager is ready
 //   closed   What the auction made and everything about pickup, in one email (Katie, 12/31/2026). Consignors get only their items' results
-//   pickup   A reminder the day before pickup, only when pickup is more than REMIND_GAP days after closing
+//   pickup   A reminder the day before pickup. Not used now, see REMINDER
 //   card     Just the project card, when a date has changed
 //
 // Clients never hear about the buyer's premium. Totals are winning bids only (Katie, 12/31/2026).
@@ -21,7 +21,7 @@
   const TEAM_EARLY = 60;                       // minutes before pickup that our team arrives
   const CALL_DAYS = 1;                         // business days before photo day to call the client (Katie, 12/31/2026)
   const PHOTO_DAYS = 7;                        // days before photo day that the what to expect email is ready (Katie, 12/31/2026)
-  const REMIND_GAP = 3;                        // pickup is usually 2 days after closing, so the results email is reminder enough
+  const REMINDER = false;                      // the results email covers pickup, so there's no separate reminder (Katie, 12/31/2026). true brings it back
   const MINIMUMS = 'https://www.birdsnestauctions.com/lets-talk-about-minimums/';
   const CATALOG = 'https://bid.birdsnestauctions.com/auctions/catalog/id/';
 
@@ -38,7 +38,7 @@
   // ---------- the dates ----------
   // What the client should know right now. The same few facts are kept with each email that goes out, so a later change shows up.
   function facts(sale, answers) {
-    const d = v => isDay(v) ? v : '', h = hours(answers), pick = d(C.pickupDay(sale)), end = d(C.dayOf(sale.photoEnd)), photo = d(C.dayOf(sale.photoDate)), due = pick ? C.payoutDue(sale) : null;
+    const d = v => isDay(v) ? v : '', h = hours(answers), pick = d(C.pickupDay(sale)), end = d(C.dayOf(sale.photoEnd)), photo = d(C.dayOf(sale.photoDate)), due = pick || sale.type === 'consignment' ? C.payoutDue(sale) : null;
     return { photo, photoEnd: end > photo ? end : '', catalog: d(C.dayOf(sale.previewDue)), close: d(C.closeDay(sale)), pickup: pick, from: pick ? h.from : '', to: pick ? h.to : '', check: due ? due.day : '' };
   }
   const photoDays = f => f.photoEnd ? (f.photoEnd === plus(f.photo, 1) ? `${day(f.photo)} and ${day(f.photoEnd)}` : `${day(f.photo)} through ${day(f.photoEnd)}`) : day(f.photo);
@@ -78,7 +78,7 @@
     const ahead = f.photo > today, soon = ahead && today >= callFrom(f.photo), sent = wasSent(mark(answers, 'photo'));
     return { photo: f.photo, from: callFrom(f.photo), answer: a, due: soon && !a, email: ahead && !sent && (a === 'message' || today >= plus(f.photo, -PHOTO_DAYS)) };
   }
-  const wantsReminder = (sale, answers) => { const f = facts(sale, answers); return !!(sale.type !== 'consignment' && f.close && f.pickup && f.pickup > plus(f.close, REMIND_GAP)); };
+  const wantsReminder = (sale, answers) => REMINDER && sale.type !== 'consignment' && !!facts(sale, answers).pickup;
 
   // ---------- the project card ----------
   const FONT = "font-family:'Open Sans','Source Sans 3',Arial,sans-serif";
