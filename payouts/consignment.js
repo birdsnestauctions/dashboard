@@ -5,7 +5,8 @@
 (function () {
   'use strict';
   const C = window.Scorecard, DAY = 86400000, STAFF_CAP = 50, // staff items allowed in one consignment auction, from January 2027
-    WAIT_DAYS = 3, // items here this long without finished photos count as waiting too long
+    WAIT_DAYS = 5, // items here this long without finished photos count as waiting too long. The Slack message uses the same number (reminders.js)
+    SHIFTS = 2, // photo shifts in a week: usually one, two at most
     TERMS_ON = '2027-01-01', TERMS = 'the $3 per lot fee started'; // a contract signed before the terms last changed has to be signed again. Change both when they change
   const STEPS = {
     contract: ['Need a contract', 'New, or not signed yet'], dropoff: ['Not in the office', 'Signed, waiting for their items'],
@@ -85,11 +86,22 @@
     return list.length ? { n: list.length, days: Math.round(list.reduce((x, y) => x + y, 0) / list.length * 10) / 10 } : null;
   }
 
+  // The days set aside for photos, from today on: the shifts somebody planned, and any day a consignor is booked for.
+  function shifts(data, t, but) {
+    const out = {}, at = d => out[d] = out[d] || { day: d, planned: false, list: [] };
+    (data.Answers || []).filter(a => a.key === 'shift' && a.answer === 'on' && C.isDay(a.note) && a.note >= t).forEach(a => { at(a.note).planned = true; });
+    people(data).filter(p => String(p.auctionId) !== String(but) && p.photoStatus !== 'done' && !over(auctionOf(p, data)) && C.isDay(C.dayOf(p.photoDate)) && C.dayOf(p.photoDate) >= t).forEach(p => at(C.dayOf(p.photoDate)).list.push(p));
+    return Object.values(out).sort((x, y) => x.day.localeCompare(y.day)).map(x => ({ ...x, lots: x.list.reduce((n, p) => n + count(p.estLots), 0) }));
+  }
+  const weekOf = d => plus(d, -((new Date(d + 'T12:00:00').getDay() + 6) % 7)); // its Monday
+
   // What to do next, most urgent first. The auction's own questions (fees, late payouts, linking) come from the tool's list.
   function toDo(data, weekday, today) {
     const t = today || C.isoDay(new Date()), out = [], add = (rank, s, text, fix, to) => out.push({ rank, s, text, fix, to: to || '#card/' + s.auctionId });
     people(data).forEach(p => {
       const a = auctionOf(p, data), k = stepOf(p, data), signed = C.isDay(p.contractDate), live = a && C.dayOf(a.liveDate), name = a && a.name;
+      const left = p.movedFrom && p.movedFrom !== p.batch && data.Sales.find(s => String(s.auctionId) === String(p.movedFrom));
+      if (left) add(1, p, `They were moved out of ${left.name}. Take their lots out of it in BidPath too`, 'Done');
       if (over(a)) {
         const x = payeeOf(p, a, data), fee = Number(p.pickupFee) || 0;
         if (!x && payeesOn(a, data).length) add(2, p, 'None of the lots on their auction match this email or Consignor #', 'Check it');
@@ -152,7 +164,7 @@
         <td>${over(a) ? `<span class="meta">${esc(p.unsoldDone ? 'Unsold items done' : 'Unsold: ' + UNSOLD[p.unsoldPlan || ''].toLowerCase())}</span>` : sel('photoStatus', p.auctionId, p.photoStatus, Object.entries(PHOTOS), `Photos and cataloging for ${p.name}`)}</td>
         <td class="r">${esc(p.estLots || '—')}</td>${moving ? `<td>${sel('batch', p.auctionId, p.batch, choices(data, p), `Auction for ${p.name}`)}</td>` : ''}<td class="cg-note">${esc(p.statusNote)}</td></tr>`;
     }
-    const table = (list, data, o = {}) => list.length ? `<div class="tbl"><table class="cg"><thead><tr><th>Consignor</th><th>${o.over ? 'Payout' : 'Where it is'}</th><th>${o.over ? 'Unsold items' : 'Photos and cataloging'}</th><th class="r">Lots</th>${o.moving ? '<th>Auction</th>' : ''}<th>Notes</th></tr></thead><tbody>${list.map(p => personRow(p, data, o.moving)).join('')}</tbody></table></div>` : `<p class="empty">${o.none || 'Nobody yet.'}</p>`;
+    const table = (list, data, o = {}) => list.length ? `<div class="tbl"><table class="cg"><thead><tr><th>Consignor</th><th>${o.over ? 'Payout' : 'Where it is'}</th><th>${o.over ? 'Unsold items' : 'Photos and cataloging'}</th><th class="r">Lots</th>${o.moving ? '<th>Auction (change it to move them)</th>' : ''}<th>Notes</th></tr></thead><tbody>${list.map(p => personRow(p, data, o.moving)).join('')}</tbody></table></div>` : `<p class="empty">${o.none || 'Nobody yet.'}</p>`;
     const byName = l => l.slice().sort((x, y) => String(x.name).localeCompare(String(y.name)));
 
     function auctionHtml(a, data, whole) {
@@ -162,8 +174,33 @@
       return `<section class="panel" data-group ${whole ? 'data-keep' : ''}><div class="head"><div>${whole ? '<h2 style="margin:0">Consignors</h2>' : `<h2 style="margin:0"><a href="#card/${esc(a.auctionId)}">${esc(a.name)}</a></h2>`}<div class="meta">${facts}</div></div>
         <div class="row" style="align-items:center">${done ? '<span class="chip plain">Closed</span>' : ph === 'live' ? '<span class="chip ok">Live now</span>' : /^P/.test(a.auctionId) ? `<a class="btn small" href="#sale/${esc(a.auctionId)}">Link it to BidPath</a>` : '<span class="chip plain">In BidPath</span>'}${done ? '' : `<button class="btn small" data-act="cg-add-to" data-id="${esc(a.auctionId)}">Add consignors</button>`}</div></div>
         ${whole ? '' : `<div class="cg-dates">${[['Goes live', a.liveDate], ['Closes', C.closeDay(a)], ['Pickup', C.pickupDay(a)]].map(([t, d]) => `<div><span class="label">${t}</span><b>${day(d) || '<span class="meta">Not set</span>'}</b></div>`).join('')}${done ? '' : `<div><span class="label">Staff items</span><b class="${staff > STAFF_CAP ? 'short' : ''}">${staff} of ${STAFF_CAP}</b></div>`}</div>`}
-        ${table(list, data, { over: done, moving: !done && whole, none: 'Nobody has been added yet.' })}
+        ${table(list, data, { over: done, moving: !done, none: 'Nobody has been added yet.' })}
         ${extra.length ? `<p class="meta" style="margin:10px 0 0">Also on this auction in BidPath, with no record here: ${extra.map(x => done ? `<a href="#sale/${esc(a.auctionId)}/${encodeURIComponent(x.payeeKey)}">${esc(x.name || x.payeeKey)}</a>` : esc(x.name || x.payeeKey)).join(', ')}.</p>` : ''}</section>`;
+    }
+
+    // ----- photo shifts: one a week, sometimes two -----
+    function shiftsHtml(data, t, waiting) {
+      const all = shifts(data, t), from = weekOf(t);
+      return `<div class="cg-shifts"><div class="head"><h3 style="margin:0">Photo shifts</h3><button type="button" class="btn small" data-act="cg-shift">Add a photo shift</button></div>${[['This week', from], ['Next week', plus(from, 7)], ['The week after', plus(from, 14)]].map(([title, w]) => {
+        const list = all.filter(x => weekOf(x.day) === w);
+        return `<div class="cg-week"><b>${title}</b><div>${list.map(x => `<div>${x.day === t ? 'Today' : day(x.day)}: ${x.list.length ? `${some(x.list.length, 'consignor', 'consignors')}, about ${x.lots} lots` : 'nobody booked yet'}${x.planned && !x.list.length ? ` <button type="button" class="btn small" data-act="cg-shift-out" data-id="${x.day}" aria-label="Remove the ${day(x.day)} shift">Remove</button>` : ''}</div>`).join('') || `<span class="meta">No shift planned</span>${title === 'Next week' && waiting && !all.length ? ' <span class="chip warn">Items are waiting</span>' : ''}`}${list.length > SHIFTS ? `<div class="short">${list.length} photo days in one week. Try to fit them into one or two.</div>` : ''}</div></div>`; }).join('')}</div>`;
+    }
+    async function addShift() {
+      const data = ov || await get();
+      popup('Add a photo shift', `<p class="sub">Drop-offs and photo days get steered to the shifts planned here.</p>${dayIn('day', 'Day', '', 'required')}<p class="meta" style="margin:0" data-week></p>`, async form => {
+        if (form.day.value < today()) throw new Error('That day has passed.');
+        await setShift(form.day.value, true);
+      }).addEventListener('change', e => { if (e.target.name === 'day') e.target.form.querySelector('[data-week]').textContent = weekSays(data, e.target.value); });
+    }
+    async function setShift(d, on) {
+      const row = await api('/shift', { day: d, on }); if (ov) ov.Answers = [...(ov.Answers || []).filter(a => a.id !== row.id), row];
+      toast(on ? 'Shift added.' : 'Shift removed.'); T.redraw();
+    }
+    // What booking photos on this day does to that week.
+    function weekSays(data, d, but) {
+      if (!C.isDay(d)) return ''; const list = shifts(data, today(), but).filter(x => weekOf(x.day) === weekOf(d)); if (!list.length || list.some(x => x.day === d)) return '';
+      const n = list.length + 1, had = list.map(x => day(x.day)).join(' and ');
+      return n > SHIFTS ? `That makes ${n} photo days that week, and one or two is the plan. There’s already ${had}.` : `There’s already a photo shift that week on ${had}. This would be a second one.`;
     }
 
     // ----- the at-a-glance: where everyone's items are -----
@@ -177,6 +214,7 @@
       const here_ = p => { const n = waited(p, t); return `<span class="${n >= WAIT_DAYS ? 'short' : ''}">${C.isDay(p.receivedOn) ? n ? `Here ${daysText(n)}` : 'Came today' : 'In the office'}</span>, ${about(p)}`; };
       return `<section class="panel" id="cg-glance"><div class="head"><h2 style="margin:0">Where everyone’s items are</h2>${speed ? `<div class="meta">Lately, photos are done ${speed.days ? `${speed.days} day${speed.days === 1 ? '' : 's'} after` : 'the same day'} items arrive, on average.</div>` : ''}</div>
         ${l.waiting.length ? `<p class="cg-sum"><b>About ${lots(l.waiting)} lots are in the office waiting for photos.</b> ${old ? `The oldest came in ${daysText(old)} ago. ` : ''}${none.length ? `${none.length} consignor${none.length === 1 ? ' has' : 's have'} no photo day.` : 'They all have a photo day.'}</p>` : '<p class="cg-sum"><b>Nothing in the office is waiting for photos.</b></p>'}
+        ${shiftsHtml(data, t, l.waiting.length)}
         <div class="cg-lanes">${lane('Need a drop-off appointment', 'Nothing booked yet', l.appointment, p => card(p, about(p).replace(/^./, c => c.toUpperCase()), (p.bringBy === 'pickup' ? '<span class="chip plain">We pick up</span>' : '') + signed(p), btn('cg-book', p, p.bringBy === 'pickup' ? 'Book pickup' : 'Book drop-off', true)), 'Everyone has one.')}
           ${lane('Drop-off booked', l.booked.length ? `About ${lots(l.booked)} lots on the way` : 'Items on the way', l.booked, p => card(p, `<span class="${C.dayOf(p.bringDay) < t ? 'short' : ''}">${p.bringBy === 'pickup' ? 'We pick up' : 'Drop-off'} ${C.dayOf(p.bringDay) === t ? 'today' : day(p.bringDay)}</span>, ${about(p)}`, shoot(p) + signed(p), btn('cg-in', p, 'Check in', C.dayOf(p.bringDay) <= t) + btn('cg-book', p, 'Change')), 'Nothing booked.')}
           ${lane('In the office, not photographed', l.waiting.length ? `About ${lots(l.waiting)} lots` : 'Here, photos not finished', l.waiting, p => card(p, here_(p) + (p.shelf ? `, ${esc(p.shelf)}` : ''), shoot(p) + (p.photoStatus === 'started' ? ' <span class="chip ok">Started</span>' : '') + signed(p), btn('cg-shoot', p, C.isDay(C.dayOf(p.photoDate)) ? 'Change photo day' : 'Set photo day', !C.isDay(C.dayOf(p.photoDate))) + btn('cg-shot', p, 'Photos done')), 'All caught up.')}
@@ -265,7 +303,7 @@
         <div><a href="#consignment" class="meta">← Consignment</a><div class="head"><div><h1>${esc(p.name)}</h1><div class="sub">${esc([p.consignorNo && 'Consignor # ' + p.consignorNo, p.staffItems === 'yes' && 'Staff', a && a.name].filter(Boolean).join(' · ')) || 'Consignor'}</div></div><div class="row">${lost ? '' : '<button class="btn" data-act="cg-again">Consigning again</button>'}</div></div>
         ${lost ? '' : `<div class="bar-row"><div class="track-bar" aria-hidden="true">${BAR.map((q, i) => `<i class="${i < at ? 'on' : i === at ? 'now' : ''}"></i>`).join('')}</div><div class="meta">Now: <b>${STEPS[k][0]}</b></div></div>`}</div>
         ${lost ? `<div class="warnbox head" style="align-items:center"><span>This consignor was deleted.</span><button class="btn small" data-act="cg-back" data-id="${esc(id)}">Put them back</button></div>` : ''}
-        ${next.map(y => `<div class="warnbox">${esc(y.text)}.${y.fix === 'Add it' ? ' <button class="btn small" data-act="cg-fee">Add it to the payout</button>' : y.fix === 'Check it' ? ` <a class="btn small" href="#sale/${esc(a.auctionId)}">See who’s on the auction</a>` : ''}</div>`).join('')}
+        ${next.map(y => `<div class="warnbox">${esc(y.text)}.${y.fix === 'Add it' ? ' <button class="btn small" data-act="cg-fee">Add it to the payout</button>' : y.fix === 'Done' ? ' <button class="btn small" data-act="cg-moved">That’s done</button>' : y.fix === 'Check it' ? ` <a class="btn small" href="#sale/${esc(a.auctionId)}">See who’s on the auction</a>` : ''}</div>`).join('')}
         <div class="top-two"><section class="panel"><h2>Steps</h2><ol class="news cg-list">
           ${li(!need, 'Contract signed', `<div class="row">${dateBox('contractDate', p, 'Signed on')}</div><p class="meta">${need === 'unsigned' ? 'Their items can’t go in an auction until it’s signed.' : need ? 'Put the new date in once the new contract is signed.' : 'It covers them until they go more than a year without a drop-off, or our terms change.'}</p>`)}
           ${li(C.isDay(p.accountOn), 'BidPath account', `<div class="row">${dateBox('accountOn', p, 'Set up, marked as a consignor, and login sent')}</div>`)}
@@ -301,7 +339,7 @@
         <form id="cg-in" data-id="${esc(id)}"><section class="panel"><h2>What came in</h2><div id="cg-lines">${(had.length ? had : [{}]).map(x => line(x, '')).join('')}</div><datalist id="cg-places">${places.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
           <div class="row" style="align-items:center;margin-top:12px"><button type="button" class="btn" data-act="cg-line-add">Add another line</button><b id="cg-sum" aria-live="polite">${howMuch(had)}</b></div>
           <label class="field" style="margin-top:14px">Anything else worth knowing<textarea name="arrivedNote" rows="2" placeholder="e.g. damage, or something they want back">${esc(p.arrivedNote)}</textarea></label></section>
-          <section class="panel"><div class="grid">${dayIn('receivedOn', 'Checked in on', p.receivedOn || t, 'required')}${lotsIn(p)}${done ? '' : dayIn('photoDate', 'Photo day', C.isDay(C.dayOf(p.photoDate)) && (here(p) || C.dayOf(p.photoDate) >= t) ? p.photoDate : t, 'required')}</div>${done ? '' : '<p class="meta" data-busy></p>'}</section>
+          <section class="panel"><div class="grid">${dayIn('receivedOn', 'Checked in on', p.receivedOn || t, 'required')}${lotsIn(p)}${done ? '' : dayIn('photoDate', 'Photo day', C.isDay(C.dayOf(p.photoDate)) && (here(p) || C.dayOf(p.photoDate) >= t) ? p.photoDate : nextShift(data, t, id) || t, 'required')}</div>${done ? '' : '<p class="meta" data-busy></p>'}</section>
           <div class="row" style="align-items:center"><button class="btn primary" type="submit">Save check-in</button><span class="meta">${p.arrivedAt ? `Checked in by ${esc(p.arrivedBy)}, ${stampAt(p.arrivedAt)}${p.arrivedEditAt ? `. Last changed by ${esc(p.arrivedEditBy)}, ${stampAt(p.arrivedEditAt)}` : ''}` : ''}</span></div></form></div>`;
       const form = document.getElementById('cg-in'); if (!done) busy(form, data, id);
       form.addEventListener('input', () => { document.getElementById('cg-sum').textContent = howMuch(lineVals(form)); });
@@ -366,7 +404,7 @@
       document.body.appendChild(bg);
       bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-close]')) bg.remove(); });
       bg.querySelector('form').addEventListener('submit', async e => { e.preventDefault(); const b = bg.querySelector('[type=submit]'); b.disabled = true; try { await go(e.target); bg.remove(); } catch (err) { b.disabled = false; toast(err.message, true); } });
-      bg.querySelector('input,select').focus(); return bg;
+      bg.querySelector('input,select,[type=submit]').focus(); return bg;
     }
     const picks = (list, data) => list.length ? `<fieldset class="cg-picks"><legend class="label">Who’s going in it?</legend>${list.map(p => `<label class="tick"><input type="checkbox" name="pick" value="${esc(p.auctionId)}"> <span>${esc(p.name)} <span class="meta">${esc([STEPS[stepOf(p, data)][0].toLowerCase(), p.estLots && `about ${p.estLots} lots`].filter(Boolean).join(', '))}</span></span></label>`).join('')}</fieldset>` : '<p class="meta">Everyone is already in an auction.</p>';
     const free = data => byName(people(data).filter(p => !auctionOf(p, data)));
@@ -388,22 +426,29 @@
     const lotsIn = p => `<label class="field">About how many lots<input type="text" inputmode="numeric" name="estLots" value="${esc(p.estLots)}"></label>`;
     // What's in the office already, so a photo day isn't booked on top of a full one.
     function busy(form, data, id) {
-      const say = () => { const d = form.photoDate.value, same = people(data).filter(x => String(x.auctionId) !== String(id) && x.photoStatus !== 'done' && C.dayOf(x.photoDate) === d); form.querySelector('[data-busy]').textContent = !d ? '' : same.length ? `Also that day: ${same.map(x => x.name + (x.estLots ? `, about ${x.estLots} lots` : '')).join('; ')}.` : 'Nobody else is planned for photos that day.'; };
+      const say = () => {
+        const d = form.photoDate.value, x = d && shifts(data, '0000-01-01', id).find(y => y.day === d), week = weekSays(data, d, id), box = form.querySelector('[data-busy]');
+        box.textContent = !d ? '' : [x && x.list.length ? `Also that day: ${x.list.map(y => y.name + (y.estLots ? `, about ${y.estLots} lots` : '')).join('; ')}.` : 'Nobody else is planned for photos that day.', week].filter(Boolean).join(' ');
+        box.className = week.startsWith('That makes') ? 'warnbox' : 'meta';
+      };
       form.photoDate.addEventListener('change', say); say(); return say;
     }
+    const nextShift = (data, from, but) => (shifts(data, from, but)[0] || {}).day || '';
     // Booking the drop-off books the photos too. They start on the same day, and either one can be changed.
     async function book(id) {
-      const [data, p] = await one(id), we = p.bringBy === 'pickup', next = auctionOf(p, data) || nextOpen(data, today()), word = we ? 'pickup' : 'drop-off';
-      const bg = popup(`Book ${esc(p.name)}’s ${word} and photos`, `<div class="grid"><label class="field">How the items get here<select name="bringBy"><option value="">They drop off</option><option value="pickup" ${we ? 'selected' : ''}>We pick up</option></select></label>${lotsIn(p)}${dayIn('bringDay', 'Day the items arrive', p.bringDay, 'required')}${dayIn('photoDate', 'Photo day', p.photoDate, 'required')}
+      const [data, p] = await one(id), we = p.bringBy === 'pickup', next = auctionOf(p, data) || nextOpen(data, today()), word = we ? 'pickup' : 'drop-off', coming = shifts(data, today(), id).slice(0, 4), soon = coming.length ? coming[0].day : '';
+      const bg = popup(`Book ${esc(p.name)}’s ${word} and photos`, `${coming.length ? `<div><span>Photo shifts coming up. Pick one to have the items arrive and get photographed that day.</span><div class="row" style="margin-top:6px">${coming.map(x => `<button type="button" class="btn small" data-shift="${x.day}">${x.day === today() ? 'Today' : day(x.day)}${x.lots ? `, about ${x.lots} lots so far` : ''}</button>`).join('')}</div></div>` : ''}<div class="grid"><label class="field">How the items get here<select name="bringBy"><option value="">They drop off</option><option value="pickup" ${we ? 'selected' : ''}>We pick up</option></select></label>${lotsIn(p)}${dayIn('bringDay', 'Day the items arrive', p.bringDay || soon, 'required')}${dayIn('photoDate', 'Photo day', p.photoDate || (C.isDay(C.dayOf(p.bringDay)) ? nextShift(data, C.dayOf(p.bringDay), id) : soon), 'required')}
         <label class="field">Auction<select name="batch">${choices(data, p).map(([k, v]) => `<option value="${esc(k)}" ${next && String(next.auctionId) === String(k) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div><p class="meta" style="margin:0" data-busy></p>${contractNeed(p, data, today()) ? `<div class="warnbox">${C.isDay(p.contractDate) ? 'They need to sign a new contract' : 'The contract isn’t signed yet'}. Get it signed before their items go in an auction.</div>` : ''}`, async form => {
         const v = Object.fromEntries(new FormData(form)); if (v.photoDate < v.bringDay) throw new Error('The photo day is before the items arrive. Check the dates.');
+        if (v.batch !== (p.batch || '')) { const how = await moving(p, v.batch, data); if (!how) throw new Error('Nothing was saved. Choose their auction and press Save again.'); Object.assign(v, how); }
         await put(id, v, 'Booked.');
       });
       const form = bg.querySelector('form'), say = busy(form, data, id); let own = !!p.photoDate && C.dayOf(p.photoDate) !== C.dayOf(p.bringDay);
-      form.photoDate.addEventListener('change', () => { own = true; }); form.bringDay.addEventListener('change', () => { if (!own || !form.photoDate.value) { form.photoDate.value = form.bringDay.value; say(); } });
+      form.photoDate.addEventListener('change', () => { own = true; }); form.bringDay.addEventListener('change', () => { if (!own || !form.photoDate.value) { const d = form.bringDay.value, n = d && nextShift(data, d, id); form.photoDate.value = n && weekOf(n) === weekOf(d) ? n : d; say(); } }); // the shift that week, if there's one still to come
+      bg.addEventListener('click', e => { const b = e.target.closest('[data-shift]'); if (b) { form.bringDay.value = form.photoDate.value = b.dataset.shift; own = false; say(); } });
     }
     async function shootDay(id) {
-      const [data, p] = await one(id), bg = popup(`Photo day for ${esc(p.name)}`, `<div class="grid">${dayIn('photoDate', 'Photo day', C.dayOf(p.photoDate) || today(), 'required')}${lotsIn(p)}</div><p class="meta" style="margin:0" data-busy></p>`, form => put(id, Object.fromEntries(new FormData(form))));
+      const [data, p] = await one(id), bg = popup(`Photo day for ${esc(p.name)}`, `<div class="grid">${dayIn('photoDate', 'Photo day', C.dayOf(p.photoDate) || nextShift(data, today(), id) || today(), 'required')}${lotsIn(p)}</div><p class="meta" style="margin:0" data-busy></p>`, form => put(id, Object.fromEntries(new FormData(form))));
       busy(bg.querySelector('form'), data, id);
     }
     async function plan() {
@@ -423,6 +468,18 @@
       popup('Add consignors', picks(free(data), data), async form => { await move([...form.querySelectorAll('[name=pick]:checked')].map(x => x.value), id); ov = null; toast('Saved.'); T.redraw(); });
     }
 
+    // Moving someone out of an auction that's already in BidPath. The lots don't move by themselves, so it says so first, and stays on
+    // the to-do list until somebody says the lots are out. Gives back what to save, or nothing if they changed their mind.
+    function moving(p, to, data) {
+      const from = auctionOf(p, data), keep = String(p.movedFrom || '') === String(to) ? { movedFrom: '' } : {};
+      if (!from || String(from.auctionId) === String(to) || /^P/.test(from.auctionId)) return Promise.resolve(keep);
+      const next = data.Sales.find(s => String(s.auctionId) === String(to)), live = C.phaseOf(from) === 'live', has = payeeOf(p, from, data);
+      return new Promise(done => {
+        const bg = popup(`Move ${esc(p.name)} ${next ? `to ${esc(next.name)}` : `out of ${esc(from.name)}`}?`, `<p style="margin:0">${has ? `Their lots are already in ${esc(from.name)} in BidPath` : `${esc(from.name)} is already set up in BidPath`}${live ? ', and it’s live now' : ''}. This changes the plan here, but it doesn’t move any lots in BidPath.</p><p style="margin:0">${live ? 'Bidders may have already bid on them. ' : ''}If the lots stay there, they’ll sell in ${esc(from.name)}. It stays on the Needs attention list until you mark the lots as taken out.</p>`, async () => done({ movedFrom: from.auctionId }), 'Move them');
+        bg.addEventListener('click', () => setTimeout(() => { if (!bg.isConnected) done(null); }, 0));
+      });
+    }
+
     // ----- saving -----
     async function put(id, row, said) {
       const S = T.current(); if (row.photoStatus !== undefined) row.photoDoneOn = row.photoStatus === 'done' ? today() : '';
@@ -436,7 +493,8 @@
       const el = e.target.closest('[data-cf]'); if (!el) return;
       const f = el.dataset.cf, id = el.dataset.cid, p = ov && ov.Sales.find(x => String(x.auctionId) === id), was = p ? p[f] || '' : '';
       let v = el.value.trim(); if (f === 'pickupFee') v = v.replace(/[$,]/g, '');
-      try { await put(id, { [f]: v }); } catch (err) { if (el.tagName === 'SELECT') el.value = was; toast(err.message, true); }
+      const how = f === 'batch' && p ? await moving(p, v, ov) : {}; if (!how) { el.value = was; window.SaveNote && window.SaveNote.draw(); return; }
+      try { await put(id, { [f]: v, ...how }, f === 'batch' ? v ? 'Moved.' : 'Taken out of the auction.' : ''); } catch (err) { if (el.tagName === 'SELECT') el.value = was; toast(err.message, true); }
     });
     app.addEventListener('submit', async e => {
       if (e.target.id === 'cg-in') { e.preventDefault(); try { await saveCheckIn(e.target); } catch (err) { toast(err.message, true); } return; }
@@ -455,6 +513,9 @@
         if (act === 'cg-pic-out') { b.disabled = true; await api('/picture-remove', { id }); b.closest('figure').remove(); toast('Photo removed.'); return; }
         if (act === 'cg-shoot') return await shootDay(id);
         if (act === 'cg-shot') { b.disabled = true; return await put(id, { photoStatus: 'done' }, 'Photos and cataloging completed.'); }
+        if (act === 'cg-shift') return await addShift();
+        if (act === 'cg-shift-out') { b.disabled = true; return await setShift(id, false); }
+        if (act === 'cg-moved') { b.disabled = true; return await put(S.id, { movedFrom: '' }, 'Marked as done.'); }
         if (act === 'cg-all') { all = true; return board(true); }
         if (act === 'cg-new') return await newPerson();
         if (act === 'cg-again') return await newPerson(S.data.Sales[0]);
@@ -472,5 +533,5 @@
     });
     return { board, person, checkIn, list, onAuction, clear: () => { ov = null; Object.keys(lists).forEach(k => delete lists[k]); } };
   }
-  window.Consignment = { page, isPerson, isAuction, isOne, toDo, stepOf, lanes, pace, contractNeed, people, auctions, STEPS };
+  window.Consignment = { page, isPerson, isAuction, isOne, toDo, stepOf, lanes, pace, shifts, contractNeed, people, auctions, STEPS };
 })();
