@@ -38,7 +38,7 @@
   // ---------- the dates ----------
   // What the client should know right now. The same few facts are kept with each email that goes out, so a later change shows up.
   function facts(sale, answers) {
-    const d = v => isDay(v) ? v : '', h = hours(answers), pick = d(C.pickupDay(sale)), end = d(C.dayOf(sale.photoEnd)), photo = d(C.dayOf(sale.photoDate)), due = pick ? C.payoutDue(sale) : null;
+    const d = v => isDay(v) ? v : '', h = hours(answers), pick = d(C.pickupDay(sale)), end = d(C.dayOf(sale.photoEnd)), photo = d(C.dayOf(sale.photoDate)), due = pick || sale.type === 'consignment' ? C.payoutDue(sale) : null;
     return { photo, photoEnd: end > photo ? end : '', catalog: d(C.dayOf(sale.previewDue)), close: d(C.closeDay(sale)), pickup: pick, from: pick ? h.from : '', to: pick ? h.to : '', check: due ? due.day : '' };
   }
   const photoDays = f => f.photoEnd ? (f.photoEnd === plus(f.photo, 1) ? `${day(f.photo)} and ${day(f.photoEnd)}` : `${day(f.photo)} through ${day(f.photoEnd)}`) : day(f.photo);

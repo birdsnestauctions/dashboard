@@ -59,14 +59,15 @@
     if (sale.bidpathStatus === 'IN_PROGRESS') return 'live';
     return !sale.bidpathStatus || sale.bidpathStatus === 'CLOSED' ? (cleanoutLeft(sale) ? 'cleanout' : 'payout') : 'prep';
   }
-  // When the check is due: 28 days after pickup, for estates and consignments alike. A cleanout doesn't move that.
+  // When the check is due: 28 days after pickup for an estate, and 28 days after the auction for consignors, per their contract.
+  // A cleanout doesn't move that.
   // An estate with no pickup date yet counts from the close instead.
   const PAY_DAYS = 28;
   function payoutDue(sale) {
-    const pick = pickupDay(sale), from = isDay(pick) ? pick : closeDay(sale);
+    const cons = sale.type === 'consignment', pick = cons ? '' : pickupDay(sale), from = isDay(pick) ? pick : closeDay(sale);
     if (!isDay(from)) return null;
     const d = new Date(from + 'T12:00:00'); d.setDate(d.getDate() + PAY_DAYS);
-    return { day: isoDay(d), why: isDay(pick) ? `${PAY_DAYS} days after pickup` : `${PAY_DAYS} days after close, no pickup date yet` };
+    return { day: isoDay(d), why: isDay(pick) ? `${PAY_DAYS} days after pickup` : `${PAY_DAYS} days after ${cons ? 'the auction' : 'close, no pickup date yet'}` };
   }
   // The close date has passed but the project hasn't moved on. Linked ones move by themselves, so this mostly means it isn't linked to BidPath.
   function auctionOver(sale, today) {

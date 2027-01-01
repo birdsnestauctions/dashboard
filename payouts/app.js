@@ -192,7 +192,7 @@
         <td><div style="font-weight:500">${cons.length ? `${paidN} of ${dueN.length} paid` : esc(st.text)}</div>${cons.length ? (Number(s.openCount) ? `<div class="meta">${esc(st.text)}</div>` : '') : `<div class="steps">${[1, 2, 3].map(i => `<i class="${i < st.n ? 'on' : ''}"></i>`).join('')}</div>`}</td></tr>${cons.map(p => consignorRow(s, p)).join('')}` };
     }).sort((a, b) => a.days - b.days);
     app.innerHTML = nav() + `<div class="wrap">
-      <div class="head"><div><h1>Payout</h1><div class="sub">Checks are due 28 days after pickup.</div></div>
+      <div class="head"><div><h1>Payout</h1><div class="sub">Checks are due 28 days after pickup, or 28 days after the auction for consignors.</div></div>
         <div class="row"><a class="btn" href="#refunds">Refunds</a><a class="btn" href="#paid">Finished payouts</a><button class="btn" data-act="add-sale">Add from BidPath</button></div></div>
       <section class="stats">
         <div class="stat lead"><div class="label">Set aside for payouts</div><div class="v">${money(total)}</div><div class="n">${sales.length} closed sale${sales.length === 1 ? '' : 's'}, ${checks} checks · estimate</div></div>
