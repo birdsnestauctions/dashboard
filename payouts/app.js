@@ -1,6 +1,8 @@
 /* Bird's Nest Auctions — Payout Portal */
 (function () {
   'use strict';
+  const Pager = window.Pager; // pager.js
+  let checks = null; // check-tracking.js: what was really paid, and the commission account
   const M = window.PayoutMath, Steps = window.PayoutSteps, Mail = window.ClientEmails, Saved = window.SaveNote; // save-note.js: the "All changes saved" note
   const qs = new URLSearchParams(location.search);
   // Another server can only be named while testing on this computer, so a link can never send someone's password elsewhere.
@@ -363,7 +365,8 @@
       <section class="panel" id="decide"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Needs a decision</h2>${S.only ? '' : checkLine(sale.checkedAt, sale.checksMissed, S.result.flags.length + S.result.looks.length)}</div>${flagsHtml()}</section>
       ${cons ? '' : `<section class="panel" id="fees">${feePanelHtml()}</section>`}
       <section class="panel" id="who"><h2>${cons ? 'Consignors' : 'Who gets paid'}</h2>${cons ? consignorsDone() : ''}${payeesHtml()}</section>
-      ${S.selected ? `<section class="panel" id="closeout">${closeoutHtml(S.selected)}</section>` : ''}` : `<section class="stats">
+      ${S.selected ? `<section class="panel" id="closeout">${closeoutHtml(S.selected)}</section>` : ''}
+      <section class="panel" id="money">${checks.panelHtml()}</section>` : `<section class="stats">
         <div class="stat"><div class="label">Fees logged</div><div class="v">${money(r.feeTotal)}</div><div class="n">Deducted from the payout</div></div>
         ${pre ? '' : `<div class="stat"><div class="label">Current bids</div><div class="v">${money(r.soldTotal)}</div><div class="n">Not final until the auction closes</div></div>`}
       </section>
@@ -497,6 +500,7 @@
       if (f.kind === 'setup') return `<div class="flag"><div class="t">Needs setup</div><div class="meta">${esc(f.text)} Check the type, client name and email in the box above, and switch to Consignment if it was a consignment sale.</div>
         <div class="row"><button class="btn small primary" data-act="confirm-setup">Type and client are right</button></div></div>`;
       if (f.payee && f.payee !== S.only && ['deposit', 'fee'].includes(f.kind) && (apart || S.only)) return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><a class="btn small primary" href="${payeeHref(S.id, f.payee)}" data-jump="${f.kind === 'fee' ? 'fees' : 'fee-deposit'}">Decide on their page</a></div></div>`;
+      if (f.kind === 'noSort') return checks.noSortHtml();
       if (f.kind === 'deposit') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-deposit">Decide under Fees</button></div></div>`;
       if (f.kind === 'fee') return `<div class="flag"><div class="t">${esc(f.text)}</div><div class="row"><button class="btn small primary" data-act="go-fees">Decide under Fees</button></div></div>`;
       const l = lotRow(f.lotNo) || {}, at = S.result.flags.indexOf(f);
@@ -989,16 +993,22 @@
   }
 
   // ---------- paid ----------
+  let paidPage = 1, paidData = null;
   async function renderPaid() {
     loading('Loading paid sales…');
     let data; try { data = await api('/overview'); } catch (e) { return fail(e); }
-    const sales = data.Sales.filter(s => s.stage === 'paid');
+    paidData = data; paidPage = 1;
     app.innerHTML = nav() + `<div class="wrap"><div class="head"><div><a href="#payout" class="meta">← Payout</a><h1>Finished payouts</h1><div class="sub">A sale moves here once everyone on it is marked paid.</div></div></div>
-      <section class="panel" style="padding:4px 0 0"><div class="tbl"><table><thead><tr><th>Sale</th><th>Closed</th><th class="r">Paid out</th><th>Checks</th></tr></thead><tbody>
+      <section class="panel" id="paid-list" style="padding:4px 0 0"></section></div>`;
+    drawPaid();
+  }
+  function drawPaid() {
+    const data = paidData, all = data.Sales.filter(s => s.stage === 'paid').sort((x, y) => String(y.closeDate).localeCompare(String(x.closeDate))), sales = Pager.slice(all, paidPage), pages = Pager.html('paid', paidPage, all.length);
+    document.getElementById('paid-list').innerHTML = `<div class="tbl"><table><thead><tr><th>Sale</th><th>Closed</th><th class="r">Paid out</th><th>Checks</th></tr></thead><tbody>
       ${sales.map(s => { const ps = data.Payees.filter(p => String(p.auctionId) === String(s.auctionId) && p.paidAt);
         return `<tr class="click" data-go="#sale/${esc(s.auctionId)}"><td><b>${esc(s.name)}</b><div class="meta">Sale ${esc(s.saleNo)}</div></td><td>${fmtShort(s.closeDate)}</td>
-        <td class="r">${money(s.estPayout)}</td><td class="meta">${s.paidOutside === 'yes' ? '<span class="chip plain">Paid outside the portal</span><br>' : ''}${ps.map(p => `<a href="#statement/${esc(s.auctionId)}/${encodeURIComponent(p.payeeKey)}" title="Print ${esc(p.name)}’s payout summary">${esc(p.name)}</a>: ${esc(Steps.describe(p)) || (p.checkNo ? '#' + esc(p.checkNo) : 'no check # recorded')}${p.payNote ? `<br><i>${esc(p.payNote)}</i>` : ''}`).join('<br>')}</td></tr>`; }).join('') || '<tr><td colspan="4" class="empty" style="padding:14px">Nothing marked paid yet.</td></tr>'}
-      </tbody></table></div></section></div>`;
+        <td class="r">${money(ps.length ? ps.reduce((t, p) => t + Steps.paidAmount(p), 0) : s.estPayout)}</td><td class="meta">${s.paidOutside === 'yes' ? '<span class="chip plain">Paid outside the portal</span><br>' : ''}${ps.map(p => `<a href="#statement/${esc(s.auctionId)}/${encodeURIComponent(p.payeeKey)}" title="Print ${esc(p.name)}’s payout summary">${esc(p.name)}</a>: ${esc(Steps.describe(p)) || (p.checkNo ? '#' + esc(p.checkNo) : 'no check # recorded')}${checks.shortLine(p)}${p.payNote ? `<br><i>${esc(p.payNote)}</i>` : ''}`).join('<br>')}</td></tr>`; }).join('') || '<tr><td colspan="4" class="empty" style="padding:14px">Nothing marked paid yet.</td></tr>'}
+      </tbody></table></div>${pages && `<div style="padding:0 14px 14px">${pages}</div>`}`;
   }
 
   // ---------- scorecards: one page per project, from the estimate to the payout ----------
@@ -1047,12 +1057,12 @@
       <label class="field" for="card-q">Find any project, open or closed<input type="text" id="card-q" placeholder="Street, town, client or phone" autocomplete="off" style="font-size:16px;padding:11px 12px"></label>
       <section class="panel" id="slack-new" hidden></section>
       <section class="panel" data-group><h2>Active projects</h2>${active.map(line).join('') || '<p class="empty">No active projects.</p>'}</section>
-      ${closed.length ? `<details class="panel fold" id="closed-list" data-group><summary>Closed auctions (${closed.length})</summary><div><p class="meta" style="margin-top:0">Every project whose auction is over, from cleanout and payout through paid. Newest first.</p><label class="field" for="closed-q" style="margin-bottom:8px">Search closed auctions<input type="search" id="closed-q" placeholder="Street, town, client, phone or sale number" autocomplete="off"></label>${closed.map(s => cardLine(s, data, false)).join('')}<p class="empty" id="closed-none" hidden>No closed auction matches that.</p></div></details>` : ''}
+      ${closed.length ? `<details class="panel fold" id="closed-list" data-group><summary>Closed auctions (${closed.length})</summary><div><p class="meta" style="margin-top:0">Every project whose auction is over, from cleanout and payout through paid. Newest first.</p><label class="field" for="closed-q" style="margin-bottom:8px">Search closed auctions<input type="search" id="closed-q" placeholder="Street, town, client, phone or sale number" autocomplete="off"></label>${closed.map(s => cardLine(s, data, false)).join('')}<div id="closed-pages"></div><p class="empty" id="closed-none" hidden>No closed auction matches that.</p></div></details>` : ''}
       <section class="panel" data-group hidden><h2>Quotes</h2>${ests.map(s => cardLine(s, data, true)).join('')}</section>
       <section class="panel" data-group hidden><h2>Deleted quotes</h2>${gone.map(line).join('')}</section>
       <p class="meta" id="card-none" hidden>Nothing matches that. Try the street name or the client’s last name.</p>
       ${ests.length ? `<p class="meta">${ests.length} open quote${ests.length === 1 ? ' is' : 's are'} under <a href="#quotes">Quotes</a>. A quote joins this list once the contract is signed.</p>` : ''}</div>`;
-    showNewSlack();
+    projPage = 1; pageClosed(); showNewSlack();
     // Bring linked projects up to date with Slack, then show the new dates unless someone is already searching.
     api('/slack-follow', { all: true }).then(r => { const q = document.getElementById('card-q'); if (r.changed && q && !q.value && !document.querySelector('.modal-bg')) route(); }).catch(() => {});
   }
@@ -1100,7 +1110,7 @@
     return ok(a.closingStart) ? `starts closing ${new Date(a.closingStart).toLocaleString('en-US', { ...day, hour: 'numeric', minute: '2-digit' })}` : ok(a.closeDate) ? `closes ${new Date(a.closeDate).toLocaleDateString('en-US', day)}` : 'closes on a date BidPath didn’t give';
   };
   // Auctions on Home, straight from BidPath: running ones with their bids, closed ones with what they brought in.
-  let aucTab = 'active', closedShown = 5, homeSales = [];
+  let aucTab = 'active', closedPage = 1, homeSales = [];
   const closedTotals = {}; // by auction id: totals, or { error }. Kept while the page is open
   const fromBidPath = at => `<p class="meta" style="margin:8px 0 0">From BidPath at ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</p>`;
   const aucName = a => homeSales.some(s => String(s.auctionId) === String(a.id)) ? `<a href="#card/${esc(a.id)}"><b>${esc(a.name)}</b></a>` : `<b>${esc(a.name)}</b>`;
@@ -1144,8 +1154,8 @@
   const closedHay = a => { const s = homeSales.find(x => String(x.auctionId) === String(a.id)) || {}, d = new Date(a.closeDate); return [a.name, a.saleNo && 'sale ' + a.saleNo, !isNaN(d) && d.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }), s.name, s.clientName, s.address].filter(Boolean).join(' ').toLowerCase(); };
   function drawClosed() {
     const words = closedQ.toLowerCase().split(/\s+/).filter(Boolean), list = closedAll.filter(a => words.every(w => closedHay(a).includes(w)));
-    const el = document.getElementById('auc-rows'), shown = list.slice(0, closedShown), left = list.length - shown.length; if (!el) return;
-    el.innerHTML = shown.length ? `${shown.map(closedRow).join('')}${left ? `<button type="button" class="btn small" data-auc-more style="margin-top:10px">Show ${Math.min(5, left)} more</button>` : ''}
+    const el = document.getElementById('auc-rows'), shown = Pager.slice(list, closedPage); if (!el) return;
+    el.innerHTML = shown.length ? `${shown.map(closedRow).join('')}${Pager.html('auc', closedPage, list.length)}
       <p class="meta" style="margin:10px 0 0">Sold for is the total of winning bids, after refunds. Billed adds the buyer’s premium, tax and any shipping.</p>` : `<p class="empty">${words.length ? 'No closed auction matches that. Try the street, town or sale number.' : 'No closed auctions in BidPath.'}</p>`;
     closedNumbers(shown);
   }
@@ -1159,12 +1169,28 @@
   }
   app.addEventListener('click', e => {
     const tab = e.target.closest('[data-auc-tab]'), again = e.target.closest('[data-auc-again]');
-    if (tab) { aucTab = tab.dataset.aucTab; closedShown = 5; closedQ = ''; showAuctions(); const on = document.querySelector(`[data-auc-tab=${aucTab}]`); if (on) on.focus(); }
-    else if (e.target.closest('[data-auc-more]')) { closedShown += 5; drawClosed(); }
+    if (tab) { aucTab = tab.dataset.aucTab; closedPage = 1; closedQ = ''; showAuctions(); const on = document.querySelector(`[data-auc-tab=${aucTab}]`); if (on) on.focus(); }
     else if (again) { delete closedTotals[again.dataset.aucAgain]; drawClosed(); }
   });
 
-  app.addEventListener('input', e => { if (e.target.id === 'closed-find') { closedQ = e.target.value; closedShown = 5; clearTimeout(closedTimer); closedTimer = setTimeout(drawClosed, 250); } });
+  app.addEventListener('input', e => { if (e.target.id === 'closed-find') { closedQ = e.target.value; closedPage = 1; clearTimeout(closedTimer); closedTimer = setTimeout(drawClosed, 250); } });
+
+  // The page buttons under every long list.
+  app.addEventListener('click', e => {
+    const b = e.target.closest('[data-pager]'); if (!b) return;
+    const n = Number(b.dataset.page), turn = { auc: () => { closedPage = n; drawClosed(); return 'auc-list'; }, proj: () => { projPage = n; pageClosed(); return 'closed-list'; }, paid: () => { paidPage = n; drawPaid(); return 'paid-list'; } }[b.dataset.pager];
+    if (!turn) return; const el = document.getElementById(turn()); if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
+    const again = document.querySelector(`[data-pager="${b.dataset.pager}"]:not([disabled])`); if (again) again.focus({ preventScroll: true });
+  });
+  // Closed auctions on Projects: whatever is being searched for, one page at a time.
+  let projPage = 1;
+  function pageClosed() {
+    const box = document.getElementById('closed-list'); if (!box) return 0;
+    const q = document.getElementById('closed-q').value || document.getElementById('card-q').value, words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = [...box.querySelectorAll('[data-hay]')].filter(r => { r.hidden = true; return words.every(w => r.dataset.hay.includes(w)); });
+    Pager.slice(hits, projPage).forEach(r => { r.hidden = false; }); document.getElementById('closed-pages').innerHTML = Pager.html('proj', projPage, hits.length);
+    return hits.length;
+  }
 
   // ---------- home ----------
   // Links anyone may see. Private ones, like the SOP notebook, are added on the page and kept in the payout sheet, because this file is public.
@@ -1279,6 +1305,7 @@
       if (n) any = true;
     });
     shuts.forEach(shut => { if (words.length) shut.open = true; else if (shut.dataset.was !== undefined) { shut.open = !!shut.dataset.was; delete shut.dataset.was; } });
+    projPage = 1; pageClosed();
     document.getElementById('card-none').hidden = any || !words.length;
   }
 
@@ -2222,9 +2249,7 @@
   app.addEventListener('input', e => {
     if (e.target.id === 'card-q') { const c = document.getElementById('closed-q'); if (c && c.value) { c.value = ''; document.getElementById('closed-none').hidden = true; } filterCards(e.target.value); }
     if (e.target.id === 'closed-q') {
-      const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean); let any = false;
-      document.querySelectorAll('#closed-list [data-hay]').forEach(r => { r.hidden = !words.every(w => r.dataset.hay.includes(w)); any = any || !r.hidden; });
-      document.getElementById('closed-none').hidden = any;
+      projPage = 1; document.getElementById('closed-none').hidden = !!pageClosed();
     }
     if (e.target.matches('[data-note-text]') && !e.target.closest('form').dataset.noteForm) noteDraft.text = e.target.value;
     if (e.target.matches('[data-note-kind]') && !e.target.closest('form').dataset.noteForm) noteDraft.kind = e.target.value;
@@ -2416,6 +2441,7 @@
     if (parts[0] === 'profit') { profitPage = profitPage || window.Profit.page({ api, esc, app, nav, toast, whole, day, fail, loading, inner, stampAt }); return parts[1] ? profitPage.detail(parts[1], keep) : profitPage.list(keep); }
     return renderHome();
   }
+  checks = window.CheckTracking.page({ app, api, save, esc, money, stampAt, toast, me: () => me.name, sale: () => S, redraw: () => { recompute(); rerender(); } });
   window.addEventListener('hashchange', e => { if (Saved.stay(e)) return; window.scrollTo(0, 0); route(); });
 
   app.addEventListener('click', async e => {
@@ -2459,10 +2485,12 @@
     if (act === 'paid-outside') {
       const due = S.result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED' && !(p.row || {}).paidAt);
       document.getElementById('paid-outside').innerHTML = `<section class="panel"><h2>Paid outside the portal</h2>
-        <p class="meta">For a sale whose checks already went out the old way. This records them and moves the sale to Paid without the close-out steps. Leave a check number blank if you don’t have it.</p>
+        <p class="meta">For a sale whose checks already went out the old way. This records them and moves the sale to Paid without the close-out steps. Leave a check number blank if you don’t have it, and the amount blank if it matches the tool.</p>
         ${S.result.flags.some(f => f.kind === 'fee') ? '<div class="warnbox">This sale still has fees nobody charged or waived. Check them first if the money hasn’t gone out yet.</div>' : ''}
         <form id="po-form" style="display:grid;gap:10px">
-          ${due.map((p, i) => `<div class="row"><span style="min-width:180px;flex:1"><b>${esc(p.name)}</b><div class="meta">Portal estimate ${money(p.payout)}</div></span>
+          ${due.map((p, i) => `<div class="row"><span style="min-width:180px;flex:1"><b>${esc(p.name)}</b><div class="meta">The tool worked out ${money(p.payout)}</div></span>
+            <label class="field" for="po-amt-${i}">Amount paid<input type="number" id="po-amt-${i}" min="0.01" step="0.01" placeholder="${p.payout > 0 ? p.payout.toFixed(2) : ''}" style="width:120px"></label>
+            <label class="field" for="po-how-${i}">How<select id="po-how-${i}">${Object.entries(Steps.METHODS).map(([k, x]) => `<option value="${k}">${x.name}</option>`).join('')}</select></label>
             <label class="field" for="po-chk-${i}">Check number<input type="text" id="po-chk-${i}" style="width:120px"></label>
             <label class="field" for="po-date-${i}">Mailed on<input type="date" id="po-date-${i}"></label></div>`).join('') || '<p class="empty">No unpaid payees on this sale.</p>'}
           <label class="field" for="po-note">Note<input type="text" id="po-note" placeholder="e.g. Paid from the spreadsheet, Oct 30"></label>
@@ -2472,7 +2500,8 @@
         ev.preventDefault();
         const note = document.getElementById('po-note').value.trim(), now = nowIso();
         const rows = due.map((p, i) => ({ auctionId: S.id, payeeKey: p.key, name: p.name, email: p.email, rate: p.rate, payout: p.payout,
-          checkNo: document.getElementById('po-chk-' + i).value.trim(), mailedOn: document.getElementById('po-date-' + i).value, paidAt: now, paidBy: me.name, paidOutside: 'yes' }));
+          checkNo: document.getElementById('po-chk-' + i).value.trim(), mailedOn: document.getElementById('po-date-' + i).value, paidAt: now, paidBy: me.name, paidOutside: 'yes',
+          payMethod: document.getElementById('po-how-' + i).value, payAmount: document.getElementById('po-amt-' + i).value || p.payout }));
         try {
           if (rows.length) await save('Payees', rows);
           await save('Sales', [{ auctionId: S.id, stage: 'paid', paidOutside: 'yes', paidOutsideNote: note, needsSetup: '' }]);

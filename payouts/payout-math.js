@@ -162,6 +162,12 @@
     return d.use === 'other' && String(d.reason || '').trim() ? 'other' : 'open';
   }
 
+  // Most estate sales have a sorting fee, and a forgotten one overpays the client. So someone adds it, or says why there isn't one.
+  function needsSort(sale, fees) {
+    if (sale.type === 'consignment' || sale.stage === 'paid' || String(sale.noSortWhy || '').trim()) return false;
+    return !fees.some(f => f.kind === 'sort' || (/\bsort/i.test(f.label || '') && (num(f.amount) > 0 || feeStatus(f) === 'waived')));
+  }
+
   // Main entry. data = { sale, lots, fees, adjustments, payees, deposits }
   function compute(data) {
     const sale = data.sale || {};
@@ -292,6 +298,7 @@
       .sort((a, b) => (a.key === 'BNA') - (b.key === 'BNA') || a.name.localeCompare(b.name));
 
     const flags = buildFlags(sale, lots, list, adjs), looks = buildLooks(sale, lots);
+    if (closed && lots.length && needsSort(sale, feeRows)) flags.push({ kind: 'noSort', blocking: true, text: 'No sorting fee is entered for this sale' });
     list.forEach(p => { p.holds = holdsFor(sale, list, flags, p.key); });
     const soldTotal = r2(list.reduce((s, p) => s + p.general + p.special, 0));
     const payoutTotal = r2(list.reduce((s, p) => s + Math.max(0, p.payout), 0));
@@ -318,7 +325,9 @@
 
   // Codes that are the same person.
   const SAME = [['CB', 'CSB']];
-  const codeOf = v => { const c = String(v || '').trim().toUpperCase(), g = SAME.find(x => x.includes(c)); return g ? g[0] : c; };
+  const plainCode = v => String(v || '').trim().toUpperCase();
+  // Initials get reused. When both codes are on one sale, they're two different people there.
+  const codesFor = lots => { const seen = new Set(lots.flatMap(l => [l.initials, l.payeeOverride]).map(plainCode)), same = SAME.filter(x => !x.every(c => seen.has(c))); return v => { const c = plainCode(v), g = same.find(x => x.includes(c)); return g ? g[0] : c; }; };
   // "300 to 345", or "4, 9 and 12": lot numbers in order, with runs joined up.
   function lotRange(nos) {
     const n = nos.map(String).sort((a, b) => lotNum(a) - lotNum(b) || a.localeCompare(b)), runs = [];
@@ -330,6 +339,7 @@
   // could be paid for someone else's lots. An account that goes by email is compared by the initials most of its lots carry.
   function mismatches(sale, lots) {
     if (sale.type !== 'consignment') return [];
+    const codeOf = codesFor(lots);
     const rows = lots.filter(l => !l.payeeOverride && String(l.consignorNo || '').trim()).map(l => ({ l, key: payeeKeyFor(sale, l), no: codeOf(l.consignorNo) })).filter(x => x.key !== 'UNASSIGNED');
     const count = {}; rows.forEach(x => { const c = count[x.no] = count[x.no] || {}; c[x.key] = (c[x.key] || 0) + 1; });
     const home = {}; // which payee each set of initials belongs to
