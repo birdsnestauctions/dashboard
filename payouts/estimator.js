@@ -21,16 +21,28 @@
   const settingsOf = rows => Object.fromEntries((rows || []).filter(r => r.key).map(r => [r.key, num(r.value)]));
   const missingSettings = rows => NEEDS.filter(k => !(rows || []).some(r => r.key === k && String(r.value).trim() !== ''));
 
-  function readAnswers(answers, sale) {
+  // What a cleanout costs us: our people's hours, dump loads, a junk removal company, and anything else like movers.
+  // An older project has one total for hours and one for hauling. Each is used until its new questions are answered.
+  // perLoad is the dumpLoad row in the Settings tab.
+  function cleanout(answers, perLoad) {
+    const note = k => String(((answers || []).find(x => x.key === k) || {}).note || '').trim(), one = (n, t) => `${n} ${n === 1 ? t : t + 's'}`, usd = n => '$' + n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const people = num(note('cleanPeople')), each = num(note('cleanEach')), crew = !!(note('cleanPeople') || note('cleanEach')), parts = ['dumpLoads', 'junkCost', 'cleanOther'].some(note);
+    const loads = num(note('dumpLoads')), junk = num(note('junkCost')), other = num(note('cleanOther'));
+    const says = [loads && (perLoad ? `${one(loads, 'dump load')} at ${usd(perLoad)}` : one(loads, 'dump load')), junk && `${usd(junk)} junk removal`, other && `${usd(other)} other`].filter(Boolean).join(', ');
+    return { hours: crew ? tenth(people * each) : num(note('cleanHours')), haul: parts ? loads * (perLoad || 0) + junk + other : num(note('haul')), hoursSays: crew && people && each ? `${people} ${people === 1 ? 'person' : 'people'}, ${one(each, 'hour')} each` : '', haulSays: parts ? says : '',
+      noHours: !(crew ? note('cleanPeople') && note('cleanEach') : note('cleanHours')), noHaul: !(parts || note('haul')), noPrice: loads > 0 && !perLoad };
+  }
+
+  function readAnswers(answers, sale, perLoad) {
     const a = k => (answers || []).find(x => x.key === k) || {}, assumed = [];
     const named = String(a('highEnd').note || '').split('\n').filter(x => x.trim()).length;
     let big = num(a('bigPieces').answer);
-    if (!big && named) { big = named >= 10 ? 15 : named >= 5 ? 7 : named >= 2 ? 3 : 1; assumed.push(`Counted the ${named} high-end item${named === 1 ? '' : 's'} you named as the pieces worth $200 or more`); }
+    if (!big && named) { big = named >= 10 ? 15 : named >= 5 ? 7 : named >= 2 ? 3 : 1; assumed.push(`Counted the ${named} key item${named === 1 ? '' : 's'} you named as the pieces worth $200 or more`); }
     if (!big) { big = 3; assumed.push('Assumed 2 to 4 pieces worth $200 or more'); }
     let sort = a('needsSort').answer;
     if (!sort) { sort = 'yes'; assumed.push(a('propertyType').answer === 'cluttered' ? 'Included a sorting day, since it’s cluttered' : 'Assumed it needs a sorting day'); }
-    const cleanout = (sale || {}).cleanout === 'yes', car = a('vehicle').answer === 'yes', carValue = car ? amountIn(a('vehicle').note) : 0;
-    return { lots: num(a('lots').note) || num((sale || {}).estLots), big, sort: sort === 'yes', cleanout, haul: cleanout ? num(a('haul').note) : 0, hours: cleanout ? num(a('cleanHours').note) : 0, car, carValue, assumed };
+    const clean = (sale || {}).cleanout === 'yes' ? cleanout(answers, perLoad) : null, car = a('vehicle').answer === 'yes', carValue = car ? amountIn(a('vehicle').note) : 0;
+    return { lots: num(a('lots').note) || num((sale || {}).estLots), big, sort: sort === 'yes', cleanout: !!clean, clean, haul: clean ? clean.haul : 0, hours: clean ? clean.hours : 0, car, carValue, assumed };
   }
 
   function similar(f, past) {
@@ -46,7 +58,7 @@
   // Everything the page needs to work the quote out, and rework it as someone changes a line.
   // overhead is per auction. Blank or 0 means nobody has worked it out yet, whatever an old Settings row says.
   function estimate(answers, sale, pastRows, settingRows, overhead) {
-    const f = readAnswers(answers, sale), set = settingsOf(settingRows);
+    const set = settingsOf(settingRows), f = readAnswers(answers, sale, set.dumpLoad);
     const past = (pastRows || []).map(p => ({ town: p.town, month: p.month, lots: num(p.lots), hammer: num(p.hammer), big: num(p.big), notes: p.notes || '' })).filter(p => p.lots > 0 && p.hammer > 0);
     if (!past.length || missingSettings(settingRows).length) return { state: 'off' };
     if (!f.lots) return { state: 'lots', assumed: f.assumed };
@@ -55,16 +67,18 @@
     // Past hours cover the house from photos through pickup. pickupShare is how much of that was pickup, from the time clock.
     // Without it the two can't be told apart, so they stay one line and the plan isn't used, or pickup would be lost.
     const share = set.pickupShare > 0 && set.pickupShare < 1 ? set.pickupShare : 0, plan = share ? planHours(answers) : null;
-    const m = { lots, normal: three(c => lots[c] * perLot * [set.priceLow, 1, set.priceHigh][c]), car: three(c => f.carValue * [0.5, 1, 1][c]), goldShare: set.goldShare, premium: set.premium, swing: three(c => hours[c] / hours[1]), split: !!share, cleanout: f.cleanout, planned: !!plan, plan: plan ? plan.says : '' };
+    const m = { lots, normal: three(c => lots[c] * perLot * [set.priceLow, 1, set.priceHigh][c]), car: three(c => f.carValue * [0.5, 1, 1][c]), goldShare: set.goldShare, premium: set.premium, swing: three(c => hours[c] / hours[1]), split: !!share, cleanout: f.cleanout, planned: !!plan, plan: plan ? plan.says : '', cleanSays: f.clean ? f.clean.hoursSays : '', haulSays: f.clean ? f.clean.haulSays : '' };
     const costs = { photo: tenth(plan ? plan.hours : hours[1] * (1 - share)), pickup: tenth(hours[1] * share), admin: set.adminHours || 0, clean: f.hours, rate: set.rate, travel: set.travel, haul: f.haul, overhead: Math.max(0, num(overhead)) };
     const fees = [];
     if (f.sort) fees.push({ key: 'sort', kind: 'sort', label: 'Sorting fee', qty: 1, amount: set.sortFee, why: 'One day of sorting before photos' });
     if (f.cleanout) {
-      const cost = f.hours * set.rate + f.haul;
-      fees.push({ key: 'cleanout', kind: 'other', label: 'Cleanout', amount: up50(Math.max(set.cleanoutMin, cost)), why: `${cost > set.cleanoutMin ? 'Covers the crew hours and hauling entered' : 'Our usual starting price'}, donations included` });
+      const crew = f.hours * set.rate, cost = crew + f.haul, usd = n => '$' + Math.round(n).toLocaleString('en-US');
+      fees.push({ key: 'cleanout', kind: 'other', label: 'Cleanout', amount: up50(Math.max(set.cleanoutMin, cost)), why: `${cost > set.cleanoutMin ? 'Covers our cost, rounded up to the next $50' : 'Our usual starting price'}, donations included${cost ? `. Our cost is ${usd(cost)}: ${usd(crew)} crew and ${usd(f.haul)} hauling and other` : ''}` });
     }
     const warnings = [];
-    if (f.cleanout && !(f.haul && f.hours)) warnings.push(`The cleanout’s ${!f.haul && !f.hours ? 'hauling cost and crew hours aren’t' : !f.haul ? 'hauling cost isn’t' : 'crew hours aren’t'} entered, so its price could be too low.`);
+    const gaps = f.clean ? [f.clean.noHours && 'people and hours', f.clean.noHaul && 'dump loads or junk removal'].filter(Boolean) : [];
+    if (gaps.length) warnings.push(`The cleanout’s ${gaps.join(', and ')} aren’t entered, so its price could be too low.`);
+    if (f.clean && f.clean.noPrice) warnings.push('The price of a dump load isn’t set up yet, so the loads aren’t counted.');
     if (f.car && !f.carValue) warnings.push('The car or boat isn’t counted yet. Add about what it could bring.');
     return { state: 'ok', model: m, costs, fees, min: f.cleanout ? 0 : set.minFee, warnings, assumed: f.assumed, basis: past.length, similar: near.map(p => ({ town: p.town, month: p.month, lots: p.lots, hammer: p.hammer, notes: String(p.notes).slice(0, 120) })) };
   }
@@ -99,5 +113,5 @@
     if (owes(0)) return `Works if it sells as expected${end}. In a slow sale the client would owe us ${usd(r[0].client)}`;
     return short(0) ? `Works if the sale goes as expected${end}` : `Good job to take, even if the sale is slow${end}`;
   }
-  return { NEEDS, amountIn, readAnswers, missingSettings, estimate, planHours, work, serviceNeeded, verdict, settingsOf };
+  return { NEEDS, amountIn, cleanout, readAnswers, missingSettings, estimate, planHours, work, serviceNeeded, verdict, settingsOf };
 });

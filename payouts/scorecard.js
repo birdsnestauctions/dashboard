@@ -333,6 +333,8 @@
       ['cleanoutScope', 'What’s included in the cleanout?', 'Which areas, and what stays'],
       ['cleanoutNeeds', 'What do we need for it?', 'Crew, dumpster, donation pickup…'],
     ],
+    // A link, because video is too big to keep here.
+    cleanoutafter: [['cleanoutAfter', 'After photos or video', 'Paste a link that starts with https://']],
     // The site visit form. It also asks the profile questions, 'lighting' and 'driveway' from above, so those carry over and nobody answers twice.
     // What the estimate needs. Asked on the form or on the quote, whichever comes first, and shown in both.
     quote: [
@@ -341,6 +343,12 @@
       ['vehicle', 'Is there a car, truck or boat to sell?', 'What it is, and about what it could bring, like $4,000', 1],
       ['needsSort', 'Does it need sorting before photos?', 'Which rooms', 1],
       ['wantsCleanout', 'Do they want a cleanout?', 'Anything they said about it', 1],
+      ['cleanPeople', 'How many of our people on the cleanout?', 'number'],
+      ['cleanEach', 'Hours each person will work', 'number'],
+      ['dumpLoads', 'Loads to the dump. Enter 0 if there are none', 'number'],
+      ['junkCost', 'Junk removal company, if we hire one', 'money'],
+      ['cleanOther', 'Other cleanout costs, like movers', 'money'],
+      // The two questions these replaced. Only shown where they were already answered.
       ['haul', 'Hauling and dump cost', 'money'],
       ['cleanHours', 'Crew hours for the cleanout, everyone added together', 'number'],
       ['estimate', 'Estimate behind the quote', ''], // filled in by the tool when someone puts an estimate on the quote
@@ -348,7 +356,7 @@
     ],
     value: [
       ['valueLevel', 'Overall value', '', [['low', 'Mostly lower-end'], ['mixed', 'Mixed'], ['high', 'Mostly high-end']]],
-      ['highEnd', 'High-end items', 'One item, and where it is'], // one per line
+      ['highEnd', 'Key items', 'One item, and where it is'], // one per line
     ],
     rooms: [
       ...ROOMS.map(([k, t]) => ['room-' + k, t, t === 'Other' ? 'Name the room or area' : '', ROOM]),
@@ -413,13 +421,25 @@
       ['wu2-photos', 'Take a photo of every room', 'Include the garage, basement, attic, sheds and yard. This shows what was still there when we left, in case the client asks about an item or wants a cleanout quote.'], // Katie, 12/30/2026
       ['wu2-lights', 'Turn off lights and lock doors if required by client'],
     ].map(walkItem),
+    walkcleanout: [ // EXAMPLE until Jamie's list goes in. Give the real items new keys.
+      ['wx-scope', 'Everything we agreed to clear is gone'],
+      ['wx-stays', 'Everything that stays is still there'],
+      ['wx-spaces', 'Attic, basement, garage, sheds and yard are checked'],
+      ['wx-hidden', 'Cabinets, closets, drawers and appliances are empty'],
+      ['wx-found', 'Papers, photos, cash and anything personal we found went to the client'],
+      ['wx-swept', 'Floors are swept and the team’s trash is gone'],
+      ['wx-damage', 'Any damage is photographed and reported'],
+      ['wx-after', 'After photos or a video are taken, and the link is on the project'],
+      ['wx-lock', 'Lights are off, doors are locked and keys are handled as agreed'],
+    ].map(walkItem),
   };
   const WALKS = {
     walkphoto: { title: 'Photo day checklist', day: 'photo day', example: false },
     walkpickup: { title: 'Final walkthrough before leaving pickup', lead: 'Before leaving site, confirm:', day: 'pickup day', example: false },
+    walkcleanout: { title: 'Cleanout checklist', lead: 'Before leaving site, confirm:', day: 'cleanout day', example: true }, // example lists never show in the real tool
   };
-  // Whose checklist it is: the project manager's on photo day, the pickup manager's on pickup day.
-  const leadOf = (sale, answers, kind) => String((kind === 'walkpickup' ? answerOf(answers, 'pickupManager').note : sale.manager) || '').trim();
+  // Whose checklist it is: the project manager's on photo day, the pickup manager's on pickup day. Nobody is named for a cleanout.
+  const leadOf = (sale, answers, kind) => String((kind === 'walkpickup' ? answerOf(answers, 'pickupManager').note : kind === 'walkcleanout' ? '' : sale.manager) || '').trim();
   // What "finished" means for a room, in Katie's words. Shown above the rooms, with one tick per section.
   const ROOM_DONE = [
     ['Room-by-room walkthrough', ['Every room and assigned area has been physically checked, ideally with the photographer responsible for that space.', 'All items identified for auction have been photographed.', 'Inventory stickers have been applied to all applicable lots.', 'Closets, cabinets, garages, basements, sheds and outdoor areas have been checked, as applicable.', 'The dishwasher has been opened and checked for dishes and silverware.', 'The drawer under the stove has been opened and checked.', 'Any items intentionally excluded from the auction or requiring follow-up have been noted.'], 'pd-ok-rooms'],

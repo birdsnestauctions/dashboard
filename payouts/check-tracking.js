@@ -18,8 +18,10 @@
       <form id="sort-none" class="row"><label class="field" for="sn-why" style="flex:1;min-width:200px">Or say why there isn’t one<input type="text" id="sn-why" required maxlength="300" placeholder="e.g. The contract doesn’t have one"></label><button class="btn small" type="submit">No sorting fee</button></form></div>`;
 
     // ---------- the panel on a sale ----------
+    const totals = () => Steps.commission(sale(), S().result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED').map(p => { const r = p.row || {}; return { ach: Steps.byAch(r), payout: p.payout, sent: !!(r.paidAt || Steps.recorded(r)), paid: Steps.paidAmount({ ...r, payout: p.payout }) }; }));
+    const expected = () => { const c = totals(); return c.needed + c.byStripe; }; // kept with a transfer, so the first figure can be looked back at
     function movesHtml() {
-      const c = Steps.commission(sale(), S().result.payees.filter(p => p.rate !== 'house' && p.key !== 'UNASSIGNED').map(p => { const r = p.row || {}; return { ach: Steps.byAch(r), payout: p.payout, sent: !!(r.paidAt || Steps.recorded(r)), paid: Steps.paidAmount({ ...r, payout: p.payout }) }; }));
+      const c = totals();
       const stripe = c.byStripe ? `<p class="meta"><b>${money(c.byStripe)}</b> is paid by ACH from the operating account through Stripe, so it isn’t counted here.</p>` : '';
       const says = !c.moves.length ? c.byStripe && !c.needed ? 'Nothing to move.' : `Nothing moved yet. The payouts come to <b>${money(c.needed)}</b>.`
         : `<b>${money(c.net)}</b> is set aside, and the payouts come to <b>${money(c.needed)}</b>. ${!c.left ? 'They match.' : c.left > 0 ? `Move <b>${money(c.left)}</b> more from operating to commission.` : `Move <b>${money(-c.left)}</b> back from commission to operating.`}`;
@@ -27,7 +29,8 @@
         : `<form id="move-form" class="row"><label class="field">Direction<select id="mv-dir"><option value="in"${c.left < 0 ? '' : ' selected'}>Operating to commission</option><option value="out"${c.left < 0 ? ' selected' : ''}>Commission to operating</option></select></label>
           <label class="field">Amount<input type="number" id="mv-amt" min="0.01" step="0.01" required value="${c.left ? Math.abs(c.left).toFixed(2) : ''}" style="width:120px"></label><label class="field">Date moved<input type="date" id="mv-on" required max="${today()}" value="${today()}"></label>
           <label class="field" style="flex:1;min-width:160px">Note<input type="text" id="mv-note" maxlength="300" placeholder="Optional. No account numbers"></label><button class="btn small primary" type="submit">Save transfer</button><button class="btn small link" type="button" data-money-open="">Cancel</button></form>`;
-      return `<h3>Commission account</h3><p class="${c.moves.length && c.left ? 'warnbox' : 'meta'}" id="money-left">${says}</p>${stripe}
+      const then = c.prelim ? `<p class="meta" id="prelim">Preliminary payout was <b>${money(c.prelim.amount)}</b> at the first transfer, ${day(c.prelim.on)}. ${c.prelim.off ? `It’s now <b>${money(c.needed + c.byStripe)}</b>, ${money(Math.abs(c.prelim.off))} ${c.prelim.off > 0 ? 'more' : 'less'}.` : 'It hasn’t changed since.'}</p>` : '';
+      return `<h3>Commission account</h3><p class="${c.moves.length && c.left ? 'warnbox' : 'meta'}" id="money-left">${says}</p>${then}${stripe}
         ${c.moves.map(m => `<div class="fee-line"><div><b>${money(m.amount)}</b> ${m.dir === 'out' ? 'from commission to operating' : 'from operating to commission'}, ${day(m.on)}${m.note ? `<div class="meta">${esc(m.note)}</div>` : ''}<div class="meta">Recorded by ${esc(m.by)}, ${stampAt(m.at)}</div></div><button class="btn small link" data-unmove="${esc(m.id)}">Remove</button></div>`).join('')}<div style="margin-top:8px">${form}</div>`;
     }
     function paidHtml(p) {
@@ -69,7 +72,7 @@
     });
     app.addEventListener('submit', async e => {
       const f = e.target, v = id => document.getElementById(id).value.trim(), b = f.querySelector('[type=submit]'), all = () => Object.fromEntries(new FormData(f));
-      if (f.id === 'move-form') { e.preventDefault(); return send({ what: 'move', dir: v('mv-dir'), amount: v('mv-amt'), on: v('mv-on'), note: v('mv-note') }, 'Transfer saved.', b); }
+      if (f.id === 'move-form') { e.preventDefault(); return send({ what: 'move', dir: v('mv-dir'), amount: v('mv-amt'), on: v('mv-on'), note: v('mv-note'), expected: expected() }, 'Transfer saved.', b); }
       if (f.dataset.paidForm) { e.preventDefault(); return send({ what: 'paid', payeeKey: f.dataset.paidForm, ...all() }, 'Saved.', b); }
       if (f.dataset.replaceForm) { e.preventDefault(); return send({ what: 'replace', payeeKey: f.dataset.replaceForm, ...all() }, 'Replacement saved. The first one stays in the history.', b); }
       if (f.id === 'sort-none') { e.preventDefault(); b.disabled = true; return setSort({ noSortWhy: v('sn-why'), noSortBy: x.me(), noSortAt: new Date().toISOString() }, 'Saved.'); }

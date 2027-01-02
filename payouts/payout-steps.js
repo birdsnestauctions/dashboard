@@ -90,7 +90,9 @@
     const moves = list(sale.moves), net = cents(moves.reduce((t, m) => t + (m.dir === 'out' ? -1 : 1) * cents(m.amount), 0));
     const byStripe = cents(payees.filter(p => p.ach).reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
     const needed = cents(payees.filter(p => !p.ach).reduce((t, p) => t + Math.max(0, p.sent ? cents(p.paid) : cents(p.payout)), 0));
-    return { moves, net, needed, byStripe, left: cents(needed - net) };
+    // What all the payouts came to when the first transfer was made. Later refunds and fees show up as a difference.
+    const first = moves.find(m => m.dir !== 'out'), prelim = first && has(first.expected) ? { amount: cents(first.expected), on: first.on, off: cents(needed + byStripe - first.expected) } : null;
+    return { moves, net, needed, byStripe, prelim, left: cents(needed - net) };
   }
   function moveProblem(m, now) {
     if (!['in', 'out'].includes(m.dir)) return 'Choose which way the money moved.';
